@@ -980,6 +980,7 @@ private fun localizedFeedApiTypeLabel(
         SettingsManager.FeedApiType.WEB -> R.string.settings_feed_api_web
         SettingsManager.FeedApiType.MOBILE -> R.string.settings_feed_api_mobile
         SettingsManager.FeedApiType.MERGED -> R.string.settings_feed_api_merged
+        SettingsManager.FeedApiType.APP -> R.string.settings_feed_api_app
     }
 )
 

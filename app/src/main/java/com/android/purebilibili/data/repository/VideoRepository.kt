@@ -51,7 +51,8 @@ internal fun shouldStartHomePreload(
 }
 
 internal fun shouldPrimeBuvidForHomePreload(feedApiType: SettingsManager.FeedApiType): Boolean {
-    return feedApiType == SettingsManager.FeedApiType.MOBILE
+    return feedApiType == SettingsManager.FeedApiType.MOBILE ||
+        feedApiType == SettingsManager.FeedApiType.APP
 }
 
 internal fun shouldReuseInFlightPreloadForHomeRequest(
@@ -704,6 +705,17 @@ object VideoRepository {
             )
             
             return when (feedApiType) {
+                SettingsManager.FeedApiType.APP -> {
+                    val appResult = fetchAppFeed(idx, columns, flush, hdFeedIndex)
+                    val appVideos = appResult.getOrNull().orEmpty()
+                    if (appVideos.isNotEmpty()) {
+                        Result.success(HomeFeedPage(appVideos, setOf(HomeFeedSource.MOBILE)))
+                    } else {
+                        fetchWebFeed(idx, refreshCount).map {
+                            HomeFeedPage(it, setOf(HomeFeedSource.WEB), "App 推荐不可用，已使用网页端推荐")
+                        }
+                    }
+                }
                 SettingsManager.FeedApiType.MOBILE -> {
                     val mobileResult = fetchMobileFeed(idx, columns, flush, hdFeedIndex, allowAnonymous = true)
                     if (mobileResult.getOrNull()?.isNotEmpty() == true) {
@@ -792,6 +804,65 @@ object VideoRepository {
         }
     }
     
+    // 「App」来源：参数与官方手机 App 一致，签名密钥沿用当前凭证平台；
+    // 参数被服务端拒绝时回退到与授权匹配的 HD 渠道，避免首页空白。
+    private suspend fun fetchAppFeed(
+        idx: Int,
+        columns: Int,
+        flush: Int,
+        hdFeedIndex: Int,
+    ): Result<List<VideoItem>> {
+        TokenManager.awaitRestore()
+        val account = try {
+            com.android.purebilibili.core.network.purposeAccount(com.android.purebilibili.core.store.AccountPurpose.RECOMMENDATION)
+        } catch (e: java.io.IOException) { return Result.failure(e) }
+        val (token, platform, session) = if (account != null) {
+            Triple(
+                account.accessToken.takeIf { it.isNotBlank() },
+                account.accessTokenPlatform,
+                AccountCookieSession.from(account),
+            )
+        } else synchronized(TokenManager) {
+            Triple(
+                TokenManager.accessTokenCache?.takeIf { it.isNotBlank() },
+                TokenManager.accessTokenPlatformCache,
+                AccountCookieSession.main(),
+            )
+        }
+        // app 取流依赖 buvid 会话, 缺失时先通过 SPI 获取
+        if (TokenManager.buvid3Cache.isNullOrEmpty()) {
+            ensurePlaybackBuvid()
+        }
+        val params = buildSignedHomeAppFeedParams(
+            idx = idx,
+            accessToken = token,
+            platform = platform,
+            columns = columns,
+            flush = flush,
+        ).mapValues { (_, value) -> AppSignUtils.percentEncode(value) }
+        return try {
+            val response = api.getMobileFeedEncoded(params, session)
+            if (response.code != 0) {
+                com.android.purebilibili.core.util.Logger.d(
+                    "VideoRepo",
+                    " App feed fallback: code=${response.code}, msg=${response.message}",
+                )
+                return fetchMobileFeed(idx, columns, flush, hdFeedIndex, allowAnonymous = true)
+            }
+            val list = response.data?.items.orEmpty()
+                .filter { it.isSupportedRecommendation }
+                .map { it.toVideoItem() }
+                .filter { it.bvid.isNotEmpty() }
+            com.android.purebilibili.core.util.Logger.d("VideoRepo", " App推荐: total=${list.size}")
+            Result.success(list)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            com.android.purebilibili.core.util.Logger.d("VideoRepo", " App feed exception: ${e.message}")
+            fetchMobileFeed(idx, columns, flush, hdFeedIndex, allowAnonymous = true)
+        }
+    }
+
     // 推荐凭证在签名前固定；查询参数与账号身份使用同一会话。
     private suspend fun fetchMobileFeed(
         idx: Int,

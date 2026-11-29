@@ -104,6 +104,62 @@ internal fun buildSignedHomePhoneFeedParams(
     return if (android) AppSignUtils.signForAndroidApi(params) else AppSignUtils.signForTvLogin(params)
 }
 
+/** 与官方手机 App 一致的请求参数；签名密钥仍须与颁发凭证的平台保持一致。 */
+internal fun buildSignedHomeAppFeedParams(
+    idx: Int,
+    accessToken: String?,
+    platform: String,
+    /** 当前网格列数，服务端据此决定按几列排版和下发多少卡。 */
+    columns: Int = 4,
+    /** 请求场景：5=首次进入，6=下拉刷新，8=上滑加载更多。 */
+    flush: Int = HOME_FEED_FLUSH_DEFAULT,
+    timestampSec: Long = AppSignUtils.getTimestamp(),
+): Map<String, String> {
+    val appKey = when (platform) {
+        TokenManager.ACCESS_TOKEN_PLATFORM_TV -> AppSignUtils.TV_APP_KEY
+        TokenManager.ACCESS_TOKEN_PLATFORM_ANDROID -> AppSignUtils.ANDROID_APP_KEY
+        else -> AppSignUtils.ANDROID_HD_APP_KEY
+    }
+    val params = buildMap {
+        put("appkey", appKey)
+        put("build", "8430300")
+        put("c_locale", "zh_CN")
+        put("channel", "master")
+        put("column", columns.toString())
+        put("device", "android")
+        put("device_name", "android")
+        put("device_type", "0")
+        put("disable_rcmd", "0")
+        put("flush", flush.toString())
+        put("fnval", "976")
+        put("fnver", "0")
+        put("force_host", "2")
+        put("fourk", "1")
+        put("guidance", "1")
+        put("https_url_req", "1")
+        put("idx", idx.toString())
+        put("mobi_app", "android")
+        put("network", "wifi")
+        put("platform", "android")
+        put("player_net", "1")
+        put("pull", if (flush == HOME_FEED_FLUSH_PULL_UP) "false" else "true")
+        put("qn", "32")
+        put("recsys_mode", "0")
+        put("s_locale", "zh_CN")
+        put("splash_id", "")
+        put("statistics", """{"appId":1,"platform":3,"version":"8.43.0","abtest":""}""")
+        put("ts", timestampSec.toString())
+        put("voice_balance", "0")
+        put("autoplay_card", "11")
+        if (!accessToken.isNullOrBlank()) put("access_key", accessToken)
+    }
+    return when (platform) {
+        TokenManager.ACCESS_TOKEN_PLATFORM_TV -> AppSignUtils.signForTvApi(params)
+        TokenManager.ACCESS_TOKEN_PLATFORM_ANDROID -> AppSignUtils.signForAndroidEncodedApi(params)
+        else -> AppSignUtils.signForAndroidHdLogin(params)
+    }
+}
+
 internal fun mergeHomeFeedResults(
     web: Result<List<VideoItem>>,
     mobile: Result<List<VideoItem>>,

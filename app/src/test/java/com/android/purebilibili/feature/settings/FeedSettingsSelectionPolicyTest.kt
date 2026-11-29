@@ -16,7 +16,9 @@ class FeedSettingsSelectionPolicyTest {
         assertEquals(SettingsManager.FeedApiType.WEB, options[0].value)
         assertEquals("网页端", options[0].label)
         assertEquals(SettingsManager.FeedApiType.MOBILE, options[1].value)
-        assertEquals("手机端", options[1].label)
+        assertEquals("HD", options[1].label)
+        assertEquals(SettingsManager.FeedApiType.APP, options[3].value)
+        assertEquals("App", options[3].label)
     }
 
     @Test

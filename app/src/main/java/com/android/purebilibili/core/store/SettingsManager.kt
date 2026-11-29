@@ -6828,22 +6828,26 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     /**
      *  推荐流 API 类型
      * - WEB: 平板端/Web API (x/web-interface/wbi/index/top/feed/rcmd)，使用 WBI 签名
-     * - MOBILE: 移动端 API (x/v2/feed/index)，按登录凭证选择签名，也支持匿名请求
+     * - MOBILE（界面显示为 HD）: 移动端 API (x/v2/feed/index)，按登录凭证平台签名（HD 凭证走 HD 渠道），也支持匿名请求
+     * - MERGED: 网页端与移动端合并
+     * - APP（界面显示为 App）: 与官方手机 App 一致的请求参数（device/mobi_app/build 均为手机端），
+     *   签名密钥仍与凭证平台保持一致；请求不可用时回退 HD 渠道，再回退网页端
      */
     enum class FeedApiType(val value: Int, val label: String, val description: String) {
         WEB(0, "网页端", "使用 B 站网页端的推荐内容"),
-        MOBILE(1, "手机端", "使用手机端推荐，缺少移动端凭证时请求匿名推荐，不可用时提示并使用网页端"),
-        MERGED(2, "合并推荐", "合并网页端与当前登录授权支持的移动端推荐；缺少移动端凭证时仅使用网页端");
-        
+        MOBILE(1, "HD", "使用平板端 HD 渠道推荐，缺少移动端凭证时请求匿名推荐，不可用时回退网页端"),
+        MERGED(2, "合并推荐", "合并网页端与当前登录授权支持的移动端推荐；缺少移动端凭证时仅使用网页端"),
+        APP(3, "App", "使用与官方手机 App 一致的推荐参数；不可用时回退 HD 推荐，再回退网页端");
+
         companion object {
-            fun fromValue(value: Int): FeedApiType = entries.find { it.value == value } ?: WEB
+            fun fromValue(value: Int): FeedApiType = entries.find { it.value == value } ?: APP
         }
     }
     
     // --- 推荐流类型设置 ---
     fun getFeedApiType(context: Context): Flow<FeedApiType> = context.settingsDataStore.data
         .map { preferences -> 
-            FeedApiType.fromValue(preferences[KEY_FEED_API_TYPE] ?: FeedApiType.WEB.value)
+            FeedApiType.fromValue(preferences[KEY_FEED_API_TYPE] ?: FeedApiType.APP.value)
         }
 
     suspend fun setFeedApiType(context: Context, type: FeedApiType) {
@@ -6858,7 +6862,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     //  同步读取推荐流类型（用于 VideoRepository）
     fun getFeedApiTypeSync(context: Context): FeedApiType {
         val value = context.getSharedPreferences("feed_api", Context.MODE_PRIVATE)
-            .getInt("type", FeedApiType.WEB.value)
+            .getInt("type", FeedApiType.APP.value)
         return FeedApiType.fromValue(value)
     }
 
