@@ -1,0 +1,215 @@
+name: Upstream Sync
+
+# 每次上游（原仓库）有新提交时，自动拉取并尝试合并到本分支，再编译验证；
+# 合并冲突或编译失败会创建 Issue，并在配置了邮件密钥时发送邮件提醒。
+on:
+  schedule:
+    # 每 2 小时检查一次上游更新
+    - cron: '17 */2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+  actions: read
+  packages: read
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: jay3-yy/BiliPai
+  UPSTREAM_BRANCH: main
+  TARGET_BRANCH: feature/home-feed-app-source
+
+jobs:
+  sync:
+    name: Merge upstream
+    runs-on: ubuntu-latest
+    outputs:
+      merged: ${{ steps.merge.outputs.merged }}
+      changed: ${{ steps.merge.outputs.changed }}
+      upstream_sha: ${{ steps.merge.outputs.upstream_sha }}
+      conflicted: ${{ steps.merge.outputs.conflicted }}
+    steps:
+      - name: Checkout target branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TARGET_BRANCH }}
+          fetch-depth: 0
+
+      - name: Fetch upstream
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config commit.gpgsign false
+          git config tag.gpgsign false
+          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
+          git fetch --no-tags upstream "${UPSTREAM_BRANCH}"
+          git rev-parse "upstream/${UPSTREAM_BRANCH}"
+
+      - name: Merge upstream
+        id: merge
+        shell: bash
+        run: |
+          set -o pipefail
+          BEFORE="$(git rev-parse HEAD)"
+          UPSTREAM_SHA="$(git rev-parse "upstream/${UPSTREAM_BRANCH}")"
+          echo "upstream_sha=${UPSTREAM_SHA}" >> "$GITHUB_OUTPUT"
+          if git merge --no-edit --no-gpg-sign "upstream/${UPSTREAM_BRANCH}"; then
+            echo "merged=true" >> "$GITHUB_OUTPUT"
+            if [ "$(git rev-parse HEAD)" != "${BEFORE}" ]; then
+              echo "changed=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "changed=false" >> "$GITHUB_OUTPUT"
+              echo "上游没有新提交，跳过编译" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          else
+            CONFLICTED="$(git diff --name-only --diff-filter=U | tr '\n' ' ')"
+            echo "conflicted=${CONFLICTED}" >> "$GITHUB_OUTPUT"
+            echo "merged=false" >> "$GITHUB_OUTPUT"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            git merge --abort || true
+            {
+              echo "### 合并失败"
+              echo ""
+              echo "上游仓库 \`${UPSTREAM_REPO}\`@\`${UPSTREAM_SHA}\` 与 \`${TARGET_BRANCH}\` 存在冲突："
+              echo ""
+              echo '```'
+              echo "${CONFLICTED:-（无法列出冲突文件）}"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Push merged commit
+        if: steps.merge.outputs.changed == 'true'
+        run: git push origin "HEAD:${TARGET_BRANCH}"
+
+  build:
+    name: Build merged branch
+    needs: sync
+    if: needs.sync.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout target branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TARGET_BRANCH }}
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+
+      - name: Grant execute permission to gradlew
+        run: chmod +x gradlew
+
+      - name: Compile debug variant
+        env:
+          # GitHub Packages（Miuix SNAPSHOT）解析需要 token 鉴权。
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_ACTOR: ${{ github.actor }}
+        run: ./gradlew :app:assembleDebug --max-workers=4 --stacktrace
+
+      - name: Upload debug apk
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: BiliPai-debug-${{ github.run_number }}
+          path: app/build/outputs/apk/debug/*.apk
+          retention-days: 7
+          if-no-files-found: warn
+
+  notify:
+    name: Notify failure
+    needs: [sync, build]
+    if: always() && (needs.sync.result == 'failure' || needs.sync.outputs.merged == 'false' || needs.build.result == 'failure')
+    runs-on: ubuntu-latest
+    env:
+      MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
+      MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
+    steps:
+      - name: Collect failure reason
+        id: reason
+        shell: bash
+        run: |
+          if [ "${{ needs.sync.outputs.merged }}" = "false" ]; then
+            echo "title=上游合并失败" >> "$GITHUB_OUTPUT"
+            echo "detail=上游 ${UPSTREAM_LABEL} 与 ${{ env.TARGET_BRANCH }} 合并存在冲突：${{ needs.sync.outputs.conflicted }}" >> "$GITHUB_OUTPUT"
+          elif [ "${{ needs.build.result }}" = "failure" ]; then
+            echo "title=上游合并后编译失败" >> "$GITHUB_OUTPUT"
+            echo "detail=已成功合并上游 ${UPSTREAM_LABEL}，但 assembleDebug 编译失败。" >> "$GITHUB_OUTPUT"
+          else
+            echo "title=上游同步流程失败" >> "$GITHUB_OUTPUT"
+            echo "detail=上游 ${UPSTREAM_LABEL} 同步流程未正常完成（可能是合并提交推送失败），请查看运行记录。" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          UPSTREAM_LABEL: ${{ env.UPSTREAM_REPO }}@${{ needs.sync.outputs.upstream_sha }}
+
+      - name: Create issue
+        uses: actions/github-script@v7
+        env:
+          TITLE: ${{ steps.reason.outputs.title }}
+          DETAIL: ${{ steps.reason.outputs.detail }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        with:
+          script: |
+            const title = `[上游同步] ${process.env.TITLE}`;
+            const body = [
+              process.env.DETAIL,
+              '',
+              `- 运行记录：${process.env.RUN_URL}`,
+              `- 目标分支：\`${{ env.TARGET_BRANCH }}\``,
+              '',
+              '处理建议：本地执行 `git fetch https://github.com/jay3-yy/BiliPai.git main` 后手动解决冲突并推送。',
+            ].join('\n');
+            const open = await github.rest.issues.listForRepo({
+              owner: context.repo.owner, repo: context.repo.repo, state: 'open', labels: 'upstream-sync',
+            });
+            if (open.data.length > 0) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner, repo: context.repo.repo, issue_number: open.data[0].number, body,
+              });
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner, repo: context.repo.repo, title, body, labels: ['upstream-sync'],
+              });
+            }
+
+      # 需要先在仓库 Secrets 中配置 MAIL_* 才能收到邮件；
+      # 未配置时依赖 GitHub 自带的 workflow 失败通知邮件。
+      - name: Send mail
+        if: env.MAIL_USERNAME != '' && env.MAIL_PASSWORD != ''
+        env:
+          MAIL_SERVER: ${{ secrets.MAIL_SERVER }}
+          MAIL_PORT: ${{ secrets.MAIL_PORT }}
+          MAIL_TO: ${{ secrets.MAIL_TO }}
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: ${{ secrets.MAIL_SERVER }}
+          server_port: ${{ secrets.MAIL_PORT }}
+          secure: true
+          username: ${{ secrets.MAIL_USERNAME }}
+          password: ${{ secrets.MAIL_PASSWORD }}
+          subject: "[BiliPai] ${{ steps.reason.outputs.title }}"
+          to: ${{ secrets.MAIL_TO }}
+          from: BiliPai Upstream Sync
+          body: |
+            ${{ steps.reason.outputs.detail }}
+
+            运行记录：${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+      - name: Fail job
+        run: |
+          echo "::error::${{ steps.reason.outputs.title }}"
+          exit 1
