@@ -194,10 +194,11 @@ android {
             buildConfigField("boolean", "ALLOW_HARDCODED_DNS_FALLBACK", "false")
             buildConfigField("boolean", "ENABLE_VERBOSE_DEBUG_LOGS", "false")
             buildConfigField("boolean", "ENABLE_VERBOSE_RUNTIME_LOG_PERSISTENCE", "false")
-            // 🔥 启用 R8 代码压缩
-            isMinifyEnabled = true
+            // 🔥 R8 代码压缩（可用 -Pbilipai.minify=false 关闭，CI 上用于快速出包）
+            val enableMinify = providers.gradleProperty("bilipai.minify").orNull?.toBoolean() ?: true
+            isMinifyEnabled = enableMinify
             // 🔥 启用资源压缩 (移除未使用的资源)
-            isShrinkResources = true
+            isShrinkResources = enableMinify
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

@@ -45,14 +45,16 @@ jobs:
           ls -l "$RUNNER_TEMP/release.keystore"
 
       - name: Build signed release APK
+        timeout-minutes: 90
         env:
           BILI_RELEASE_STORE_FILE: ${{ runner.temp }}/release.keystore
           BILI_RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           BILI_RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           BILI_RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          GRADLE_OPTS: "-Xmx6g -Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g"
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleRelease --no-daemon --stacktrace
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace -Pbilipai.minify=false
 
       - name: Verify APK signature
         run: |
