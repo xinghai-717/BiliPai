@@ -140,7 +140,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.android.purebilibili"
+        applicationId = "com.xinghai.bilipai"
         minSdk = 26
         targetSdk = 37
         // 版本名按发行计划确定；versionCode 每次发布单调 +1
@@ -204,10 +204,9 @@ android {
             )
         }
         debug {
-            // Debug 构建保持快速编译；包名与官方/其他 BiliPai 安装隔离，便于并存测试
-            applicationIdSuffix = ".test"
-            versionNameSuffix = "-test"
-            resValue("string", "app_name", "BiliPai Test")
+            // Debug 构建保持快速编译；包名使用正式应用 ID，与官方 B 站（tv.danmaku.bili）互不冲突
+            versionNameSuffix = "-debug"
+            resValue("string", "app_name", "BiliPai")
             buildConfigField("boolean", "ALLOW_HARDCODED_DNS_FALLBACK", "true")
             buildConfigField("boolean", "ENABLE_VERBOSE_DEBUG_LOGS", debugVerboseLogsEnabled.toString())
             buildConfigField(
