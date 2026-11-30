@@ -204,10 +204,10 @@ android {
             )
         }
         debug {
-            // Debug 构建保持快速编译
-            applicationIdSuffix = ".debug"
-            versionNameSuffix = "-debug"
-            resValue("string", "app_name", "BiliPai Debug")
+            // Debug 构建保持快速编译；包名与官方/其他 BiliPai 安装隔离，便于并存测试
+            applicationIdSuffix = ".test"
+            versionNameSuffix = "-test"
+            resValue("string", "app_name", "BiliPai Test")
             buildConfigField("boolean", "ALLOW_HARDCODED_DNS_FALLBACK", "true")
             buildConfigField("boolean", "ENABLE_VERBOSE_DEBUG_LOGS", debugVerboseLogsEnabled.toString())
             buildConfigField(
