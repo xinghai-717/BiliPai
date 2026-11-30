@@ -112,7 +112,10 @@ class DownloadStoragePolicyTest {
             audioUrl = "https://example.com/a.m4s",
             groupKey = "season:99",
             groupTitle = "高数强化/合集",
-            episodeLabel = "P1"
+            episodeLabel = "P1",
+            ownerName = "",
+            ownerFace = "",
+            duration = 0
         )
 
         assertEquals("高数强化_合集", resolveExportSubfolderName(task))
