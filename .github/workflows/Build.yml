@@ -55,7 +55,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     needs: [quality-guards, check-fcm]
-    if: needs.check-fcm.outputs.has_fcm == 'true'
+    # FCM 门禁已移除：没有 FCM secret 时也会正常构建（google-services 插件缺 json 时自动跳过）
     env:
       NATIVE_TARGET: "arm64-v8a"
     steps:
@@ -303,7 +303,7 @@ jobs:
   skipped-due-to-no-fcm:
     runs-on: ubuntu-latest
     needs: check-fcm
-    if: needs.check-fcm.outputs.has_fcm == 'false'
+    if: ${{ false }}  # 保留占位：FCM 不再是必填依赖
     steps:
       - name: Workflow Skipped
         run: |
