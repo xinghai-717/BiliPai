@@ -7,6 +7,11 @@ on:
     # 每 2 小时检查一次上游更新
     - cron: '17 */2 * * *'
   workflow_dispatch:
+    inputs:
+      force_build:
+        description: 上游没有新提交时也强制编译一次
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -89,7 +94,7 @@ jobs:
   build:
     name: Build merged branch
     needs: sync
-    if: needs.sync.outputs.changed == 'true'
+    if: needs.sync.outputs.changed == 'true' || inputs.force_build == true
     runs-on: ubuntu-latest
     steps:
       - name: Checkout target branch
