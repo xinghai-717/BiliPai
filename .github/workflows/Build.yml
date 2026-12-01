@@ -1,7 +1,10 @@
 name: Build
 
 on:
+  # 只在功能分支和 tag 上构建：main 是上游镜像加本仓库提交，推 main 时构建会重复消耗 runner。
   push:
+    branches:
+      - feature/home-feed-app-source
   workflow_dispatch:
     inputs:
       build_type:
