@@ -147,9 +147,11 @@ jobs:
             # 没有 FCM 配置时 crashlytics 无法上传 mapping，强制关闭避免 release 构建报错
             UPLOAD_MAPPING="false"
             if [ -n "${{ secrets.FCM }}" ]; then UPLOAD_MAPPING="true"; fi
-            ./gradlew "${COMMON_ARGS[@]}" -Pbili.firebase.uploadMapping=$UPLOAD_MAPPING assembleRelease
+            # 只构建手机 app 模块：上游 app-tv 的 TvAppViewModel 引用不存在的 TvUiState 字段
+            # （brandFeedback），根级 assembleRelease 会连带编译并失败；产物只来自 app 模块。
+            ./gradlew "${COMMON_ARGS[@]}" -Pbili.firebase.uploadMapping=$UPLOAD_MAPPING :app:assembleRelease
           else
-            ./gradlew "${COMMON_ARGS[@]}" assembleDev
+            ./gradlew "${COMMON_ARGS[@]}" :app:assembleDev
           fi
   
       # Keep mapping outside public release assets; upload even if Firebase upload fails.
