@@ -280,6 +280,12 @@ android {
     testOptions {
         unitTests.all {
             it.useJUnitPlatform()
+            // Gradle 9.x + AGP：AndroidUnitTest 会把一个 ArtifactCollection 写进配置缓存，
+            // 序列化必然失败（error writing value of type DefaultArtifactCollection）。
+            // 让该任务退出配置缓存，其余任务继续享受配置缓存。
+            it.notCompatibleWithConfigurationCache(
+                "AGP AndroidUnitTest serializes an ArtifactCollection that Gradle cannot store"
+            )
         }
         // 🔥 允许 Android 类在单元测试中返回默认值而非抛出异常
         unitTests.isReturnDefaultValues = true
