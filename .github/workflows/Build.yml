@@ -94,9 +94,18 @@ jobs:
         run: chmod +x gradlew
         
       - name: Set Up FCM Config
+        env:
+          FCM_BASE64: ${{ secrets.FCM }}
         run: |
-          cd ./app
-          echo "${{ secrets.FCM }}" | base64 -d > google-services.json
+          # 未配置 FCM secret 时绝不能生成 google-services.json：
+          # AGP 的 :app:processReleaseGoogleServices 解析空文件会直接报 "Malformed root json" 并中断构建。
+          if [ -n "$FCM_BASE64" ]; then
+            printf '%s' "$FCM_BASE64" | base64 -d > ./app/google-services.json
+            echo "已注入 FCM 配置"
+          else
+            rm -f ./app/google-services.json
+            echo "未配置 FCM secret，跳过注入（构建无推送版本）"
+          fi
 
       - name: Configure release signing
         if: steps.set_build_type.outputs.build_type == 'release'
@@ -135,7 +144,10 @@ jobs:
             "-Pbili.build.releaseTag=${BILI_BUILD_RELEASE_TAG}"
           )
           if [ "${{ steps.set_build_type.outputs.build_type }}" = "release" ]; then
-            ./gradlew "${COMMON_ARGS[@]}" -Pbili.firebase.uploadMapping=true assembleRelease
+            # 没有 FCM 配置时 crashlytics 无法上传 mapping，强制关闭避免 release 构建报错
+            UPLOAD_MAPPING="false"
+            if [ -n "${{ secrets.FCM }}" ]; then UPLOAD_MAPPING="true"; fi
+            ./gradlew "${COMMON_ARGS[@]}" -Pbili.firebase.uploadMapping=$UPLOAD_MAPPING assembleRelease
           else
             ./gradlew "${COMMON_ARGS[@]}" assembleDev
           fi
@@ -267,7 +279,8 @@ jobs:
           if-no-files-found: error
 
       - name: Publish GitHub Release Assets
-        if: env.GITHUB_APK_DISTRIBUTION_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v') && steps.set_build_type.outputs.build_type == 'release'
+        # 正式发布统一交给 release.yml（tag 触发），此处禁用避免两条流水线互相 --clobber 抢同一个 Release
+        if: ${{ false }}
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
