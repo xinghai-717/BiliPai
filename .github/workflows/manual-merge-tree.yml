@@ -1,0 +1,63 @@
+name: Manual Merge Tree
+
+# 一次性工具：在云端做真实三方合并，只输出合并后的 tree sha，不推送。
+ # 由本机用 GPG 签名构造合并提交后再更新 ref，保证合并提交也是 Verified。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: manual-merge-tree
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    name: Prepare merge tree
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout target branch
+        uses: actions/checkout@v4
+        with:
+          ref: feature/home-feed-app-source
+          fetch-depth: 0
+
+      - name: Fetch upstream and merge
+        shell: bash
+        run: |
+          set -o pipefail
+          git config user.name "xinghai-717"
+          git config user.email "3010662954@qq.com"
+          git config commit.gpgsign false
+          git remote add upstream "https://github.com/jay3-yy/BiliPai.git"
+          git fetch --no-tags upstream main
+          UPSTREAM_SHA="$(git rev-parse upstream/main)"
+          BASE_SHA="$(git rev-parse HEAD)"
+          echo "UPSTREAM_SHA=${UPSTREAM_SHA}"
+          echo "BASE_SHA=${BASE_SHA}"
+
+          if git merge --no-edit --no-gpg-sign "upstream/main"; then
+            echo "MERGE=clean"
+          else
+            CONFLICTS="$(git diff --name-only --diff-filter=U | tr '\n' ' ')"
+            echo "CONFLICTS=${CONFLICTS}"
+            # 只允许 app/build.gradle.kts 一处冲突：保留本仓库定制（包名、minify 开关、
+            # debug 命名、配置缓存修复），只把版本号跟到上游。
+            if [ "${CONFLICTS}" != "app/build.gradle.kts " ]; then
+              git merge --abort || true
+              echo "::error::unexpected conflicts: ${CONFLICTS}"
+              exit 1
+            fi
+            git checkout --ours -- app/build.gradle.kts
+            sed -i 's/versionCode = 630/versionCode = 632/; s/versionName = "0.10.9"/versionName = "0.11.1"/' app/build.gradle.kts
+            git add app/build.gradle.kts
+            echo "MERGE=resolved"
+          fi
+
+          git add -A
+          TREE_SHA="$(git write-tree)"
+          echo "TREE_SHA=${TREE_SHA}"
+          echo "BASE_SHA_FINAL=$(git rev-parse HEAD)"
+          echo "--- changed files ---"
+          git diff --stat "${BASE_SHA}" | tail -n 30
