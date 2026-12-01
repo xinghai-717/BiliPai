@@ -149,7 +149,18 @@ jobs:
             if [ -n "${{ secrets.FCM }}" ]; then UPLOAD_MAPPING="true"; fi
             # 只构建手机 app 模块：上游 app-tv 的 TvAppViewModel 引用不存在的 TvUiState 字段
             # （brandFeedback），根级 assembleRelease 会连带编译并失败；产物只来自 app 模块。
-            ./gradlew "${COMMON_ARGS[@]}" -Pbili.firebase.uploadMapping=$UPLOAD_MAPPING :app:assembleRelease
+            #
+            # CI 这条链路只验证"能不能出包"，因此与 release.yml 对齐关闭 R8：
+            # 4G Gradle 堆下 lintVitalAnalyzeRelease 会报 GC overhead limit exceeded，
+            # minifyReleaseWithR8 会报 Compilation failed to complete（都是内存耗尽）。
+            # release 的 lint 分析已被 Quality 的 :app:lintDebug 覆盖，这里直接跳过，
+            # 并把 CI 的 Gradle 堆提到 6G，避免再被同一个 OOM 卡住。
+            ./gradlew "${COMMON_ARGS[@]}" \
+              "-Dorg.gradle.jvmargs=-Xmx6g -XX:+UseParallelGC -Dfile.encoding=UTF-8" \
+              -Pbili.firebase.uploadMapping=$UPLOAD_MAPPING \
+              -Pbilipai.minify=false \
+              :app:assembleRelease \
+              -x lintVitalRelease -x lintVitalAnalyzeRelease
           else
             ./gradlew "${COMMON_ARGS[@]}" :app:assembleDev
           fi
