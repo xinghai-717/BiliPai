@@ -1,5 +1,6 @@
 package com.android.purebilibili.feature.article
 
+import com.android.purebilibili.core.ui.components.rememberContentImageDimFilter
 import com.android.purebilibili.core.ui.AppContentColors
 
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -126,8 +127,11 @@ fun ArticleDetailScreen(
     }.collectAsStateWithLifecycle(initialValue = com.android.purebilibili.core.store.AppNavigationSettings())
     val bottomBarMode = navigationSettings.bottomBarVisibilityMode
     val autoHideBottomBar = bottomBarMode == com.android.purebilibili.core.store.SettingsManager.BottomBarVisibilityMode.SCROLL_HIDE
+    val compactBottomBar = chromeConfig.liquidGlassEnabled &&
+        bottomBarMode == com.android.purebilibili.core.store.SettingsManager.BottomBarVisibilityMode.ALWAYS_VISIBLE &&
+        com.android.purebilibili.feature.settings.rememberSettingsHomeConfiguration().linkedDockMergeOnScrollEnabled
     var bottomBarScrollVisible by remember(articleId) { mutableStateOf(true) }
-    LaunchedEffect(bottomBarMode) { bottomBarScrollVisible = true }
+    LaunchedEffect(bottomBarMode, compactBottomBar) { bottomBarScrollVisible = true }
     val bottomBarEnabled = bottomBarMode != com.android.purebilibili.core.store.SettingsManager.BottomBarVisibilityMode.ALWAYS_HIDDEN
     val bottomBarVisible = bottomBarEnabled && (!autoHideBottomBar || bottomBarScrollVisible)
     // 背景只录制正文视口；底栏保持兄弟层，避免玻璃和磨砂采样到自身。
@@ -236,6 +240,8 @@ fun ArticleDetailScreen(
                     openCommentRootRpid = openCommentRootRpid,
                     openCommentTargetRpid = openCommentTargetRpid,
                     visible = showArticleInteractionBar,
+                    mergeOnScroll = autoHideBottomBar && !articleSubReplyState.visible,
+                    compact = if (compactBottomBar) !bottomBarScrollVisible else null,
                     backdrop = bottomBarBackdrop?.backdrop,
                     hazeState = bottomBarHaze,
                 )
@@ -330,6 +336,7 @@ fun ArticleDetailScreen(
                         readingPreferences = readingPreferences,
                         readFromStartToken = readFromStartToken,
                         autoHideBottomBar = autoHideBottomBar,
+                        compactBottomBar = compactBottomBar,
                         bottomBarVisible = bottomBarVisible,
                         onBottomBarVisibilityChange = { bottomBarScrollVisible = it },
                         commentEntry = (openCommentRootRpid > 0L || openCommentTargetRpid > 0L) && !bodyReadingRequested,
@@ -419,6 +426,7 @@ private fun ArticleDetailContent(
     readingPreferences: ArticleReadingPreferences,
     readFromStartToken: Int,
     autoHideBottomBar: Boolean,
+    compactBottomBar: Boolean,
     bottomBarVisible: Boolean,
     onBottomBarVisibilityChange: (Boolean) -> Unit,
     commentEntry: Boolean,
@@ -597,13 +605,13 @@ private fun ArticleDetailContent(
     val commentListState = rememberLazyListState()
     val bottomChromeOffset = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     val bodyScrollConnection = com.android.purebilibili.core.ui.rememberBottomBarScrollHideConnection(
-        chromeScrollOffset = bottomChromeOffset, autoHideEnabled = autoHideBottomBar,
+        chromeScrollOffset = bottomChromeOffset, autoHideEnabled = autoHideBottomBar || compactBottomBar,
         isAtTop = { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < com.android.purebilibili.core.ui.BottomBarScrollHideTopRevealPx },
         isActivePage = true,
         onVisibilityIntent = { onBottomBarVisibilityChange(it == com.android.purebilibili.core.ui.BottomBarScrollHideIntent.SHOW) },
     )
     val commentScrollConnection = com.android.purebilibili.core.ui.rememberBottomBarScrollHideConnection(
-        chromeScrollOffset = bottomChromeOffset, autoHideEnabled = autoHideBottomBar,
+        chromeScrollOffset = bottomChromeOffset, autoHideEnabled = autoHideBottomBar || compactBottomBar,
         isAtTop = { commentListState.firstVisibleItemIndex == 0 && commentListState.firstVisibleItemScrollOffset < com.android.purebilibili.core.ui.BottomBarScrollHideTopRevealPx },
         isActivePage = true,
         onVisibilityIntent = { onBottomBarVisibilityChange(it == com.android.purebilibili.core.ui.BottomBarScrollHideIntent.SHOW) },
@@ -653,6 +661,7 @@ private fun ArticleDetailContent(
                 if (!article.bannerUrl.isNullOrBlank()) {
                     item {
                         AsyncImage(
+                            colorFilter = rememberContentImageDimFilter(),
                             model = article.bannerUrl,
                             contentDescription = article.title,
                             modifier = bannerModifier,
@@ -854,6 +863,7 @@ private fun ArticleDetailContent(
                                 height = block.height
                             )
                             AsyncImage(
+                                colorFilter = rememberContentImageDimFilter(),
                                 model = block.url,
                                 contentDescription = "${article.title}-$index",
                                 modifier = Modifier

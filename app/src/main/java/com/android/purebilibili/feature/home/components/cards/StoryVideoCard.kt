@@ -1,6 +1,8 @@
 // 文件路径: feature/home/components/cards/StoryVideoCard.kt
 package com.android.purebilibili.feature.home.components.cards
 
+import com.android.purebilibili.core.ui.adaptive.adaptiveExternalTextDragSource
+import com.android.purebilibili.core.ui.adaptive.buildVideoDragShareText
 import com.android.purebilibili.core.ui.transition.NavigationReturnLandingStyle
 import com.android.purebilibili.core.ui.transition.VideoCardSourceLayout
 import com.android.purebilibili.core.ui.transition.videoCardSourceAnchor
@@ -45,6 +47,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
+import com.android.purebilibili.core.ui.transition.VideoCardSourceCoverPresentation
+import com.android.purebilibili.feature.home.resolveHomeFeedCoverContentScale
 import com.android.purebilibili.feature.home.LocalHomeCardCoverLoadingAllowed
 import com.android.purebilibili.core.ui.components.PageAwareAsyncImage
 import com.android.purebilibili.core.util.homeCoverDecodePolicy
@@ -184,6 +188,7 @@ internal fun StoryVideoCard(
     }
     val cardVisibility = rememberVideoCardVisibility(video.bvid, video.cid)
     val cardVisibleInWindow = cardVisibility.visible
+    val coverContentScale = resolveHomeFeedCoverContentScale(coverAspectRatio)
     val useLowQualityCover = isDataSaverActive && preferLowQualityCover
     val coverSource = remember(video.bvid, video.id, video.cid, video.title, video.pic, useLowQualityCover, coverRequestSpec) {
         resolveHomeCoverImageSource(video, useLowQualityCover, coverRequestSpec)
@@ -268,6 +273,9 @@ internal fun StoryVideoCard(
                             publishTimeText = "",
                             showStatsInInfo = false,
                         ),
+                    coverPresentation = VideoCardSourceCoverPresentation(
+                        fitImage = coverContentScale == ContentScale.Fit,
+                    ),
                     coverUrl = coverUrl,
                     coverCacheKey = coverCacheKey,
                     coverDecodeWidthPx = coverRequestSpec?.widthPx ?: 0,
@@ -458,6 +466,11 @@ internal fun StoryVideoCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .adaptiveExternalTextDragSource(
+                    label = video.bvid.ifBlank { "BiliPai" },
+                    textProvider = { buildVideoDragShareText(video.bvid, video.title) },
+                    previewTitleProvider = { video.title.ifBlank { video.bvid } },
+                )
                 .videoCardShellReturnCoverAlpha(
                     enabled = useCardShellSharedBounds,
                     bvid = video.bvid,
@@ -482,7 +495,7 @@ internal fun StoryVideoCard(
                 contentDescription = null,
                 modifier = Modifier
                     .fillMaxSize(),
-                contentScale = ContentScale.Crop
+                contentScale = coverContentScale,
             )
 
             Box(

@@ -16,7 +16,7 @@ import java.io.ByteArrayOutputStream
 import java.nio.charset.Charset
 
 private const val FEED_BODY_LIMIT_BYTES = 2 * 1024 * 1024
-private const val FEED_REQUEST_TIMEOUT_MS = 8_000L
+private const val FEED_REQUEST_TIMEOUT_MS = 10_000L
 
 internal class NativeArticleRedirect(val targetUrl: String) : java.io.IOException("此链接应由 B 站原生页面打开")
 internal class ArticleHttpFailure(val statusCode: Int) : java.io.IOException("原文请求失败 $statusCode")
@@ -106,6 +106,7 @@ suspend fun fetchFeedXmlConditional(
     val request = Request.Builder()
         .url(url.trim())
         .header("User-Agent", "BiliPai Feed")
+        .header("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8")
         .apply {
             etag?.takeIf { it.isNotBlank() }?.let { header("If-None-Match", it) }
             lastModified?.takeIf { it.isNotBlank() }?.let { header("If-Modified-Since", it) }
@@ -168,19 +169,25 @@ suspend fun loadFeedSources(
 ): FeedLoadSnapshot = supervisorScope {
     val items = mutableListOf<ParsedFeedItem>()
     val errors = mutableListOf<String>()
+    val sourceErrors = mutableListOf<FeedSourceError>()
     val updatedValidators = mutableMapOf<String, FeedConditionalValidators>()
     var completedSources = 0
-    fun publish(): FeedLoadSnapshot {
-        val sorted = items.sortedWith(
-            compareBy<ParsedFeedItem> { it.publishedEpochSec == null }
-                .thenByDescending { it.publishedEpochSec ?: 0L }
-        )
+    var cachedSortedItems: List<ParsedFeedItem> = emptyList()
+    fun publish(itemsChanged: Boolean): FeedLoadSnapshot {
+        if (itemsChanged) {
+            cachedSortedItems = items.sortedWith(
+                compareBy<ParsedFeedItem> { it.publishedEpochSec == null }
+                    .thenByDescending { it.publishedEpochSec ?: 0L }
+            )
+        }
         return FeedLoadSnapshot(
-            items = sorted.toList(),
+            items = cachedSortedItems,
             errors = errors.toList(),
             validators = updatedValidators.toMap(),
             completedSources = completedSources,
             totalSources = sources.size,
+            sourceErrors = sourceErrors.toList(),
+            itemsChanged = itemsChanged,
         )
     }
     val gate = Semaphore(4)
@@ -198,21 +205,33 @@ suspend fun loadFeedSources(
             }
             val snapshot = synchronized(items) {
                 completedSources += 1
+                var changed = false
                 outcome
                     .onSuccess { parsed ->
                         if (parsed == null) {
                             // 304：内容未变，沿用旧校验器即可，条目继续走本地缓存
                             updatedValidators[source.url] = saved ?: FeedConditionalValidators()
                         } else {
-                            items += parsed.first.items
+                            if (parsed.first.items.isNotEmpty()) {
+                                items += parsed.first.items
+                                changed = true
+                            }
                             updatedValidators[source.url] = parsed.second
                         }
                     }
-                    .onFailure { error -> errors += friendlyFeedError(source.title, error) }
-                publish()
+                    .onFailure { error ->
+                        val friendly = friendlyFeedError(source.title, error)
+                        errors += friendly
+                        sourceErrors += FeedSourceError(
+                            sourceId = source.id,
+                            sourceTitle = source.title,
+                            message = friendly,
+                        )
+                    }
+                publish(itemsChanged = changed)
             }
             withContext(Dispatchers.Main.immediate) { onUpdate(snapshot) }
         }
     }.awaitAll()
-    synchronized(items) { publish() }
+    synchronized(items) { publish(itemsChanged = false) }
 }

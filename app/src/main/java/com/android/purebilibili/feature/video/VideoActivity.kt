@@ -32,6 +32,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.metrics.performance.JankStats
 import com.android.purebilibili.core.store.SettingsManager
+import com.android.purebilibili.core.store.ContentDisplayPreferences
+import com.android.purebilibili.core.ui.components.LocalContentImageDarkTheme
+import com.android.purebilibili.core.ui.components.LocalContentImageSettings
 import com.android.purebilibili.core.ui.AppThemeConfig
 import com.android.purebilibili.core.ui.common.ProvideAppTextSelectionHost
 import com.android.purebilibili.core.ui.AppWindowSystemUiController
@@ -159,16 +162,23 @@ open class VideoActivity : FragmentActivity() {
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             startActivity(forward)
         }
+        val request = intent.extras?.let(VideoOpenRequest::fromBundle)
+        if (request == null) {
+            finish()
+            return
+        }
         val entryDisplayContext = resolveAppDisplayContext()
         val entryIsInMultiWindowOrFloatingMode = isActivityInMultiWindowOrFloatingMode(
             activity = this,
             displayContext = entryDisplayContext,
         )
-        // 分屏 / 系统小窗（freeform）下窗口可以跟随横竖屏，不再强制竖屏，
-        // 让视频以横屏打开；普通手机窗口维持既有竖屏策略。
+        // 分屏 / 系统小窗（freeform）、全屏入口或已开启自动横竖屏时不再在 onCreate 预锁竖屏，
+        // 交由内嵌 VideoDetailScreen 按当前方向与自动旋转策略接管；其余普通手机入口维持竖屏策略。
         if (
             !isNavigationCardWindow && savedInstanceState == null &&
             !entryIsInMultiWindowOrFloatingMode &&
+            !request.fullscreen &&
+            !SettingsManager.isAutoRotateEnabledSync(this) &&
             shouldUsePhonePlayerOrientation(entryDisplayContext)
         ) {
             applyPlayerRequestedOrientation(
@@ -181,13 +191,7 @@ open class VideoActivity : FragmentActivity() {
         if (!isNavigationCardWindow && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             requestPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
-        
 
-        val request = intent.extras?.let(VideoOpenRequest::fromBundle)
-        if (request == null) {
-            finish()
-            return
-        }
         bindPerformanceCapture(kind = "detail", initialRoute = request.toInitialRoute())
         updateStateFromConfig(resources.configuration)
 
@@ -195,6 +199,9 @@ open class VideoActivity : FragmentActivity() {
             val themeSettings by remember(this@VideoActivity) {
                 SettingsManager.getAppThemeSettings(this@VideoActivity)
             }.collectAsStateWithLifecycle(initialValue = SettingsManager.getInitialAppThemeSettings(this@VideoActivity))
+            val contentImages by remember(this@VideoActivity) {
+                ContentDisplayPreferences.images(this@VideoActivity)
+            }.collectAsStateWithLifecycle(initialValue = ContentDisplayPreferences.imageSnapshot)
             val scheduledDarkTheme = com.android.purebilibili.core.theme.rememberScheduledDarkTheme(themeSettings.darkThemeSchedule)
             val themePreference = com.android.purebilibili.feature.settings.resolveThemePreferenceState(
                 themeMode = themeSettings.themeMode,
@@ -304,6 +311,8 @@ open class VideoActivity : FragmentActivity() {
                     .observe(this@VideoActivity)
                     .collectAsState(initial = com.android.purebilibili.core.store.KeyboardShortcutStore.current)
                 CompositionLocalProvider(
+                    LocalContentImageDarkTheme provides themePreference.useDarkTheme,
+                    LocalContentImageSettings provides contentImages,
                     com.android.purebilibili.core.ui.blur.LocalProgressiveBlurRenderer provides
                         com.android.purebilibili.core.ui.blur.rememberWindowProgressiveBlurRenderer(),
                     // 整卡留给窗口开合；播放器首帧只使用实测封面区域。

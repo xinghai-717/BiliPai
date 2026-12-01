@@ -32,7 +32,6 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
-import android.database.ContentObserver
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -92,7 +91,6 @@ import com.android.purebilibili.core.ui.components.rememberAppGlassMenuSource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -268,6 +266,7 @@ import com.android.purebilibili.core.ui.blur.unifiedBlur
 import com.android.purebilibili.core.util.CardPositionManager
 import com.android.purebilibili.core.ui.transition.VideoCardSourceLayout
 import com.android.purebilibili.core.util.FormatUtils
+import com.android.purebilibili.core.util.homeCoverDecodePolicy
 import com.android.purebilibili.core.util.applyPlayerRequestedOrientation
 import com.android.purebilibili.core.util.layoutHinges
 import com.android.purebilibili.core.util.resolvePlayerWindowOrientationPolicy
@@ -1443,9 +1442,14 @@ internal fun VideoDetailScreenStateHolder(
     // push 到新详情才按入口意图重新初始化；普通入口保持非全屏。
     // 路由全屏意图只作为本次详情的初值；实际方向统一由下方策略按目标视频决定。
     // 不在入场时额外请求横屏，避免竖屏目标先横转、再被目标方向纠正。
-    var userRequestedFullscreen by rememberSaveable(bvid) {
-        mutableStateOf(startInFullscreen)
+    var fullscreenRequest by rememberSaveable(bvid) {
+        mutableStateOf(
+            if (startInFullscreen) VideoDetailFullscreenRequest.Default
+            else VideoDetailFullscreenRequest.None
+        )
     }
+    val userRequestedFullscreen = fullscreenRequest != VideoDetailFullscreenRequest.None
+    val singleVideoPortraitFullscreen = fullscreenRequest == VideoDetailFullscreenRequest.SingleVideoPortrait
     var manualPortraitHoldActive by rememberSaveable { mutableStateOf(false) }
     var preserveCurrentFrameOnFullscreenChange by remember { mutableStateOf(false) }
     var pendingFullscreenPositionRestoreMs by remember(currentBvid, playbackTargetCid) {
@@ -1465,10 +1469,9 @@ internal fun VideoDetailScreenStateHolder(
             initialValue = com.android.purebilibili.core.store.FullscreenMode.AUTO,
             lifecycle = lifecycleOwner.lifecycle
         )
-    val prefersManualFullscreenMode = remember(fullscreenMode) {
+    val prefersManualFullscreenMode = singleVideoPortraitFullscreen ||
         fullscreenMode == com.android.purebilibili.core.store.FullscreenMode.NONE ||
-            fullscreenMode == com.android.purebilibili.core.store.FullscreenMode.VERTICAL
-    }
+        fullscreenMode == com.android.purebilibili.core.store.FullscreenMode.VERTICAL
     val playerPresentation = remember(
         displayContext,
         isLandscape,
@@ -1591,7 +1594,7 @@ internal fun VideoDetailScreenStateHolder(
         manualFullscreenRequested = userRequestedFullscreen,
         isFullscreenMode = isFullscreenMode,
         requestEnvironmentKey = isOrientationDrivenFullscreen,
-        onReleaseManualFullscreenRequest = { userRequestedFullscreen = false }
+        onReleaseManualFullscreenRequest = { fullscreenRequest = VideoDetailFullscreenRequest.None }
     )
     LaunchedEffect(isFullscreenMode) {
         if (preserveCurrentFrameOnFullscreenChange) {
@@ -2082,7 +2085,9 @@ internal fun VideoDetailScreenStateHolder(
     val autoRotateEnabled by remember(context) {
         com.android.purebilibili.core.store.SettingsManager.getAutoRotateEnabled(context)
     }.collectAsStateWithLifecycle(
-            initialValue = false,
+            initialValue = remember(context) {
+                com.android.purebilibili.core.store.SettingsManager.isAutoRotateEnabledSync(context)
+            },
             lifecycle = lifecycleOwner.lifecycle
         )
     val rotationSensitivity by remember(context) {
@@ -2095,26 +2100,7 @@ internal fun VideoDetailScreenStateHolder(
             initialValue = false,
             lifecycle = lifecycleOwner.lifecycle
         )
-    val rotationResolver = context.applicationContext.contentResolver
-    var systemAutoRotateEnabled by remember(rotationResolver) {
-        mutableStateOf(
-            Settings.System.getInt(rotationResolver, Settings.System.ACCELEROMETER_ROTATION, 0) != 0
-        )
-    }
-    DisposableEffect(rotationResolver) {
-        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
-            override fun onChange(selfChange: Boolean) {
-                systemAutoRotateEnabled = Settings.System.getInt(
-                    rotationResolver, Settings.System.ACCELEROMETER_ROTATION, 0
-                ) != 0
-            }
-        }
-        rotationResolver.registerContentObserver(
-            Settings.System.getUriFor(Settings.System.ACCELEROMETER_ROTATION), false, observer
-        )
-        observer.onChange(false)
-        onDispose { rotationResolver.unregisterContentObserver(observer) }
-    }
+    val systemAutoRotateEnabled by rememberSystemAutoRotateEnabled(context)
     // The app switch explicitly opts into sensor rotation, independently of the system lock.
     val sensorAutoRotateEnabled = autoRotateEnabled
 
@@ -2821,7 +2807,7 @@ internal fun VideoDetailScreenStateHolder(
         when (decision.orientationRequest) {
             ContinuousPlayerOrientationRequest.None -> Unit
             ContinuousPlayerOrientationRequest.Landscape -> {
-                userRequestedFullscreen = true
+                fullscreenRequest = VideoDetailFullscreenRequest.Default
                 manualPortraitHoldActive = false
                 activity?.applyPlayerRequestedOrientation(
                     requestedOrientation = resolvePhoneFullscreenEnterOrientation(
@@ -2832,7 +2818,7 @@ internal fun VideoDetailScreenStateHolder(
                 )
             }
             ContinuousPlayerOrientationRequest.Portrait -> {
-                userRequestedFullscreen = false
+                fullscreenRequest = VideoDetailFullscreenRequest.None
                 manualPortraitHoldActive = true
                 activity?.applyPlayerRequestedOrientation(
                     requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT,
@@ -2852,7 +2838,7 @@ internal fun VideoDetailScreenStateHolder(
         // The portrait pager owns the surface and orientation. Keep the landscape host
         // collapsed even while Configuration still reports its previous landscape bounds.
         if (isPortraitFullscreen) {
-            userRequestedFullscreen = false
+            fullscreenRequest = VideoDetailFullscreenRequest.None
             if (isOrientationDrivenFullscreen && orientationRequestsAllowed) {
                 manualPortraitHoldActive = true
                 if (activity?.requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_PORTRAIT) {
@@ -2969,6 +2955,7 @@ internal fun VideoDetailScreenStateHolder(
         autoRotateEnabled,
         systemAutoRotateEnabled,
         fullscreenMode,
+        singleVideoPortraitFullscreen,
         useTabletLayout,
         isOrientationDrivenFullscreen,
         isFullscreenMode,
@@ -2989,7 +2976,11 @@ internal fun VideoDetailScreenStateHolder(
         val requestedOrientation = resolvePhoneVideoRequestedOrientation(
             autoRotateEnabled = sensorAutoRotateEnabled,
             systemAutoRotateEnabled = systemAutoRotateEnabled,
-            fullscreenMode = fullscreenMode,
+            fullscreenMode = if (singleVideoPortraitFullscreen) {
+                com.android.purebilibili.core.store.FullscreenMode.VERTICAL
+            } else {
+                fullscreenMode
+            },
             isCompactDevice = orientationPolicyDevice,
             isOrientationDrivenFullscreen = isOrientationDrivenFullscreen,
             isFullscreenMode = isFullscreenMode,
@@ -3006,6 +2997,18 @@ internal fun VideoDetailScreenStateHolder(
             isCurrentlyLandscape = isLandscape,
         ) ?: return@LaunchedEffect
 
+        val initialNowMs = SystemClock.elapsedRealtime()
+        val remainingSettleMs = resolvePhoneAutoRotateRemainingSettleMs(
+            candidateOrientation = requestedOrientation,
+            lastLandscapeAppliedAtMs = lastPhoneAutoRotateLandscapeAppliedAtMs,
+            nowMs = initialNowMs,
+            lastPortraitAppliedAtMs = lastPhoneAutoRotatePortraitAppliedAtMs,
+        )
+        if (remainingSettleMs > 0L) {
+            // 若在 500ms 冷却期内发生显式状态变化，等待冷却结束再应用而非静默丢弃；
+            // 若期间有新的状态变化，Compose 会自动取消本次协程。
+            kotlinx.coroutines.delay(remainingSettleMs)
+        }
         val nowMs = SystemClock.elapsedRealtime()
         val targetToApply = resolvePhoneAutoRotateTargetToApply(
             candidateOrientation = requestedOrientation,
@@ -3014,16 +3017,18 @@ internal fun VideoDetailScreenStateHolder(
             lastPortraitAppliedAtMs = lastPhoneAutoRotatePortraitAppliedAtMs,
         ) ?: return@LaunchedEffect
 
-        activity?.applyPlayerRequestedOrientation(
+        val applied = activity?.applyPlayerRequestedOrientation(
             requestedOrientation = targetToApply,
             displayContext = displayContext,
-        )
-        if (targetToApply == ActivityInfo.SCREEN_ORIENTATION_PORTRAIT) {
-            lastPhoneAutoRotatePortraitAppliedAtMs = nowMs
-            lastPhoneAutoRotateLandscapeAppliedAtMs = null
-        } else if (isLandscapeRequestedOrientation(targetToApply)) {
-            lastPhoneAutoRotateLandscapeAppliedAtMs = nowMs
-            lastPhoneAutoRotatePortraitAppliedAtMs = null
+        ) == true
+        if (applied) {
+            if (targetToApply == ActivityInfo.SCREEN_ORIENTATION_PORTRAIT) {
+                lastPhoneAutoRotatePortraitAppliedAtMs = nowMs
+                lastPhoneAutoRotateLandscapeAppliedAtMs = null
+            } else if (isLandscapeRequestedOrientation(targetToApply)) {
+                lastPhoneAutoRotateLandscapeAppliedAtMs = nowMs
+                lastPhoneAutoRotatePortraitAppliedAtMs = null
+            }
         }
         com.android.purebilibili.core.util.Logger.d(
             "VideoDetailScreen",
@@ -3052,13 +3057,16 @@ internal fun VideoDetailScreenStateHolder(
         orientationRequestsAllowed = orientationRequestsAllowed,
         latestOrientationRequestsAllowed = latestOrientationRequestsAllowed,
         userRequestedFullscreen = userRequestedFullscreen,
-        onClearUserRequestedFullscreen = { userRequestedFullscreen = false },
+        onClearUserRequestedFullscreen = { fullscreenRequest = VideoDetailFullscreenRequest.None },
         landscapeHoldEnabled = landscapeHoldEnabled,
         rotationSensitivity = rotationSensitivity,
         lastLandscapeAppliedAtMsState = lastPhoneAutoRotateLandscapeAppliedAtMsState,
         lastPortraitAppliedAtMsState = lastPhoneAutoRotatePortraitAppliedAtMsState,
     )
     val portraitExperienceEnabled = shouldEnablePortraitExperience()
+    val fullscreenButtonOpensPortraitFeed by remember(context) {
+        SettingsManager.getFullscreenButtonOpensPortraitFeed(context)
+    }.collectAsStateWithLifecycle(initialValue = true)
     val useOfficialInlinePortraitDetailExperience = shouldUseOfficialInlinePortraitDetailExperience(
         useTabletLayout = useTabletLayout,
         isVerticalVideo = isVerticalVideo,
@@ -3089,7 +3097,7 @@ internal fun VideoDetailScreenStateHolder(
             portraitSyncSnapshotCid = (uiState as? VideoPlaybackUiState.Success)?.info?.cid ?: 0L
             portraitSyncSnapshotPositionMs = playerState.player.currentPosition.coerceAtLeast(0L)
             hasPendingPortraitSync = false
-            userRequestedFullscreen = false
+            fullscreenRequest = VideoDetailFullscreenRequest.None
             if (isOrientationDrivenFullscreen) {
                 applyContinuousPlayerDecision(
                     reduceContinuousPlayerTransition(
@@ -3556,7 +3564,6 @@ internal fun VideoDetailScreenStateHolder(
         } else toggleVideoDetailFullscreen(
             activity = activity,
             isOrientationDrivenFullscreen = isOrientationDrivenFullscreen,
-            isLandscape = isLandscape,
             isFullscreenMode = isFullscreenMode,
             isCompactDevice = orientationPolicyDevice,
             fullscreenMode = fullscreenMode,
@@ -3564,11 +3571,14 @@ internal fun VideoDetailScreenStateHolder(
             preferPortraitForFlatFoldable = false,
             displayContext = displayContext,
             portraitExperienceEnabled = portraitExperienceEnabled,
+            fullscreenButtonOpensPortraitFeed = fullscreenButtonOpensPortraitFeed,
             onEnterPortraitFullscreen = { enterPortraitFullscreen() },
-            onUserRequestedFullscreenChange = { requested ->
-                userRequestedFullscreen = requested
-                if (!isOrientationDrivenFullscreen) {
-                    latestOnImmersivePlaybackChanged(requested || isPortraitFullscreen || isPipMode)
+            onFullscreenRequestChange = { request ->
+                fullscreenRequest = request
+                if (!isOrientationDrivenFullscreen || request == VideoDetailFullscreenRequest.SingleVideoPortrait) {
+                    latestOnImmersivePlaybackChanged(
+                        request != VideoDetailFullscreenRequest.None || isPortraitFullscreen || isPipMode
+                    )
                 }
             },
             onManualPortraitHoldActiveChange = { active -> manualPortraitHoldActive = active }
@@ -3611,7 +3621,7 @@ internal fun VideoDetailScreenStateHolder(
         directPortraitEntry = directPortraitEntryFromRoute,
         continuousPlayerPhase = continuousPlayerPhase.takeIf { continuousFullscreenTransitionEnabled },
         landscapeBackShowsComments = landscapeBackShowsComments,
-        canShowLandscapeComments = canShowLandscapeComments,
+        canShowLandscapeComments = canShowLandscapeComments && !singleVideoPortraitFullscreen,
         landscapeCommentsVisible = landscapeCommentPanelVisible,
     )
     fun consumeLocalBack(): Boolean {
@@ -4209,11 +4219,15 @@ internal fun VideoDetailScreenStateHolder(
                         ).dp
                         val screenWidthDp = effectiveLayoutWidthDp.dp
                         val screenHeightDp = effectiveLayoutHeightDp.dp
-                        val inlineVideoAspectRatio = resolvePhoneInlineVideoAspectRatio(
-                            info = detailContentState?.info,
-                            bvid = currentBvid,
-                            cid = playbackTargetCid,
-                        )
+                        val inlineVideoAspectRatio =
+                            if (videoSharedPlaybackIntent == VideoSharedTransitionPlaybackIntent.CoverFirst) {
+                                // A route can gain its first CID after the waiting cover is already visible.
+                                remember(currentBvid) {
+                                    resolvePhoneInlineVideoAspectRatio(detailContentState?.info, currentBvid, playbackTargetCid)
+                                }
+                            } else {
+                                resolvePhoneInlineVideoAspectRatio(detailContentState?.info, currentBvid, playbackTargetCid)
+                            }
                         val videoHeight = resolvePhoneInlineVideoViewportHeightDp(
                             windowWidthDp = effectiveLayoutWidthDp,
                             windowHeightDp = effectiveLayoutHeightDp,
@@ -4827,6 +4841,7 @@ internal fun VideoDetailScreenStateHolder(
                             val source = residentCoverSource ?: return@remember null
                             coil3.request.ImageRequest.Builder(context)
                                 .data(source.url)
+                                .homeCoverDecodePolicy()
                                 .apply {
                                     if (source.decodeWidthPx > 0 && source.decodeHeightPx > 0) {
                                         size(source.decodeWidthPx, source.decodeHeightPx)
@@ -4852,8 +4867,7 @@ internal fun VideoDetailScreenStateHolder(
 
                         //  播放器容器按当前顶部避让高度计算，避免隐藏状态栏后留下黑边。
                         //  [修复] 始终保持播放器在 Composition 中，避免隐藏时重新创建导致重载
-                        // Landing: remeasure media to the list cover box so Crop pixels and cover
-                        // edges already match before the flying entry hands off to the home card.
+                        // Remeasure media to the source cover box before handing off to the list card.
                         val miuixLandingState =
                             com.android.purebilibili.core.ui.transition
                                 .LocalMiuixVideoCardTransitionState.current
@@ -5000,7 +5014,13 @@ internal fun VideoDetailScreenStateHolder(
                                 }
                             }
                         }
-                        val residentCoverContentScale = VideoDetailCoverContentScale
+                        val residentCoverContentScale = when {
+                            landingLayoutForMedia != null &&
+                                miuixLandingState.sourceChromeSnapshot?.coverPresentation?.fitImage == true ->
+                                ContentScale.Fit
+                            isVerticalVideo -> ContentScale.Crop
+                            else -> VideoDetailCoverContentScale
+                        }
                         val nowPlayingMediaAlphaProvider: () -> Float = {
                             resolveVideoDetailNowPlayingMediaAlpha(
                                 ownsNowPlayingTransition = entryOwnsMiuixCardTransition &&
@@ -5081,7 +5101,7 @@ internal fun VideoDetailScreenStateHolder(
                                     inlineHeightProvider = { inlinePlayerHeight.value },
                                     fullscreenHeight = fullscreenPlayerHeight,
                                     enabled = continuousFullscreenTransitionEnabled,
-                                    // Loading cover and playback share 16:9 geometry; the first frame must not resize the viewport.
+                                    // Loading cover and playback share the same viewport through the first frame.
                                     preferLayoutWidthInline = !useOfficialInlinePortraitDetailExperience &&
                                         !suppressPhoneDetailBodyForDirectPortrait &&
                                         !isPhoneTheaterActive,
@@ -5225,11 +5245,7 @@ internal fun VideoDetailScreenStateHolder(
                                         .fillMaxSize()
                                         .zIndex(1f)
                                         .videoDetailTopOverscrollZoom(topOverscrollZoomState),
-                                    contentScale = if (isVerticalVideo) {
-                                        ContentScale.Crop
-                                    } else {
-                                        residentCoverContentScale
-                                    }
+                                    contentScale = residentCoverContentScale,
                                 )
                             }
                             Box(
@@ -5414,22 +5430,6 @@ internal fun VideoDetailScreenStateHolder(
                                         bottom = size.height * reveal,
                                     ) {
                                         this@drawWithContent.drawContent()
-                                    }
-                                    val collapseShadowAlpha =
-                                        resolveVideoDetailCollapseShadowAlpha(layoutCollapseProgress.value)
-                                    if (collapseShadowAlpha > 0f) {
-                                        val shadowHeight = 20.dp.toPx()
-                                        clipRect(bottom = shadowHeight) {
-                                            drawRect(
-                                                brush = Brush.verticalGradient(
-                                                    colors = listOf(
-                                                        Color.Black.copy(alpha = collapseShadowAlpha),
-                                                        Color.Transparent,
-                                                    ),
-                                                    endY = shadowHeight,
-                                                )
-                                            )
-                                        }
                                     }
                                 }
                                 .graphicsLayer {

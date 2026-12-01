@@ -1,6 +1,7 @@
 // 文件路径: feature/video/screen/TabletVideoLayout.kt
 package com.android.purebilibili.feature.video.screen
 
+import com.android.purebilibili.core.ui.components.rememberContentImageDimFilter
 import com.android.purebilibili.feature.video.ui.components.commentSectionNotice
 import com.android.purebilibili.navigation.tabSelectedPage
 import com.android.purebilibili.navigation.tabIndicatorPosition
@@ -1322,7 +1323,18 @@ internal fun TabletSecondaryContent(
                         )
                     } else {
                         val commentGlassEnabled = com.android.purebilibili.core.ui.LocalAppThemeConfig.current.liquidGlassEnabled
-                        val commentChromeBackdropSource = if (commentGlassEnabled) {
+                        val commentBarGlassEnabled = rememberVideoCommentBarGlassEnabled()
+                        val commentListBottomPadding = if (commentBarGlassEnabled) {
+                            104.dp
+                        } else {
+                            resolveBottomInputBarContentBottomPadding(
+                                showBar = true,
+                                floatingLiquidGlass = false,
+                                showActionButtonsFallback = false,
+                                replyButtonBottomInset = commentReplyButtonBottomInset(),
+                            )
+                        }
+                        val commentChromeBackdropSource = if (commentGlassEnabled || commentBarGlassEnabled) {
                             com.android.purebilibili.core.ui.blur.rememberChromeBackdropSource()
                         } else null
                         val commentChromeBackdrop = commentChromeBackdropSource?.backdrop
@@ -1356,7 +1368,7 @@ internal fun TabletSecondaryContent(
                                     start = 8.dp,
                                     top = 8.dp,
                                     end = 8.dp,
-                                    bottom = 104.dp,
+                                    bottom = commentListBottomPadding,
                                 )
                             ) {
                             commentSectionNotice(commentState.pageControl)
@@ -1502,6 +1514,7 @@ internal fun TabletSecondaryContent(
 
                         BottomInputBar(
                             modifier = Modifier.align(Alignment.BottomCenter),
+                            floatingLiquidGlass = commentBarGlassEnabled,
                             isLiked = engagementState.isLiked,
                             likeStatusKnown = engagementState.likeStatusKnown,
                             isFavorited = engagementState.isFavorited,
@@ -1721,6 +1734,7 @@ private fun TabletCollectionPane(
                         .clip(AppShapes.container(ContainerLevel.Chip)),
                 ) {
                     coil3.compose.AsyncImage(
+                        colorFilter = rememberContentImageDimFilter(),
                         model = com.android.purebilibili.core.util.FormatUtils.fixImageUrl(episode.arc?.pic.orEmpty()),
                         contentDescription = episode.title,
                         contentScale = ContentScale.Crop,
@@ -2041,6 +2055,7 @@ private fun ScrollableVideoInfoSection(
                                     .background(MaterialTheme.colorScheme.surfaceVariant)
                             ) {
                                 coil3.compose.AsyncImage(
+                                    colorFilter = rememberContentImageDimFilter(),
                                     model = com.android.purebilibili.core.util.FormatUtils.fixImageUrl(video.pic),
                                     contentDescription = null,
                                     contentScale = ContentScale.Crop,

@@ -2,6 +2,7 @@
 
 package com.android.purebilibili.feature.video.screen
 
+import com.android.purebilibili.core.ui.components.rememberContentImageDimFilter
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -101,6 +102,7 @@ internal fun VideoDetailPortraitOverlayAdapter(
                 .background(Color.Black)
         ) {
             AsyncImage(
+                colorFilter = rememberContentImageDimFilter(),
                 model = entryCoverUrl,
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
@@ -108,7 +110,7 @@ internal fun VideoDetailPortraitOverlayAdapter(
             )
         }
     }
-    // 内嵌进入直接更新全屏布局并复用播放器，退出保留原有缩放与位移。
+    // 独立播放器可在退场时继续显示。共享播放器随详情恢复，需要同时移除浮层。
     val portraitExitTransition = remember(motionSpec) {
         val exitSpec = emphasizedExitTween<Float>(motionSpec.exitDurationMillis)
         fadeOut(exitSpec) + scaleOut(
@@ -129,6 +131,7 @@ internal fun VideoDetailPortraitOverlayAdapter(
                 .peekPortraitOnlyVerticalRecommendations()
         }
     )
+    if (sharedPlayer != null && !showPortraitFullscreen) return
     AnimatedVisibility(
         visible = entryTransitionFinished &&
             showPortraitFullscreen &&

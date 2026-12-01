@@ -1,6 +1,7 @@
 // 文件路径: feature/video/VideoPlayerSection.kt
 package com.android.purebilibili.feature.video.ui.section
 
+import com.android.purebilibili.core.ui.components.rememberContentImageDimFilter
 import com.android.purebilibili.core.util.toUserFriendlyMessage
 
 import com.android.purebilibili.core.plugin.BuiltinPluginIds
@@ -204,6 +205,8 @@ import androidx.media3.common.Player
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.VideoSize
 import androidx.media3.ui.PlayerView
+import com.android.purebilibili.core.store.DanmakuSettings
+import com.android.purebilibili.core.store.DanmakuSettingsScope
 import com.android.purebilibili.core.store.FullscreenAspectRatio
 import com.android.purebilibili.core.plugin.PluginManager
 import com.android.purebilibili.core.store.SettingsManager
@@ -222,6 +225,7 @@ import com.android.purebilibili.core.ui.transition.resolveVideoSharedTransitionS
 import com.android.purebilibili.core.ui.transition.resolveVideoSharedTransitionVisualSpec
 import com.android.purebilibili.core.ui.transition.videoSharedElementBoundsTransformSpec
 import com.android.purebilibili.core.util.FormatUtils
+import com.android.purebilibili.core.util.homeCoverDecodePolicy
 import com.android.purebilibili.core.util.HapticType
 import com.android.purebilibili.core.util.Logger
 import com.android.purebilibili.core.util.applyPlayerRequestedOrientation
@@ -487,7 +491,7 @@ private fun BoxScope.VideoSubtitleOverlayHost(
 }
 
 @Composable
-private fun BoxScope.VideoPlayerJumpAheadChip(
+internal fun BoxScope.VideoPlayerJumpAheadChip(
     candidate: com.android.purebilibili.feature.video.ui.overlay.JumpAheadCandidate?,
     generation: Long,
     enabled: Boolean,
@@ -702,7 +706,7 @@ internal fun VideoPlayerDanmakuPoolHost(
     bvid: String,
     cid: Long,
     danmakuManager: DanmakuManager,
-    activeDanmakuScope: com.android.purebilibili.core.store.DanmakuSettingsScope,
+    activeDanmakuScope: DanmakuSettingsScope,
     currentPositionMs: Long,
     likedDanmakuIdsFlow: kotlinx.coroutines.flow.StateFlow<Set<Long>>,
     onSeekTo: (Long) -> Unit,
@@ -3427,16 +3431,22 @@ private fun VideoPlayerSectionContent(
                 useTabletLayout = useTabletDanmakuStyle,
             )
         }
-        val useFullscreenDanmakuBaseline =
-            activeDanmakuScope == com.android.purebilibili.core.store.DanmakuSettingsScope.LANDSCAPE
+        val useFullscreenDanmakuBaseline = activeDanmakuScope == DanmakuSettingsScope.LANDSCAPE
 
-        val danmakuSettings by remember(context, activeDanmakuScope) {
-            com.android.purebilibili.core.store.SettingsManager.getDanmakuSettings(context, activeDanmakuScope)
-        }.collectAsStateWithLifecycle(
-                initialValue = com.android.purebilibili.core.store.DanmakuSettings(),
-                lifecycle = lifecycleOwner.lifecycle
-            )
-        val danmakuEnabled = danmakuSettings.enabled
+        // 两份设置均提前读取，切换全屏时直接使用对应配置。
+        val inlineDanmakuSettings by remember(context) {
+            SettingsManager.getDanmakuSettings(context, DanmakuSettingsScope.PORTRAIT)
+        }.collectAsStateWithLifecycle<DanmakuSettings?>(initialValue = null, lifecycle = lifecycleOwner.lifecycle)
+        val fullscreenDanmakuSettings by remember(context) {
+            SettingsManager.getDanmakuSettings(context, DanmakuSettingsScope.LANDSCAPE)
+        }.collectAsStateWithLifecycle<DanmakuSettings?>(initialValue = null, lifecycle = lifecycleOwner.lifecycle)
+        val loadedDanmakuSettings = if (useFullscreenDanmakuBaseline) {
+            fullscreenDanmakuSettings
+        } else {
+            inlineDanmakuSettings
+        }
+        val danmakuSettings = loadedDanmakuSettings ?: DanmakuSettings()
+        val danmakuEnabled = loadedDanmakuSettings?.enabled == true
         val danmakuOpacity = danmakuSettings.opacity
         val danmakuFontScale = danmakuSettings.fontScale
         val danmakuFontWeight = danmakuSettings.fontWeight
@@ -3489,11 +3499,16 @@ private fun VideoPlayerSectionContent(
             hostLifecycleStarted = hostLifecycleStarted,
             isPortraitFullscreen = isPortraitFullscreen,
         )
-        LaunchedEffect(danmakuManager, cid, aid, danmakuEnabled, runDanmakuHostEffects) {
+        LaunchedEffect(danmakuManager, loadedDanmakuSettings, runDanmakuHostEffects) {
+            if (runDanmakuHostEffects && loadedDanmakuSettings != null) {
+                danmakuManager.updateSettings(settings = loadedDanmakuSettings)
+            }
+        }
+        val danmakuSettingsLoaded = loadedDanmakuSettings != null
+        LaunchedEffect(danmakuManager, cid, aid, danmakuEnabled, danmakuSettingsLoaded, runDanmakuHostEffects) {
             // 相关推荐 push 会让新旧详情页在转场期间同时处于 STARTED。旧页不得再次
             // Enable/load 同一播放身份的 Session，否则会取消新 cid 请求或把新数据同步到旧播放器。
-            if (!runDanmakuHostEffects) return@LaunchedEffect
-            danmakuManager.updateSettings(settings = danmakuSettings)
+            if (!runDanmakuHostEffects || !danmakuSettingsLoaded) return@LaunchedEffect
             when (
                 resolveVideoPlayerDanmakuEngineSyncAction(
                     danmakuEnabled = danmakuEnabled,
@@ -3832,11 +3847,6 @@ private fun VideoPlayerSectionContent(
             ) {
                 player.play()
             }
-        }
-
-        //  弹幕设置变化时实时应用
-        LaunchedEffect(danmakuManager, danmakuSettings) {
-            danmakuManager.updateSettings(settings = danmakuSettings)
         }
 
         // 每个 Compose owner 严格成对绑定/解绑；SessionFactory 负责跨渲染目标复用。
@@ -4803,35 +4813,66 @@ private fun VideoPlayerSectionContent(
                     }
                     val decodeW = stationaryListCoverDecodeWidthPx
                     val decodeH = stationaryListCoverDecodeHeightPx
-                    AsyncImage(
-                        model = coil3.request.ImageRequest.Builder(LocalContext.current)
+                    val context = LocalContext.current
+                    val coverRequest = remember(context, currentCoverUrl, sharedCoverCacheKey, useStationaryListCover, decodeW, decodeH) {
+                        coil3.request.ImageRequest.Builder(context)
                             .data(currentCoverUrl)
                             .apply {
-                                if (useStationaryListCover && decodeW > 0 && decodeH > 0) {
-                                    size(decodeW, decodeH)
+                                if (useStationaryListCover) {
+                                    homeCoverDecodePolicy()
+                                    if (decodeW > 0 && decodeH > 0) size(decodeW, decodeH)
                                 }
                             }
-                            // Same memory/disk key as list AsyncImage when stationary is set.
                             .placeholderMemoryCacheKey(sharedCoverCacheKey)
                             .memoryCacheKey(sharedCoverCacheKey)
                             .diskCacheKey(sharedCoverCacheKey)
-                            // 交接动画由视频层负责，封面请求在退场时也保持同一配置。
                             .crossfade(false)
-                            .build(),
+                            .build()
+                    }
+                    val blendOpeningCover = openingCoverPainter != null &&
+                        videoSharedPlaybackIntent == VideoSharedTransitionPlaybackIntent.CoverFirst
+                    var openingCoverTargetAlpha by remember(coverRequest, blendOpeningCover) {
+                        mutableStateOf(if (blendOpeningCover) 0f else 1f)
+                    }
+                    var openingCoverNeedsBlend by remember(coverRequest, blendOpeningCover) {
+                        mutableStateOf(false)
+                    }
+                    val openingCoverAlpha = if (blendOpeningCover) {
+                        val reduceMotion = rememberSystemReduceMotion() ||
+                            !com.android.purebilibili.core.ui.LocalComponentMotionEnabled.current
+                        animateFloatAsState(
+                            targetValue = openingCoverTargetAlpha,
+                            animationSpec = if (openingCoverNeedsBlend && !reduceMotion) {
+                                continuityTween(coverMotionSpec.enterFadeDurationMillis)
+                            } else snap(),
+                            label = "openingCoverImageBlend",
+                        )
+                    } else null
+                    AsyncImage(
+                        colorFilter = rememberContentImageDimFilter(),
+                        model = coverRequest,
                         contentDescription = null,
                         contentScale = when (entryPresentationSpec.coverContentScaleMode) {
                             VideoPlayerCoverContentScaleMode.Crop -> ContentScale.Crop
                             VideoPlayerCoverContentScaleMode.Fit -> ContentScale.Fit
                         },
-                        onSuccess = if (statusBarBackdrop != null) {
-                            { success ->
+                        onSuccess = { success ->
+                            if (blendOpeningCover) {
+                                openingCoverNeedsBlend = !useStationaryListCover ||
+                                    success.result.dataSource != coil3.decode.DataSource.MEMORY_CACHE
+                                openingCoverTargetAlpha = 1f
+                            }
+                            if (statusBarBackdrop != null) {
                                 val bitmap = (success.result.image as? BitmapImage)?.bitmap
                                 if (bitmap != null && success.result.request.data == currentCoverUrl) {
                                     statusBarBackdrop.coverImage.value = InlineStatusBarImage(bitmap.asImageBitmap())
                                 }
                             }
-                        } else null,
-                        modifier = Modifier.fillMaxSize()
+                        },
+                        modifier = Modifier.fillMaxSize().then(
+                            if (openingCoverAlpha != null) Modifier.graphicsLayer { alpha = openingCoverAlpha.value }
+                            else Modifier,
+                        ),
                     )
                 }
 
