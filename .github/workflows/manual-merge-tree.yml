@@ -37,20 +37,29 @@ jobs:
           echo "UPSTREAM_SHA=${UPSTREAM_SHA}"
           echo "BASE_SHA=${BASE_SHA}"
 
+          GRADLE_UP="app/build.gradle.kts"
+          MAIN_ACTIVITY="app/src/main/java/com/android/purebilibili/MainActivity.kt"
+
           if git merge --no-edit --no-gpg-sign "upstream/main"; then
             echo "MERGE=clean"
           else
             CONFLICTS="$(git diff --name-only --diff-filter=U | tr '\n' ' ')"
             echo "CONFLICTS=${CONFLICTS}"
-            # 只允许 app/build.gradle.kts 一处冲突：保留本仓库定制（包名、minify 开关、
-            # debug 命名、配置缓存修复），版本号跟随上游。
-            if [ "${CONFLICTS}" != "app/build.gradle.kts " ]; then
-              git merge --abort || true
-              echo "::error::unexpected conflicts: ${CONFLICTS}"
-              exit 1
-            fi
-            git checkout --ours -- app/build.gradle.kts
-
+            case "${CONFLICTS}" in
+              "${GRADLE_UP} "|"${GRADLE_UP} ${MAIN_ACTIVITY} ")
+                git checkout --ours -- "${GRADLE_UP}"
+                if [ "${CONFLICTS}" = "${GRADLE_UP} ${MAIN_ACTIVITY} " ]; then
+                  # MainActivity 以最新的上游版本为准，本地两处「用户离开」标记由脚本补回
+                  git checkout --theirs -- "${MAIN_ACTIVITY}"
+                fi
+                echo "MERGE=resolved"
+                ;;
+              *)
+                git merge --abort || true
+                echo "::error::unexpected conflicts: ${CONFLICTS}"
+                exit 1
+                ;;
+            esac
           fi
 
           # 版本号始终对齐上游(不硬编码,跟随上游发版):
@@ -64,7 +73,13 @@ jobs:
           fi
           sed -i -E "s/versionCode = [0-9]+/versionCode = ${UP_CODE}/; s/versionName = \"[^\"]+\"/versionName = \"${UP_NAME}\"/" app/build.gradle.kts
           grep -nE 'versionCode = |versionName = "' app/build.gradle.kts | head -n 5
+
+          # 幂等补回本地 startup-recovery 修复（上游改动 MainActivity 时会冲突）
+          python3 scripts/resolve_merge_conflicts.py
+
           git add -A
+          echo "--- unmerged files (should be empty) ---"
+          git diff --name-only --diff-filter=U
 
           TREE_SHA="$(git write-tree)"
           echo "TREE_SHA=${TREE_SHA}"
