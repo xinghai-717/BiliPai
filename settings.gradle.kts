@@ -57,11 +57,11 @@ dependencyResolutionManagement {
         // 专用依赖只查询对应仓库，避免在公共仓库和其他私服逐个探测。
         exclusiveContent {
             forRepository {
-                ivy {
-                    name = "SharedViewKit"
-                    url = uri("https://gitee.com/itgsa_sharedviewkit/SharedViewDemo/raw/8a353abbd49ca922ae70253236efab81c68f1c3c/app/libs/")
-                    patternLayout { artifact("[module]-[revision].[ext]") }
-                    metadataSources { artifact() }
+                maven {
+                    // [本地化] 上游原本指向 gitee raw 目录，但该目录里只有 aar（且版本号与坐标
+                    // 1.0.0.5 不符），CI 完全取不到依赖。这里把 aar 随仓库携带并走本地 maven。
+                    name = "SharedViewKitLocal"
+                    url = uri(rootDir.resolve("third_party/maven"))
                 }
             }
             filter { includeModule("gsai.sdk", "sharedview-kit") }
