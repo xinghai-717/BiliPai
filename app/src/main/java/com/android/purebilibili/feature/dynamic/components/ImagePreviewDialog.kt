@@ -606,22 +606,6 @@ private fun ImagePreviewOverlayContent(
     val verticalDismissSnapAnimL = remember { androidx.compose.animation.core.Animatable(0f) }
     val verticalDismissSnapAnimXL = remember { androidx.compose.animation.core.Animatable(0f) }
 
-    fun handleImageSaveResult(success: Boolean, successMessage: String = "图片已保存到相册") {
-        haptic(resolveImagePreviewSaveFeedback(success))
-        Toast.makeText(
-            context,
-            if (success) successMessage else "保存失败，请重试",
-            Toast.LENGTH_SHORT
-        ).show()
-    }
-
-    fun handleImageShareResult(success: Boolean) {
-        haptic(resolveImagePreviewSaveFeedback(success))
-        if (!success) {
-            Toast.makeText(context, "分享失败，请重试", Toast.LENGTH_SHORT).show()
-        }
-    }
-
     //  GIF 图片加载器
     val gifImageLoaderL = if (publicContent) com.android.purebilibili.core.plugin.feed.PublicContentImageLoader.get(contextL) else contextL.imageLoader
 
@@ -657,7 +641,7 @@ private fun ImagePreviewOverlayContent(
     val targetDialogColorModeL = resolveUltraHdrWindowColorMode(
         hasGainmap = currentPageHasHdrL,
         boostEnabled = ultraHdrBoostEnabledL,
-        isDismissingL = isDismissingL,
+        isDismissing = isDismissingL,
     )
     LaunchedEffect(previewHostViewL, targetDialogColorModeL) {
         val dialogWindow = ((previewHostViewL.parent as? DialogWindowProvider)
@@ -682,9 +666,6 @@ private fun ImagePreviewOverlayContent(
 
     val previewLoadFailedStateL = remember(pagerStateL.currentPage) { mutableStateOf(false) }
     var previewLoadFailedL by previewLoadFailedStateL
-
-    fun sourceRectForPage(page: Int): androidx.compose.ui.geometry.Rect? =
-        sourceRect.takeIf { page == initialIndex } ?: sourceRects[page]
 
     val pageDrawIdentityL = remember(pagerStateL.currentPage) { Any() }
     LaunchedEffect(pageDrawIdentityL, requestToken) {
@@ -751,96 +732,6 @@ private fun ImagePreviewOverlayContent(
         }
     }
 
-    fun requestSaveCurrentImage(imageUrl: String) {
-        if (imageUrl.isEmpty() || isSaving) return
-        if (onImageLongPress != null) {
-            onImageLongPress(imageUrl)
-            return
-        }
-        if (storagePermission.isGranted) {
-            isSaving = true
-            scope.launch {
-                val success = saveImageToGallery(context, imageUrl, publicContent = publicContent)
-                isSaving = false
-                withContext(Dispatchers.Main.immediate) {
-                    handleImageSaveResult(success)
-                }
-            }
-        } else {
-            pendingSaveAction = { requestSaveCurrentImage(imageUrl) }
-            storagePermission.request()
-        }
-    }
-
-    fun requestSaveMotionPhoto(imageUrl: String, videoUrl: String) {
-        if (imageUrl.isEmpty() || videoUrl.isEmpty() || isSaving) return
-        if (storagePermission.isGranted) {
-            isSaving = true
-            scope.launch {
-                val success = saveMotionPhotoToGallery(context, imageUrl, videoUrl)
-                isSaving = false
-                withContext(Dispatchers.Main.immediate) {
-                    handleImageSaveResult(success, successMessage = "实况照片已保存到相册")
-                }
-            }
-        } else {
-            pendingSaveAction = { requestSaveMotionPhoto(imageUrl, videoUrl) }
-            storagePermission.request()
-        }
-    }
-
-    fun requestSaveLivePhotoVideo(videoUrl: String) {
-        if (videoUrl.isEmpty() || isSaving) return
-        if (storagePermission.isGranted) {
-            isSaving = true
-            scope.launch {
-                val success = saveLivePhotoVideoToGallery(context, videoUrl)
-                isSaving = false
-                withContext(Dispatchers.Main.immediate) {
-                    handleImageSaveResult(success, successMessage = "实况视频已保存到相册")
-                }
-            }
-        } else {
-            pendingSaveAction = { requestSaveLivePhotoVideo(videoUrl) }
-            storagePermission.request()
-        }
-    }
-
-    fun requestSaveAllImages() {
-        if (images.isEmpty() || isSaving) return
-        val urls = images.map(::normalizeImageUrl).filter(String::isNotEmpty)
-        if (storagePermission.isGranted) {
-            isSaving = true
-            scope.launch {
-                val success = urls.map { saveImageToGallery(context, it, publicContent = publicContent) }.all { it }
-                isSaving = false
-                withContext(Dispatchers.Main.immediate) { handleImageSaveResult(success) }
-            }
-        } else {
-            pendingSaveAction = { requestSaveAllImages() }
-            storagePermission.request()
-        }
-    }
-
-    fun requestShareCurrentImage(imageUrl: String) {
-        if (imageUrl.isEmpty() || isSharing) return
-        isSharing = true
-        scope.launch {
-            try {
-                val success = shareImageFromPreview(context, imageUrl, publicContent = publicContent)
-                handleImageShareResult(success)
-            } finally {
-                isSharing = false
-            }
-        }
-    }
-
-    // 当前页的图片 URL
-    val currentImageUrlL = remember(pagerStateL.currentPage, images) {
-        normalizeImageUrl(images.getOrNull(pagerStateL.currentPage) ?: "")
-    }
-
-    val previewOriginOnScreenStateL = remember { mutableStateOf(Offset.Zero) }
     var previewOriginOnScreenL by previewOriginOnScreenStateL
     // 把前置状态与派生值收进一个本地作用域对象，使 BoxWithConstraints 的 content lambda
     // 只捕获这个对象一个引用；否则 Compose 会生成 84 参数的合成方法，Android 11 的 ART 直接 VerifyError。
@@ -1519,7 +1410,7 @@ private fun ImagePreviewOverlayContent(
                                     )
                                     rotationY = transform.rotationY * gallery3dBlend
                                     translationX = transform.translationXPx * gallery3dBlend
-                                    cameraDistance = 16f * density.density
+                                    cameraDistance = 16f * densityL.density
                                     transformOrigin = TransformOrigin(
                                         pivotFractionX = transform.pivotFractionX,
                                         pivotFractionY = 0.5f
@@ -2551,53 +2442,53 @@ private fun ImagePreviewOverlayContent(
             }
     }
 
-    if (showOrdinaryImageActions) {
+    if (ui.showOrdinaryImageActions) {
         AppAlertDialog(
-            onDismissRequest = { showOrdinaryImageActions = false },
+            onDismissRequest = { ui.showOrdinaryImageActions = false },
             text = {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     ImagePreviewActionButton(
                         label = "查看原图",
                         onClick = {
-                            showOrdinaryImageActions = false
-                            originalQualityPages = originalQualityPages + pagerState.currentPage
+                            ui.showOrdinaryImageActions = false
+                            ui.originalQualityPages = ui.originalQualityPages + ui.pagerState.currentPage
                         }
                     )
                     ImagePreviewActionButton(
                         label = "分享",
                         onClick = {
-                            showOrdinaryImageActions = false
-                            requestShareCurrentImage(currentImageUrl)
+                            ui.showOrdinaryImageActions = false
+                            ui.requestShareCurrentImage(ui.currentImageUrl)
                         }
                     )
                     ImagePreviewActionButton(
                         label = "复制链接",
                         onClick = {
-                            showOrdinaryImageActions = false
-                            val clipboard = context.getSystemService(ClipboardManager::class.java)
-                            clipboard?.setPrimaryClip(ClipData.newPlainText("图片链接", currentImageUrl))
+                            ui.showOrdinaryImageActions = false
+                            val clipboard = ui.context.getSystemService(ClipboardManager::class.java)
+                            clipboard?.setPrimaryClip(ClipData.newPlainText("图片链接", ui.currentImageUrl))
                         }
                     )
                     ImagePreviewActionButton(
                         label = "保存图片",
                         onClick = {
-                            showOrdinaryImageActions = false
-                            requestSaveCurrentImage(currentImageUrl)
+                            ui.showOrdinaryImageActions = false
+                            ui.requestSaveCurrentImage(ui.currentImageUrl)
                         }
                     )
-                    if (!currentLiveVideoUrl.isNullOrBlank()) {
+                    if (!ui.currentLiveVideoUrl.isNullOrBlank()) {
                         ImagePreviewActionButton(
                             label = "保存实况照片 (Motion Photo)",
                             onClick = {
-                                showOrdinaryImageActions = false
-                                requestSaveMotionPhoto(currentImageUrl, currentLiveVideoUrl)
+                                ui.showOrdinaryImageActions = false
+                                ui.requestSaveMotionPhoto(ui.currentImageUrl, ui.currentLiveVideoUrl)
                             }
                         )
                         ImagePreviewActionButton(
                             label = "保存实况视频 (MP4)",
                             onClick = {
-                                showOrdinaryImageActions = false
-                                requestSaveLivePhotoVideo(currentLiveVideoUrl)
+                                ui.showOrdinaryImageActions = false
+                                ui.requestSaveLivePhotoVideo(ui.currentLiveVideoUrl)
                             }
                         )
                     }
@@ -2605,8 +2496,8 @@ private fun ImagePreviewOverlayContent(
                         ImagePreviewActionButton(
                             label = "保存全部图片",
                             onClick = {
-                                showOrdinaryImageActions = false
-                                requestSaveAllImages()
+                                ui.showOrdinaryImageActions = false
+                                ui.requestSaveAllImages()
                             }
                         )
                     }
