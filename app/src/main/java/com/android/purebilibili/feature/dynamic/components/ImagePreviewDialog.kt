@@ -479,95 +479,115 @@ private fun ImagePreviewOverlayContent(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    val density = LocalDensity.current
-    val layoutDirection = LocalLayoutDirection.current
-    val scope = rememberCoroutineScope()
-    val haptic = com.android.purebilibili.core.util.rememberVisibleHapticFeedback(com.android.purebilibili.core.ui.AppHapticScene.RESULTS)
-    val shareIcon = rememberAppShareIcon()
-    val likeIcon = rememberAppLikeIcon()
-    val likeFilledIcon = rememberAppLikeFilledIcon()
-    val commentContext = textContent?.commentContext
+    val contextL = LocalContext.current
+    val densityL = LocalDensity.current
+    val layoutDirectionL = LocalLayoutDirection.current
+    val scopeL = rememberCoroutineScope()
+    val hapticL = com.android.purebilibili.core.util.rememberVisibleHapticFeedback(com.android.purebilibili.core.ui.AppHapticScene.RESULTS)
+    val shareIconL = rememberAppShareIcon()
+    val likeIconL = rememberAppLikeIcon()
+    val likeFilledIconL = rememberAppLikeFilledIcon()
+    val commentContextL = textContent?.commentContext
     // 普通图片与评论图片共用同一套 PiliPlus 风格画廊，不再分叉评论专用 chrome。
-    val useCommentPreviewChrome = false
-    var isSaving by remember { mutableStateOf(false) }
-    var isSharing by remember { mutableStateOf(false) }
-    var showOrdinaryImageActions by remember { mutableStateOf(false) }
+    val useCommentPreviewChromeL = false
+    val isSavingStateL = remember { mutableStateOf(false) }
+    var isSavingL by isSavingStateL
+    val isSharingStateL = remember { mutableStateOf(false) }
+    var isSharingL by isSharingStateL
+    val showOrdinaryImageActionsStateL = remember { mutableStateOf(false) }
+    var showOrdinaryImageActionsL by showOrdinaryImageActionsStateL
 
     //  获取 Activity 和 Window 用于沉浸式控制
-    val activity = remember {
-        var ctx = context
+    val activityL = remember {
+        var ctx = contextL
         while (ctx is ContextWrapper) {
             if (ctx is Activity) return@remember ctx
             ctx = ctx.baseContext
         }
         null
     }
-    val window = remember { activity?.window }
-    val insetsController = remember {
-        window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+    val windowL = remember { activityL?.window }
+    val insetsControllerL = remember {
+        windowL?.let { WindowCompat.getInsetsController(it, it.decorView) }
     }
 
     //  保存原始导航栏颜色
-    val originalNavBarColor = remember { window?.navigationBarColor ?: android.graphics.Color.BLACK }
+    val originalNavBarColorL = remember { windowL?.navigationBarColor ?: android.graphics.Color.BLACK }
     //  [修复] 同步保存原始导航栏图标明暗，退出时一并还原
-    val originalNavBarsLight = remember { insetsController?.isAppearanceLightNavigationBars }
+    val originalNavBarsLightL = remember { insetsControllerL?.isAppearanceLightNavigationBars }
 
     //  进入时动画过渡到沉浸式导航栏（透明黑色），退出时动画恢复，避免颜色瞬间跳变
     DisposableEffect(Unit) {
-        animateWindowNavigationBarColor(window, Color.Transparent.toArgb())
-        insetsController?.isAppearanceLightNavigationBars = false
+        animateWindowNavigationBarColor(windowL, Color.Transparent.toArgb())
+        insetsControllerL?.isAppearanceLightNavigationBars = false
 
         onDispose {
-            animateWindowNavigationBarColor(window, originalNavBarColor)
-            originalNavBarsLight?.let { light ->
-                insetsController?.isAppearanceLightNavigationBars = light
+            animateWindowNavigationBarColor(windowL, originalNavBarColorL)
+            originalNavBarsLightL?.let { light ->
+                insetsControllerL?.isAppearanceLightNavigationBars = light
             }
         }
     }
 
     //  动画状态控制
     // 0f = 关闭/初始状态 (at sourceRect), 1f = 打开状态 (Fullscreen)
-    val animateTrigger = remember { androidx.compose.animation.core.Animatable(0f) }
-    val backEventState = rememberNavigationEventState(NavigationEventInfo.None)
-    val reducePreviewMotion = com.android.purebilibili.core.ui.LocalSystemReduceMotion.current ||
+    val animateTriggerL = remember { androidx.compose.animation.core.Animatable(0f) }
+    val backEventStateL = rememberNavigationEventState(NavigationEventInfo.None)
+    val reducePreviewMotionL = com.android.purebilibili.core.ui.LocalSystemReduceMotion.current ||
         !com.android.purebilibili.core.ui.LocalComponentMotionEnabled.current
-    val predictiveBackGestureEnabled = LocalPredictiveBackGestureEnabled.current
-    val backProgress = if (predictiveBackGestureEnabled) {
-        (backEventState.transitionState as? NavigationEventTransitionState.InProgress)
+    val predictiveBackGestureEnabledL = LocalPredictiveBackGestureEnabled.current
+    val backProgressL = if (predictiveBackGestureEnabledL) {
+        (backEventStateL.transitionState as? NavigationEventTransitionState.InProgress)
             ?.latestEvent
             ?.progress
             ?: 0f
     } else {
         0f
     }
-    var isDismissing by remember { mutableStateOf(false) }
-    var dismissBackdropStartAlpha by remember { mutableFloatStateOf(1f) }
+    val isDismissingStateL = remember { mutableStateOf(false) }
+    var isDismissingL by isDismissingStateL
+    val dismissBackdropStartAlphaStateL = remember { mutableFloatStateOf(1f) }
+    var dismissBackdropStartAlphaL by dismissBackdropStartAlphaStateL
     // Viewport-local image geometry. Window coordinates here would include the Hero transform
     // and get applied a second time by the pager's counter-scale/translation during back scrub.
-    var currentImageDisplayRect by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
-    var dismissImageDisplayRect by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    val currentImageDisplayRectStateL = remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    var currentImageDisplayRectL by currentImageDisplayRectStateL
+    val dismissImageDisplayRectStateL = remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    var dismissImageDisplayRectL by dismissImageDisplayRectStateL
     // 关闭起飞时冻结源缩略图 rect: dismiss 窗口内不再跟读 currentSourceRect,
     // 防止动画中途目标改道(切页/新页无 rect 时 flight 中断退化成淡出)。
-    var dismissSourceRect by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
-    var dismissStartProgress by remember { mutableFloatStateOf(1f) }
-    var dismissStartCornerRadiusDp by remember { mutableFloatStateOf(0f) }
-    var dismissFallbackScale by remember { mutableFloatStateOf(1f) }
-    var dismissOffsetXPx by remember { mutableFloatStateOf(0f) }
-    var dismissOffsetYPx by remember { mutableFloatStateOf(0f) }
-    var dismissStartImageScale by remember { mutableFloatStateOf(1f) }
-    var dismissTargetImageScale by remember { mutableFloatStateOf(1f) }
-    var dismissImageContentRect by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
-    var isPreparingDismiss by remember { mutableStateOf(false) }
-    var activeZoomScale by remember { mutableFloatStateOf(1f) }
+    val dismissSourceRectStateL = remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    var dismissSourceRectL by dismissSourceRectStateL
+    val dismissStartProgressStateL = remember { mutableFloatStateOf(1f) }
+    var dismissStartProgressL by dismissStartProgressStateL
+    val dismissStartCornerRadiusDpStateL = remember { mutableFloatStateOf(0f) }
+    var dismissStartCornerRadiusDpL by dismissStartCornerRadiusDpStateL
+    val dismissFallbackScaleStateL = remember { mutableFloatStateOf(1f) }
+    var dismissFallbackScaleL by dismissFallbackScaleStateL
+    val dismissOffsetXPxStateL = remember { mutableFloatStateOf(0f) }
+    var dismissOffsetXPxL by dismissOffsetXPxStateL
+    val dismissOffsetYPxStateL = remember { mutableFloatStateOf(0f) }
+    var dismissOffsetYPxL by dismissOffsetYPxStateL
+    val dismissStartImageScaleStateL = remember { mutableFloatStateOf(1f) }
+    var dismissStartImageScaleL by dismissStartImageScaleStateL
+    val dismissTargetImageScaleStateL = remember { mutableFloatStateOf(1f) }
+    var dismissTargetImageScaleL by dismissTargetImageScaleStateL
+    val dismissImageContentRectStateL = remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    var dismissImageContentRectL by dismissImageContentRectStateL
+    val isPreparingDismissStateL = remember { mutableStateOf(false) }
+    var isPreparingDismissL by isPreparingDismissStateL
+    val activeZoomScaleStateL = remember { mutableFloatStateOf(1f) }
+    var activeZoomScaleL by activeZoomScaleStateL
     // 放大态退出: 先把 ZoomableImage 子层缩放回弹到 fit,再开始飞回。
-    var zoomResetTrigger by remember { mutableIntStateOf(0) }
-    var isVerticalDismissDragging by remember { mutableStateOf(false) }
-    val longPressSaveEnabled by SettingsManager.getImagePreviewLongPressSaveEnabled(context)
+    val zoomResetTriggerStateL = remember { mutableIntStateOf(0) }
+    var zoomResetTriggerL by zoomResetTriggerStateL
+    val isVerticalDismissDraggingStateL = remember { mutableStateOf(false) }
+    var isVerticalDismissDraggingL by isVerticalDismissDraggingStateL
+    val longPressSaveEnabledL by SettingsManager.getImagePreviewLongPressSaveEnabled(contextL)
         .collectAsStateWithLifecycle(initialValue = true)
-    val gallery3dPageEnabled by SettingsManager.getImagePreview3dPageEnabled(context)
+    val gallery3dPageEnabledL by SettingsManager.getImagePreview3dPageEnabled(contextL)
         .collectAsStateWithLifecycle(initialValue = false)
-    var imagePreviewTextVisible by remember(textContent, defaultTextVisible) {
+    val imagePreviewTextVisibleStateL = remember(textContent, defaultTextVisible) {
         mutableStateOf(
             resolveImagePreviewInitialTextVisibility(
                 hasText = textContent != null,
@@ -575,13 +595,16 @@ private fun ImagePreviewOverlayContent(
             )
         )
     }
+    var imagePreviewTextVisibleL by imagePreviewTextVisibleStateL
 
     // 竖滑跟手用状态值，避免每帧 launch snapTo 竞态导致滑不动。
-    var verticalDismissOffsetYPx by remember { mutableFloatStateOf(0f) }
+    val verticalDismissOffsetYPxStateL = remember { mutableFloatStateOf(0f) }
+    var verticalDismissOffsetYPxL by verticalDismissOffsetYPxStateL
     // 竖滑退出时手指横向漂移的实时位移：图片跟随手指移动到屏幕各处
-    var verticalDismissOffsetXPx by remember { mutableFloatStateOf(0f) }
-    val verticalDismissSnapAnim = remember { androidx.compose.animation.core.Animatable(0f) }
-    val verticalDismissSnapAnimX = remember { androidx.compose.animation.core.Animatable(0f) }
+    val verticalDismissOffsetXPxStateL = remember { mutableFloatStateOf(0f) }
+    var verticalDismissOffsetXPxL by verticalDismissOffsetXPxStateL
+    val verticalDismissSnapAnimL = remember { androidx.compose.animation.core.Animatable(0f) }
+    val verticalDismissSnapAnimXL = remember { androidx.compose.animation.core.Animatable(0f) }
 
     fun handleImageSaveResult(success: Boolean, successMessage: String = "图片已保存到相册") {
         haptic(resolveImagePreviewSaveFeedback(success))
@@ -600,50 +623,53 @@ private fun ImagePreviewOverlayContent(
     }
 
     //  GIF 图片加载器
-    val gifImageLoader = if (publicContent) com.android.purebilibili.core.plugin.feed.PublicContentImageLoader.get(context) else context.imageLoader
+    val gifImageLoaderL = if (publicContent) com.android.purebilibili.core.plugin.feed.PublicContentImageLoader.get(contextL) else contextL.imageLoader
 
-    val contentImageSettings = com.android.purebilibili.core.ui.components.LocalContentImageSettings.current
-    val sourceDataSaver by remember(context) { com.android.purebilibili.core.store.DataSaverState.get(context).active }
-    val initialPlaceholder = remember(images, initialIndex, sourceKey, sourceRect, gifImageLoader, sourceDataSaver, contentImageSettings.listQuality) {
+    val contentImageSettingsL = com.android.purebilibili.core.ui.components.LocalContentImageSettings.current
+    val sourceDataSaverL by remember(contextL) { com.android.purebilibili.core.store.DataSaverState.get(contextL).active }
+    val initialPlaceholderL = remember(images, initialIndex, sourceKey, sourceRect, gifImageLoaderL, sourceDataSaverL, contentImageSettingsL.listQuality) {
         resolveImagePreviewPlaceholder(
-            context, gifImageLoader, sourceKey ?: images.getOrNull(initialIndex).orEmpty(),
-            sourceDataSaver, contentImageSettings.listQuality,
+            contextL, gifImageLoaderL, sourceKey ?: images.getOrNull(initialIndex).orEmpty(),
+            sourceDataSaverL, contentImageSettingsL.listQuality,
             sourceWidthPx = sourceRect?.width?.toInt()?.takeIf { it > 0 },
         )
     }
-    var openingHasDrawable by remember { mutableStateOf(initialPlaceholder.image != null) }
-    var openingStarted by remember { mutableStateOf(false) }
-    val drawnPages = remember { kotlinx.coroutines.channels.Channel<Any>(kotlinx.coroutines.channels.Channel.CONFLATED) }
-    val reportedDrawnPage = remember { arrayOfNulls<Any>(1) }
-    DisposableEffect(drawnPages) {
-        onDispose { drawnPages.close() }
+    val openingHasDrawableStateL = remember { mutableStateOf(initialPlaceholderL.image != null) }
+    var openingHasDrawableL by openingHasDrawableStateL
+    val openingStartedStateL = remember { mutableStateOf(false) }
+    var openingStartedL by openingStartedStateL
+    val drawnPagesL = remember { kotlinx.coroutines.channels.Channel<Any>(kotlinx.coroutines.channels.Channel.CONFLATED) }
+    val reportedDrawnPageL = remember { arrayOfNulls<Any>(1) }
+    DisposableEffect(drawnPagesL) {
+        onDispose { drawnPagesL.close() }
     }
 
     //  使用 HorizontalPager 实现滑动切换
-    val pagerState = rememberPagerState(
+    val pagerStateL = rememberPagerState(
         initialPage = initialIndex,
         pageCount = { images.size }
     )
-    val hdrPages = remember(requestToken) { mutableStateMapOf<Int, Boolean>() }
-    var ultraHdrBoostEnabled by remember(requestToken) { mutableStateOf(true) }
-    val previewHostView = LocalView.current
-    val currentPageHasHdr = hdrPages[pagerState.currentPage] == true
-    val targetDialogColorMode = resolveUltraHdrWindowColorMode(
-        hasGainmap = currentPageHasHdr,
-        boostEnabled = ultraHdrBoostEnabled,
-        isDismissing = isDismissing,
+    val hdrPagesL = remember(requestToken) { mutableStateMapOf<Int, Boolean>() }
+    val ultraHdrBoostEnabledStateL = remember(requestToken) { mutableStateOf(true) }
+    var ultraHdrBoostEnabledL by ultraHdrBoostEnabledStateL
+    val previewHostViewL = LocalView.current
+    val currentPageHasHdrL = hdrPagesL[pagerStateL.currentPage] == true
+    val targetDialogColorModeL = resolveUltraHdrWindowColorMode(
+        hasGainmap = currentPageHasHdrL,
+        boostEnabled = ultraHdrBoostEnabledL,
+        isDismissingL = isDismissingL,
     )
-    LaunchedEffect(previewHostView, targetDialogColorMode) {
-        val dialogWindow = ((previewHostView.parent as? DialogWindowProvider)
-            ?: (previewHostView as? DialogWindowProvider))?.window
+    LaunchedEffect(previewHostViewL, targetDialogColorModeL) {
+        val dialogWindow = ((previewHostViewL.parent as? DialogWindowProvider)
+            ?: (previewHostViewL as? DialogWindowProvider))?.window
         if (dialogWindow != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            dialogWindow.colorMode = targetDialogColorMode
+            dialogWindow.colorMode = targetDialogColorModeL
         }
     }
-    DisposableEffect(previewHostView) {
+    DisposableEffect(previewHostViewL) {
         onDispose {
-            val dialogWindow = ((previewHostView.parent as? DialogWindowProvider)
-                ?: (previewHostView as? DialogWindowProvider))?.window
+            val dialogWindow = ((previewHostViewL.parent as? DialogWindowProvider)
+                ?: (previewHostViewL as? DialogWindowProvider))?.window
             if (dialogWindow != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 dialogWindow.colorMode = android.content.pm.ActivityInfo.COLOR_MODE_DEFAULT
             }
@@ -651,21 +677,22 @@ private fun ImagePreviewOverlayContent(
     }
 
     if (onPageSelected != null) {
-        LaunchedEffect(pagerState.settledPage) { onPageSelected(pagerState.settledPage) }
+        LaunchedEffect(pagerStateL.settledPage) { onPageSelected(pagerStateL.settledPage) }
     }
 
-    var previewLoadFailed by remember(pagerState.currentPage) { mutableStateOf(false) }
+    val previewLoadFailedStateL = remember(pagerStateL.currentPage) { mutableStateOf(false) }
+    var previewLoadFailedL by previewLoadFailedStateL
 
     fun sourceRectForPage(page: Int): androidx.compose.ui.geometry.Rect? =
         sourceRect.takeIf { page == initialIndex } ?: sourceRects[page]
 
-    val pageDrawIdentity = remember(pagerState.currentPage) { Any() }
-    LaunchedEffect(pageDrawIdentity, requestToken) {
-        val page = pagerState.currentPage
-        while (drawnPages.receive() !== pageDrawIdentity) { /* 只接受当前页本次展示的绘制。 */ }
+    val pageDrawIdentityL = remember(pagerStateL.currentPage) { Any() }
+    LaunchedEffect(pageDrawIdentityL, requestToken) {
+        val page = pagerStateL.currentPage
+        while (drawnPagesL.receive() !== pageDrawIdentityL) { /* 只接受当前页本次展示的绘制。 */ }
         // draw 后再跨一个帧边界，让来源图先留在原窗口承接预览首帧。
         withFrameNanos { }
-        if (!isDismissing) ImagePreviewOverlayController.updateActiveSourceRect(
+        if (!isDismissingL) ImagePreviewOverlayController.updateActiveSourceRect(
             token = requestToken,
             sourceRect = sourceRectForPage(page),
             sourceKey = sourceKey?.takeIf { page == initialIndex },
@@ -673,11 +700,13 @@ private fun ImagePreviewOverlayContent(
     }
 
     // 图片身份变化后不沿用上一组图片的原图模式。
-    var originalQualityPages by remember(images) { mutableStateOf(setOf<Int>()) }
-    var chromeOverlayVisible by remember(requestToken) { mutableStateOf(true) }
-    val chromeOverlayAlpha by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (chromeOverlayVisible) 1f else 0f,
-        animationSpec = if (reducePreviewMotion) {
+    val originalQualityPagesStateL = remember(images) { mutableStateOf(setOf<Int>()) }
+    var originalQualityPagesL by originalQualityPagesStateL
+    val chromeOverlayVisibleStateL = remember(requestToken) { mutableStateOf(true) }
+    var chromeOverlayVisibleL by chromeOverlayVisibleStateL
+    val chromeOverlayAlphaL by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (chromeOverlayVisibleL) 1f else 0f,
+        animationSpec = if (reducePreviewMotionL) {
             androidx.compose.animation.core.snap()
         } else {
             androidx.compose.animation.core.tween(durationMillis = 180)
@@ -685,33 +714,39 @@ private fun ImagePreviewOverlayContent(
         label = "imagePreviewChromeOverlayAlpha",
     )
 
-    LaunchedEffect(pagerState.currentPage) {
-        activeZoomScale = 1f
-        if (!isDismissing) {
-            isVerticalDismissDragging = false
-            verticalDismissOffsetYPx = 0f
-            verticalDismissOffsetXPx = 0f
-            verticalDismissSnapAnim.snapTo(0f)
-            verticalDismissSnapAnimX.snapTo(0f)
-            currentImageDisplayRect = null
+    LaunchedEffect(pagerStateL.currentPage) {
+        activeZoomScaleL = 1f
+        if (!isDismissingL) {
+            isVerticalDismissDraggingL = false
+            verticalDismissOffsetYPxL = 0f
+            verticalDismissOffsetXPxL = 0f
+            verticalDismissSnapAnimL.snapTo(0f)
+            verticalDismissSnapAnimXL.snapTo(0f)
+            currentImageDisplayRectL = null
         }
     }
 
-    val currentLiveVideoUrl = remember(pagerState.currentPage, livePhotoVideos, images) {
-        val raw = images.getOrNull(pagerState.currentPage).orEmpty()
-        resolveLivePhotoVideoUrl(raw, pagerState.currentPage, livePhotoVideos)
+    val currentLiveVideoUrlL = remember(pagerStateL.currentPage, livePhotoVideos, images) {
+        val raw = images.getOrNull(pagerStateL.currentPage).orEmpty()
+        resolveLivePhotoVideoUrl(raw, pagerStateL.currentPage, livePhotoVideos)
     }
-    var isLivePhotoPlaying by remember(pagerState.currentPage) { mutableStateOf(true) }
-    var isLivePhotoEnabled by remember(pagerState.currentPage) { mutableStateOf(true) }
-    var isLivePhotoMuted by remember(pagerState.currentPage) { mutableStateOf(false) }
-    var showLivePhotoMenu by remember(pagerState.currentPage) { mutableStateOf(false) }
-    var livePhotoPlayer by remember { mutableStateOf<Player?>(null) }
+    val isLivePhotoPlayingStateL = remember(pagerStateL.currentPage) { mutableStateOf(true) }
+    var isLivePhotoPlayingL by isLivePhotoPlayingStateL
+    val isLivePhotoEnabledStateL = remember(pagerStateL.currentPage) { mutableStateOf(true) }
+    var isLivePhotoEnabledL by isLivePhotoEnabledStateL
+    val isLivePhotoMutedStateL = remember(pagerStateL.currentPage) { mutableStateOf(false) }
+    var isLivePhotoMutedL by isLivePhotoMutedStateL
+    val showLivePhotoMenuStateL = remember(pagerStateL.currentPage) { mutableStateOf(false) }
+    var showLivePhotoMenuL by showLivePhotoMenuStateL
+    val livePhotoPlayerStateL = remember { mutableStateOf<Player?>(null) }
+    var livePhotoPlayerL by livePhotoPlayerStateL
 
-    var pendingSaveAction by remember { mutableStateOf<(() -> Unit)?>(null) }
-    val storagePermission = com.android.purebilibili.core.util.rememberStoragePermissionState { granted ->
+    val pendingSaveActionStateL = remember { mutableStateOf<(() -> Unit)?>(null) }
+    var pendingSaveActionL by pendingSaveActionStateL
+    val storagePermissionL = com.android.purebilibili.core.util.rememberStoragePermissionState { granted ->
         if (granted) {
-            val action = pendingSaveAction
-            pendingSaveAction = null
+            val action = pendingSaveActionL
+            pendingSaveActionL = null
             action?.invoke()
         }
     }
@@ -801,20 +836,204 @@ private fun ImagePreviewOverlayContent(
     }
 
     // 当前页的图片 URL
-    val currentImageUrl = remember(pagerState.currentPage, images) {
-        normalizeImageUrl(images.getOrNull(pagerState.currentPage) ?: "")
+    val currentImageUrlL = remember(pagerStateL.currentPage, images) {
+        normalizeImageUrl(images.getOrNull(pagerStateL.currentPage) ?: "")
     }
 
-    var previewOriginOnScreen by remember { mutableStateOf(Offset.Zero) }
+    val previewOriginOnScreenStateL = remember { mutableStateOf(Offset.Zero) }
+    var previewOriginOnScreenL by previewOriginOnScreenStateL
+    // 把前置状态与派生值收进一个本地作用域对象，使 BoxWithConstraints 的 content lambda
+    // 只捕获这个对象一个引用；否则 Compose 会生成 84 参数的合成方法，Android 11 的 ART 直接 VerifyError。
+    val ui = object {
+        var isSaving by isSavingStateL
+        var isSharing by isSharingStateL
+        var showOrdinaryImageActions by showOrdinaryImageActionsStateL
+        var isDismissing by isDismissingStateL
+        var dismissBackdropStartAlpha by dismissBackdropStartAlphaStateL
+        var currentImageDisplayRect by currentImageDisplayRectStateL
+        var dismissImageDisplayRect by dismissImageDisplayRectStateL
+        var dismissSourceRect by dismissSourceRectStateL
+        var dismissStartProgress by dismissStartProgressStateL
+        var dismissStartCornerRadiusDp by dismissStartCornerRadiusDpStateL
+        var dismissFallbackScale by dismissFallbackScaleStateL
+        var dismissOffsetXPx by dismissOffsetXPxStateL
+        var dismissOffsetYPx by dismissOffsetYPxStateL
+        var dismissStartImageScale by dismissStartImageScaleStateL
+        var dismissTargetImageScale by dismissTargetImageScaleStateL
+        var dismissImageContentRect by dismissImageContentRectStateL
+        var isPreparingDismiss by isPreparingDismissStateL
+        var activeZoomScale by activeZoomScaleStateL
+        var zoomResetTrigger by zoomResetTriggerStateL
+        var isVerticalDismissDragging by isVerticalDismissDraggingStateL
+        var verticalDismissOffsetYPx by verticalDismissOffsetYPxStateL
+        var verticalDismissOffsetXPx by verticalDismissOffsetXPxStateL
+        var openingHasDrawable by openingHasDrawableStateL
+        var openingStarted by openingStartedStateL
+        var ultraHdrBoostEnabled by ultraHdrBoostEnabledStateL
+        var previewLoadFailed by previewLoadFailedStateL
+        var originalQualityPages by originalQualityPagesStateL
+        var chromeOverlayVisible by chromeOverlayVisibleStateL
+        var isLivePhotoPlaying by isLivePhotoPlayingStateL
+        var isLivePhotoEnabled by isLivePhotoEnabledStateL
+        var isLivePhotoMuted by isLivePhotoMutedStateL
+        var showLivePhotoMenu by showLivePhotoMenuStateL
+        var livePhotoPlayer by livePhotoPlayerStateL
+        var pendingSaveAction by pendingSaveActionStateL
+        var previewOriginOnScreen by previewOriginOnScreenStateL
+        var imagePreviewTextVisible by imagePreviewTextVisibleStateL
+        val longPressSaveEnabled = longPressSaveEnabledL
+        val gallery3dPageEnabled = gallery3dPageEnabledL
+        val sourceDataSaver = sourceDataSaverL
+        val chromeOverlayAlpha = chromeOverlayAlphaL
+        val context = contextL
+        val density = densityL
+        val layoutDirection = layoutDirectionL
+        val scope = scopeL
+        val haptic = hapticL
+        val shareIcon = shareIconL
+        val likeIcon = likeIconL
+        val likeFilledIcon = likeFilledIconL
+        val commentContext = commentContextL
+        val useCommentPreviewChrome = useCommentPreviewChromeL
+        val activity = activityL
+        val window = windowL
+        val insetsController = insetsControllerL
+        val originalNavBarColor = originalNavBarColorL
+        val originalNavBarsLight = originalNavBarsLightL
+        val animateTrigger = animateTriggerL
+        val backEventState = backEventStateL
+        val reducePreviewMotion = reducePreviewMotionL
+        val predictiveBackGestureEnabled = predictiveBackGestureEnabledL
+        val backProgress = backProgressL
+        val verticalDismissSnapAnim = verticalDismissSnapAnimL
+        val verticalDismissSnapAnimX = verticalDismissSnapAnimXL
+        val gifImageLoader = gifImageLoaderL
+        val contentImageSettings = contentImageSettingsL
+        val initialPlaceholder = initialPlaceholderL
+        val drawnPages = drawnPagesL
+        val reportedDrawnPage = reportedDrawnPageL
+        val pagerState = pagerStateL
+        val hdrPages = hdrPagesL
+        val previewHostView = previewHostViewL
+        val currentPageHasHdr = currentPageHasHdrL
+        val targetDialogColorMode = targetDialogColorModeL
+        val pageDrawIdentity = pageDrawIdentityL
+        val currentLiveVideoUrl = currentLiveVideoUrlL
+        val storagePermission = storagePermissionL
+        val currentImageUrl = currentImageUrlL
+        fun handleImageSaveResult(success: Boolean, successMessage: String = "图片已保存到相册") {
+            haptic(resolveImagePreviewSaveFeedback(success))
+            Toast.makeText(
+                context,
+                if (success) successMessage else "保存失败，请重试",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+
+        fun handleImageShareResult(success: Boolean) {
+            haptic(resolveImagePreviewSaveFeedback(success))
+            if (!success) {
+                Toast.makeText(context, "分享失败，请重试", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        fun sourceRectForPage(page: Int): androidx.compose.ui.geometry.Rect? =
+            sourceRect.takeIf { page == initialIndex } ?: sourceRects[page]
+
+        fun requestSaveCurrentImage(imageUrl: String) {
+            if (imageUrl.isEmpty() || isSaving) return
+            if (onImageLongPress != null) {
+                onImageLongPress(imageUrl)
+                return
+            }
+            if (storagePermission.isGranted) {
+                isSaving = true
+                scope.launch {
+                    val success = saveImageToGallery(context, imageUrl, publicContent = publicContent)
+                    isSaving = false
+                    withContext(Dispatchers.Main.immediate) {
+                        handleImageSaveResult(success)
+                    }
+                }
+            } else {
+                pendingSaveAction = { requestSaveCurrentImage(imageUrl) }
+                storagePermission.request()
+            }
+        }
+
+        fun requestSaveMotionPhoto(imageUrl: String, videoUrl: String) {
+            if (imageUrl.isEmpty() || videoUrl.isEmpty() || isSaving) return
+            if (storagePermission.isGranted) {
+                isSaving = true
+                scope.launch {
+                    val success = saveMotionPhotoToGallery(context, imageUrl, videoUrl)
+                    isSaving = false
+                    withContext(Dispatchers.Main.immediate) {
+                        handleImageSaveResult(success, successMessage = "实况照片已保存到相册")
+                    }
+                }
+            } else {
+                pendingSaveAction = { requestSaveMotionPhoto(imageUrl, videoUrl) }
+                storagePermission.request()
+            }
+        }
+
+        fun requestSaveLivePhotoVideo(videoUrl: String) {
+            if (videoUrl.isEmpty() || isSaving) return
+            if (storagePermission.isGranted) {
+                isSaving = true
+                scope.launch {
+                    val success = saveLivePhotoVideoToGallery(context, videoUrl)
+                    isSaving = false
+                    withContext(Dispatchers.Main.immediate) {
+                        handleImageSaveResult(success, successMessage = "实况视频已保存到相册")
+                    }
+                }
+            } else {
+                pendingSaveAction = { requestSaveLivePhotoVideo(videoUrl) }
+                storagePermission.request()
+            }
+        }
+
+        fun requestSaveAllImages() {
+            if (images.isEmpty() || isSaving) return
+            val urls = images.map(::normalizeImageUrl).filter(String::isNotEmpty)
+            if (storagePermission.isGranted) {
+                isSaving = true
+                scope.launch {
+                    val success = urls.map { saveImageToGallery(context, it, publicContent = publicContent) }.all { it }
+                    isSaving = false
+                    withContext(Dispatchers.Main.immediate) { handleImageSaveResult(success) }
+                }
+            } else {
+                pendingSaveAction = { requestSaveAllImages() }
+                storagePermission.request()
+            }
+        }
+
+        fun requestShareCurrentImage(imageUrl: String) {
+            if (imageUrl.isEmpty() || isSharing) return
+            isSharing = true
+            scope.launch {
+                try {
+                    val success = shareImageFromPreview(context, imageUrl, publicContent = publicContent)
+                    handleImageShareResult(success)
+                } finally {
+                    isSharing = false
+                }
+            }
+        }
+    }
     BoxWithConstraints(
         modifier = modifier.fillMaxSize().onGloballyPositioned { coordinates ->
             val originOnScreen = coordinates.localToScreen(Offset.Zero)
-            if (originOnScreen.isFinite) previewOriginOnScreen = originOnScreen
+            if (originOnScreen.isFinite) previewOriginOnScreenL = originOnScreen
         }
     ) {
             val constraints = this
             val fullWidth = constraints.maxWidth
             val fullHeight = constraints.maxHeight
+        with(ui) {
             val fullWidthPx = with(density) { fullWidth.toPx() }
             val fullHeightPx = with(density) { fullHeight.toPx() }
 
@@ -2395,6 +2614,7 @@ private fun ImagePreviewOverlayContent(
             },
             confirmButton = {}
         )
+        }
     }
 }
 
