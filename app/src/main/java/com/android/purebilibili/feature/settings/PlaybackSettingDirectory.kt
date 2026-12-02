@@ -43,6 +43,7 @@ internal fun settingItemTitle(settingId: String, context: Context): String = whe
     GRID_WIDE_PORTRAIT_SETTING_ID -> context.getString(com.android.purebilibili.R.string.home_settings_grid_wide_portrait_title)
     "appearance.grid_column_count" -> context.getString(com.android.purebilibili.R.string.home_settings_grid_columns_title)
     "appearance.pinch_to_change_grid_columns_enabled" -> context.getString(com.android.purebilibili.R.string.home_settings_pinch_columns_title)
+    "appearance.video_card_open_up_space" -> context.getString(R.string.appearance_card_open_up_space_title)
     else -> settingItemTitle(settingId)
 }
 
@@ -90,9 +91,18 @@ internal val playbackSettingDirectory = listOf(
     PlaybackSettingItem("playback.show_detail_related_videos", "显示视频详情页相关推荐", SettingsRootCategory.PLAYBACK_QUALITY, SettingsSearchFocusIds.PLAYBACK_INTERACTION,
         { context -> com.android.purebilibili.core.store.SettingsManager.getShowDetailRelatedVideos(context).map { if (it) "开启" else "关闭" } },
         aliases = listOf("关闭相关推荐", "隐藏相关推荐", "视频下方推荐")),
-    PlaybackSettingItem("playback.next_watch_hint_enabled", "接下来观看卡片", SettingsRootCategory.PLAYBACK_QUALITY, SettingsSearchFocusIds.PLAYBACK_INTERACTION, { context -> com.android.purebilibili.core.store.SettingsManager.getNextWatchHintEnabled(context).map { if (it) "开启" else "关闭" } }),
+    PlaybackSettingItem("playback.next_watch_hint_enabled", "片尾下一集提示", SettingsRootCategory.PLAYBACK_QUALITY, SettingsSearchFocusIds.PLAYBACK_INTERACTION, { context -> com.android.purebilibili.core.store.SettingsManager.getEndScreenNextPromptMode(context).map { it.label } }, aliases = listOf("接下来观看卡片", "接下来观看", "片尾即将播放倒计时", "片尾推荐", "即将播放浮卡", "连播倒计时", "下一集", "片尾提示")),
+    PlaybackSettingItem(
+        "playback.completion_keepsake_prompt_enabled",
+        "完结纪念弹窗",
+        SettingsRootCategory.PLAYBACK_QUALITY,
+        SettingsSearchFocusIds.PLAYBACK_INTERACTION,
+        { context -> com.android.purebilibili.core.store.SettingsManager.getCompletionKeepsakePromptEnabled(context).map { if (it) "开启" else "关闭" } },
+        aliases = listOf("完结短评", "完结撒花", "播完弹窗", "合集完结", "追番完结"),
+    ),
     PlaybackSettingItem("playback.auto_play_enabled", "分 P 和合集续播", SettingsRootCategory.PLAYBACK_QUALITY, SettingsSearchFocusIds.PLAYBACK_INTERACTION, { context -> com.android.purebilibili.core.store.SettingsManager .getAutoPlay(context).map { if (it) "开启" else "关闭" } }),
     PlaybackSettingItem("playback.external_playlist_auto_continue_enabled", "播放列表续播", SettingsRootCategory.PLAYBACK_QUALITY, SettingsSearchFocusIds.PLAYBACK_INTERACTION, { context -> com.android.purebilibili.core.store.SettingsManager .getExternalPlaylistAutoContinue(context).map { if (it) "开启" else "关闭" } }),
+    PlaybackSettingItem("playback.space_collection_continue_to_uploads_enabled", "合集播完后继续播放 UP 主投稿", SettingsRootCategory.PLAYBACK_QUALITY, SettingsSearchFocusIds.PLAYBACK_INTERACTION, { context -> com.android.purebilibili.core.store.SettingsManager .getSpaceCollectionContinueToUploads(context).map { if (it) "开启" else "关闭" } }, aliases = listOf("合集结束继续播", "UP主投稿续播", "UP主列表")),
     PlaybackSettingItem("playback.danmaku_tap_interaction_enabled", "点击弹幕操作", SettingsRootCategory.COMMENTS_CONTENT, SettingsSearchFocusIds.PLAYBACK_COMMENTS, { context -> com.android.purebilibili.core.store.SettingsManager.getDanmakuTapInteractionEnabled(context).map { if (it) "开启" else "关闭" } }, aliases = listOf("弹幕快捷操作", "关闭弹幕点击")),
     PlaybackSettingItem("playback.hide_interactive_command_danmaku", "隐藏视频内互动提示", SettingsRootCategory.COMMENTS_CONTENT, SettingsSearchFocusIds.PLAYBACK_COMMENTS, { context -> com.android.purebilibili.core.store.SettingsManager .getDanmakuHideInteractiveCommands(context).map { if (it) "开启" else "关闭" } }),
     PlaybackSettingItem("playback.video_info_default_expanded", "默认展开视频简介", SettingsRootCategory.COMMENTS_CONTENT, SettingsSearchFocusIds.PLAYBACK_COMMENTS, { context -> com.android.purebilibili.core.store.SettingsManager .getVideoInfoDefaultExpanded(context).map { if (it) "开启" else "关闭" } }),
@@ -182,7 +192,6 @@ internal val playbackSettingDirectory = listOf(
     PlaybackSettingItem("playback.progress_snap_and_origin_cancel_enabled", "进度条磁吸与回原点取消", SettingsRootCategory.FULLSCREEN_GESTURE, SettingsSearchFocusIds.PLAYBACK_FULLSCREEN, { context -> com.android.purebilibili.core.store.SettingsManager.getProgressSnapAndOriginCancelEnabled(context).map { if (it) "开启" else "关闭" } }, aliases = listOf("章节磁吸", "高能磁吸", "回原点取消", "拖回取消")),
     PlaybackSettingItem("playback.double_tap_jump_ahead_enabled", "快进高能空降建议", SettingsRootCategory.FULLSCREEN_GESTURE, SettingsSearchFocusIds.PLAYBACK_FULLSCREEN, { context -> com.android.purebilibili.core.store.SettingsManager.getDoubleTapJumpAheadEnabled(context).map { if (it) "开启" else "关闭" } }, aliases = listOf("Jump Ahead", "跳到高能", "空降高能", "双击高能建议")),
     PlaybackSettingItem("playback.fullscreen_swipe_up_more_enabled", "全屏上滑推荐抽屉", SettingsRootCategory.FULLSCREEN_GESTURE, SettingsSearchFocusIds.PLAYBACK_FULLSCREEN, { context -> com.android.purebilibili.core.store.SettingsManager.getFullscreenSwipeUpMoreEnabled(context).map { if (it) "开启" else "关闭" } }, aliases = listOf("横屏上滑推荐", "全屏推荐条", "更多视频抽屉")),
-    PlaybackSettingItem("playback.end_screen_next_countdown_enabled", "片尾即将播放倒计时", SettingsRootCategory.FULLSCREEN_GESTURE, SettingsSearchFocusIds.PLAYBACK_FULLSCREEN, { context -> com.android.purebilibili.core.store.SettingsManager.getEndScreenNextCountdownEnabled(context).map { if (it) "开启" else "关闭" } }, aliases = listOf("片尾推荐", "即将播放浮卡", "连播倒计时")),
     PlaybackSettingItem("playback.pinch_zoom_snap_and_badge_enabled", "双指缩放铺满吸附与倍率提示", SettingsRootCategory.FULLSCREEN_GESTURE, SettingsSearchFocusIds.PLAYBACK_FULLSCREEN, { context -> com.android.purebilibili.core.store.SettingsManager.getPinchZoomSnapAndBadgeEnabled(context).map { if (it) "开启" else "关闭" } }, aliases = listOf("双指铺满", "捏合缩放吸附", "倍率胶囊", "缩放还原")),
     PlaybackSettingItem("playback.two_finger_chapter_skip_enabled", "双指双击切换章节", SettingsRootCategory.FULLSCREEN_GESTURE, SettingsSearchFocusIds.PLAYBACK_FULLSCREEN, { context -> com.android.purebilibili.core.store.SettingsManager.getTwoFingerChapterSkipEnabled(context).map { if (it) "开启" else "关闭" } }, aliases = listOf("下一章", "上一章", "章节快跳", "双指双击")),
     PlaybackSettingItem("playback.portrait_swipe_down_minimize_enabled", "竖屏播放器下拉收起", SettingsRootCategory.FULLSCREEN_GESTURE, SettingsSearchFocusIds.PLAYBACK_FULLSCREEN, { context -> com.android.purebilibili.core.store.SettingsManager.getPortraitSwipeDownMinimizeEnabled(context).map { if (it) "开启" else "关闭" } }, aliases = listOf("下拉最小化", "下拉收起小窗", "下滑返回")),
