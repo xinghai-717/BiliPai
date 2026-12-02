@@ -62,17 +62,20 @@ jobs:
             esac
           fi
 
-          # 版本号始终对齐上游(不硬编码,跟随上游发版):
+          # 版本号始终对齐上游(不硬编码,跟随上游发版)。此处关闭 pipefail，
+          # 否则 grep -m1 提前关管道会让整步 SIGPIPE 失败。
+          set +o pipefail
           UP_FILE="$(git show upstream/main:app/build.gradle.kts)"
-          UP_CODE="$(printf '%s\n' "$UP_FILE" | grep -m1 -oE 'versionCode = [0-9]+' | grep -oE '[0-9]+')"
-          UP_NAME="$(printf '%s\n' "$UP_FILE" | grep -m1 -oE 'versionName = "[^"]+"' | sed -e 's/versionName = //' -e 's/^"//' -e 's/"$//')"
+          UP_CODE="$(printf '%s\n' "$UP_FILE" | grep -m1 -oE 'versionCode = [0-9]+' | grep -oE '[0-9]+')" || true
+          UP_NAME="$(printf '%s\n' "$UP_FILE" | grep -m1 -oE 'versionName = "[^"]+"' | sed -e 's/versionName = //' -e 's/^"//' -e 's/"$//')" || true
+          set -o pipefail
           echo "UPSTREAM_VERSION=${UP_CODE}/${UP_NAME}"
           if [ -z "${UP_CODE}" ] || [ -z "${UP_NAME}" ]; then
             echo "::error::cannot read upstream version"
             exit 1
           fi
           sed -i -E "s/versionCode = [0-9]+/versionCode = ${UP_CODE}/; s/versionName = \"[^\"]+\"/versionName = \"${UP_NAME}\"/" app/build.gradle.kts
-          grep -nE 'versionCode = |versionName = "' app/build.gradle.kts | head -n 5
+          grep -nE 'versionCode = [0-9]+|versionName = "' app/build.gradle.kts || true
 
           # 幂等补回本地 startup-recovery 修复（上游改动 MainActivity 时会冲突）
           python3 scripts/resolve_merge_conflicts.py
