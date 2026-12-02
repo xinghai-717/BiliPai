@@ -667,6 +667,10 @@ private fun ImagePreviewOverlayContent(
     val previewLoadFailedStateL = remember(pagerStateL.currentPage) { mutableStateOf(false) }
     var previewLoadFailedL by previewLoadFailedStateL
 
+    // 预览首帧定位需要在 ui 作用域对象创建前调用，这里保留一份同实现的局部函数。
+    fun sourceRectForPage(page: Int): androidx.compose.ui.geometry.Rect? =
+        sourceRect.takeIf { page == initialIndex } ?: sourceRects[page]
+
     val pageDrawIdentityL = remember(pagerStateL.currentPage) { Any() }
     LaunchedEffect(pageDrawIdentityL, requestToken) {
         val page = pagerStateL.currentPage
@@ -732,7 +736,13 @@ private fun ImagePreviewOverlayContent(
         }
     }
 
+    val previewOriginOnScreenStateL = remember { mutableStateOf(Offset.Zero) }
     var previewOriginOnScreenL by previewOriginOnScreenStateL
+
+    // 当前页的图片 URL
+    val currentImageUrlL = remember(pagerStateL.currentPage, images) {
+        normalizeImageUrl(images.getOrNull(pagerStateL.currentPage) ?: "")
+    }
     // 把前置状态与派生值收进一个本地作用域对象，使 BoxWithConstraints 的 content lambda
     // 只捕获这个对象一个引用；否则 Compose 会生成 84 参数的合成方法，Android 11 的 ART 直接 VerifyError。
     val ui = object {
