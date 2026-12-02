@@ -9,16 +9,27 @@ class StartupRecoveryPolicyTest {
     private fun decide(
         attempts: Int,
         pending: Boolean = true,
+        userLeft: Boolean = false,
         latched: Boolean = false,
         sameBuild: Boolean = true,
         elapsed: Long = 1_000L,
-    ) = resolveStartupRecovery(attempts, pending, latched, sameBuild, 1_000L, 1_000L + elapsed)
+    ) = resolveStartupRecovery(attempts, pending, userLeft, latched, sameBuild, 1_000L, 1_000L + elapsed)
 
     @Test
     fun twoInterruptedLaunchesEnterRecoveryOnThirdLaunch() {
         assertFalse(decide(0, pending = false).recover)
         assertEquals(StartupRecoveryDecision(1, false), decide(1))
         assertEquals(StartupRecoveryDecision(2, true), decide(2))
+    }
+
+    @Test
+    fun userInitiatedLeaveNeverCountsAsStartupFailure() {
+        // 打开后立刻从最近任务划掉:进程被 force-stop,onStop 来不及回写 pending,
+        // 只有 onUserLeaveHint 的标记能证明这是用户主动退出,不能累计失败次数。
+        assertEquals(StartupRecoveryDecision(0, false), decide(1, userLeft = true))
+        assertEquals(StartupRecoveryDecision(0, false), decide(2, userLeft = true))
+        // 但已经锁存过的恢复状态不会被"划后台"自动解除。
+        assertTrue(decide(2, userLeft = true, latched = true).recover)
     }
 
     @Test
