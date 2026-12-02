@@ -1,7 +1,7 @@
 name: Manual Merge Tree
 
 # 一次性工具：在云端做真实三方合并，只输出合并后的 tree sha，不推送。
- # 由本机用 GPG 签名构造合并提交后再更新 ref，保证合并提交也是 Verified。
+# 由本机用 GPG 签名构造合并提交后再更新 ref，保证合并提交也是 Verified。
 on:
   workflow_dispatch:
 
@@ -43,19 +43,29 @@ jobs:
             CONFLICTS="$(git diff --name-only --diff-filter=U | tr '\n' ' ')"
             echo "CONFLICTS=${CONFLICTS}"
             # 只允许 app/build.gradle.kts 一处冲突：保留本仓库定制（包名、minify 开关、
-            # debug 命名、配置缓存修复），只把版本号跟到上游。
+            # debug 命名、配置缓存修复），版本号跟随上游。
             if [ "${CONFLICTS}" != "app/build.gradle.kts " ]; then
               git merge --abort || true
               echo "::error::unexpected conflicts: ${CONFLICTS}"
               exit 1
             fi
             git checkout --ours -- app/build.gradle.kts
-            sed -i 's/versionCode = 630/versionCode = 632/; s/versionName = "0.10.9"/versionName = "0.11.1"/' app/build.gradle.kts
-            git add app/build.gradle.kts
-            echo "MERGE=resolved"
+
           fi
 
+          # 版本号始终对齐上游(不硬编码,跟随上游发版):
+          UP_FILE="$(git show upstream/main:app/build.gradle.kts)"
+          UP_CODE="$(printf '%s\n' "$UP_FILE" | grep -m1 -oE 'versionCode = [0-9]+' | grep -oE '[0-9]+')"
+          UP_NAME="$(printf '%s\n' "$UP_FILE" | grep -m1 -oE 'versionName = "[^"]+"' | sed -e 's/versionName = //' -e 's/^"//' -e 's/"$//')"
+          echo "UPSTREAM_VERSION=${UP_CODE}/${UP_NAME}"
+          if [ -z "${UP_CODE}" ] || [ -z "${UP_NAME}" ]; then
+            echo "::error::cannot read upstream version"
+            exit 1
+          fi
+          sed -i -E "s/versionCode = [0-9]+/versionCode = ${UP_CODE}/; s/versionName = \"[^\"]+\"/versionName = \"${UP_NAME}\"/" app/build.gradle.kts
+          grep -nE 'versionCode = |versionName = "' app/build.gradle.kts | head -n 5
           git add -A
+
           TREE_SHA="$(git write-tree)"
           echo "TREE_SHA=${TREE_SHA}"
           echo "BASE_SHA_FINAL=$(git rev-parse HEAD)"
