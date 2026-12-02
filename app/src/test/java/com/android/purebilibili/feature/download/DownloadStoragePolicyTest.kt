@@ -116,9 +116,6 @@ class DownloadStoragePolicyTest {
             groupKey = "season:99",
             groupTitle = "高数强化/合集",
             episodeLabel = "P1",
-            ownerName = "",
-            ownerFace = "",
-            duration = 0
         )
 
         assertEquals("高数强化_合集", resolveExportSubfolderName(task))
