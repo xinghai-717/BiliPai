@@ -78,7 +78,8 @@ jobs:
           grep -nE 'versionCode = [0-9]+|versionName = "' app/build.gradle.kts || true
 
           # 幂等补回本地 startup-recovery 修复（上游改动 MainActivity 时会冲突）
-          python3 scripts/resolve_merge_conflicts.py
+          git show origin/main:scripts/resolve_merge_conflicts.py > "${RUNNER_TEMP}/resolve_merge_conflicts.py"
+          python3 "${RUNNER_TEMP}/resolve_merge_conflicts.py"
 
           git add -A
           echo "--- unmerged files (should be empty) ---"
