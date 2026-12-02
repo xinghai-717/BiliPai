@@ -703,7 +703,7 @@ object VideoRepository {
             
             return when (feedApiType) {
                 SettingsManager.FeedApiType.APP -> {
-                    val appResult = fetchAppFeed(idx, columns, flush, hdFeedIndex)
+                    val appResult = fetchAppFeed(idx, flush, hdFeedIndex)
                     val appVideos = appResult.getOrNull().orEmpty()
                     if (appVideos.isNotEmpty()) {
                         Result.success(HomeFeedPage(appVideos, setOf(HomeFeedSource.MOBILE)))
@@ -805,7 +805,6 @@ object VideoRepository {
     // 参数被服务端拒绝时回退到与授权匹配的 HD 渠道，避免首页空白。
     private suspend fun fetchAppFeed(
         idx: Int,
-        columns: Int,
         flush: Int,
         hdFeedIndex: Int,
     ): Result<List<VideoItem>> {
@@ -834,7 +833,6 @@ object VideoRepository {
             idx = idx,
             accessToken = token,
             platform = platform,
-            columns = columns,
             flush = flush,
         ).mapValues { (_, value) -> AppSignUtils.percentEncode(value) }
         return try {
@@ -844,7 +842,7 @@ object VideoRepository {
                     "VideoRepo",
                     " App feed fallback: code=${response.code}, msg=${response.message}",
                 )
-                return fetchMobileFeed(idx, columns, flush, hdFeedIndex, allowAnonymous = true)
+                return fetchMobileFeed(idx, flush, hdFeedIndex, allowAnonymous = true)
             }
             val list = response.data?.items.orEmpty()
                 .filter { it.isSupportedRecommendation }
@@ -856,7 +854,7 @@ object VideoRepository {
             throw e
         } catch (e: Exception) {
             com.android.purebilibili.core.util.Logger.d("VideoRepo", " App feed exception: ${e.message}")
-            fetchMobileFeed(idx, columns, flush, hdFeedIndex, allowAnonymous = true)
+            fetchMobileFeed(idx, flush, hdFeedIndex, allowAnonymous = true)
         }
     }
 
