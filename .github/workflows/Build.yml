@@ -150,9 +150,9 @@ jobs:
             # 4G Gradle 堆下 lintVitalAnalyzeRelease 会报 GC overhead limit exceeded，
             # minifyReleaseWithR8 会报 Compilation failed to complete（都是内存耗尽）。
             # release 的 lint 分析已被 Quality 的 :app:lintDebug 覆盖，这里直接跳过，
-            # 并把 CI 的 Gradle 堆提到 6G，避免再被同一个 OOM 卡住。
+            # 并把 CI 的 Gradle 堆提到 10G，避免再被同一个 OOM 卡住。
             ./gradlew "${COMMON_ARGS[@]}" \
-              "-Dorg.gradle.jvmargs=-Xmx6g -XX:+UseParallelGC -Dfile.encoding=UTF-8" \
+              "-Dorg.gradle.jvmargs=-Xmx10g -XX:+UseParallelGC -Dfile.encoding=UTF-8" \
               -Pbili.firebase.uploadMapping=$UPLOAD_MAPPING \
               -Pbilipai.minify=false \
               :app:assembleRelease \
@@ -160,8 +160,10 @@ jobs:
           else
             # dev 继承 release 的构建类型，不显式关闭 R8 就会跑 minify + 资源压缩，
             # 比 release 还慢且容易 OOM；push 验证只需要"能编出包"。
+            # SubReplyDetailContent 这类巨型 Composable 在 6G 堆下会 GC overhead limit exceeded，
+            # 统一抬到 10G（runner 16G，质量检查在另一台 runner 上跑）。
             ./gradlew "${COMMON_ARGS[@]}" \
-              "-Dorg.gradle.jvmargs=-Xmx6g -XX:+UseParallelGC -Dfile.encoding=UTF-8" \
+              "-Dorg.gradle.jvmargs=-Xmx10g -XX:+UseParallelGC -Dfile.encoding=UTF-8" \
               -Pbilipai.minify=false \
               :app:assembleDev \
               -x lintVitalDev -x lintVitalAnalyzeDev
