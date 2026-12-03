@@ -158,7 +158,13 @@ jobs:
               :app:assembleRelease \
               -x lintVitalRelease -x lintVitalAnalyzeRelease
           else
-            ./gradlew "${COMMON_ARGS[@]}" :app:assembleDev
+            # dev 继承 release 的构建类型，不显式关闭 R8 就会跑 minify + 资源压缩，
+            # 比 release 还慢且容易 OOM；push 验证只需要"能编出包"。
+            ./gradlew "${COMMON_ARGS[@]}" \
+              "-Dorg.gradle.jvmargs=-Xmx6g -XX:+UseParallelGC -Dfile.encoding=UTF-8" \
+              -Pbilipai.minify=false \
+              :app:assembleDev \
+              -x lintVitalDev -x lintVitalAnalyzeDev
           fi
   
       # Keep mapping outside public release assets; upload even if Firebase upload fails.
