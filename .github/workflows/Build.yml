@@ -5,6 +5,14 @@ on:
   push:
     branches:
       - feature/home-feed-app-source
+    # 纯文档改动不产出 APK，跳过整条流水线。
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'docs-site/**'
+      - 'artwork/**'
+      - 'LICENSE'
+      - '.gitignore'
   workflow_dispatch:
     inputs:
       build_type:
@@ -23,10 +31,11 @@ permissions:
   id-token: write
   packages: read
 
-# 同一分支/标签的新 push 会取消仍在跑的旧构建，避免并行重复消耗 runner。
+# 不取消正在跑的构建：中途取消会错过缓存保存，下一次又退化成冷构建。
+# 需要停旧构建时手动 cancel。
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   GITHUB_APK_DISTRIBUTION_ENABLED: "true"
@@ -39,26 +48,9 @@ jobs:
       contents: read
       packages: read
 
-  check-fcm:
-    runs-on: ubuntu-latest
-    outputs:
-      has_fcm: ${{ steps.check.outputs.has_fcm }}
-    steps:
-      - name: Check FCM configuration
-        id: check
-        run: |
-          if [ -n "${{ secrets.FCM }}" ]; then
-            echo "FCM secret is configured"
-            echo "has_fcm=true" >> $GITHUB_OUTPUT
-          else
-            echo "❌ FCM secret is not configured. Workflow will not run."
-            echo "has_fcm=false" >> $GITHUB_OUTPUT
-          fi
-  
   build:
     runs-on: ubuntu-latest
-    needs: [quality-guards, check-fcm]
-    # FCM 门禁已移除：没有 FCM secret 时也会正常构建（google-services 插件缺 json 时自动跳过）
+    # 质量检查与打包并行：不再串行等待，最终 run 状态仍由两个 job 共同决定。
     env:
       NATIVE_TARGET: "arm64-v8a"
     steps:
@@ -71,8 +63,8 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             echo "build_type=${{ github.event.inputs.build_type }}" >> $GITHUB_OUTPUT
           else
-            # push 一律编译正式版：dev 包名的 google-services 客户端不在 FCM 密钥里。
-            echo "build_type=release" >> $GITHUB_OUTPUT
+            # push 只做编译验证：dev 变体无 R8/签名，最快；正式包走 workflow_dispatch 或 tag 的 release.yml。
+            echo "build_type=dev" >> $GITHUB_OUTPUT
           fi
           echo "构建类型已设置"
   
@@ -85,7 +77,8 @@ jobs:
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v6
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          # 必须允许写缓存：feature 分支是唯一跑构建的分支，只读会让缓存永远是空的。
+          cache-read-only: false
   
       # runner 镜像自带 Android SDK；这里只需接受许可证，AGP 会按需安装缺失组件。
       # 原 android-actions/setup-android@v3 会安装已被 Google 移除的 `tools` 包，
@@ -328,13 +321,3 @@ jobs:
 
           gh release upload "$RELEASE_TAG" "$DIST_DIR"/* --clobber
           gh release edit "$RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md" --draft=false
-
-  skipped-due-to-no-fcm:
-    runs-on: ubuntu-latest
-    needs: check-fcm
-    if: ${{ false }}  # 保留占位：FCM 不再是必填依赖
-    steps:
-      - name: Workflow Skipped
-        run: |
-          echo "❌ Workflow skipped because FCM secret is not configured."
-          echo "Please configure the FCM secret in the repository settings."
