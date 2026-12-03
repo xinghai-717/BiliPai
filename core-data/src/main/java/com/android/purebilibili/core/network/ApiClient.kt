@@ -3726,9 +3726,12 @@ object NetworkModule {
                 if (isHdFeedRequest) {
                     val account = original.tag(AccountCookieSession::class.java)?.seed
                     val mid = account?.get("DedeUserID")
+                    // 与 PiliPlus 首页 App 请求一致：app-key=android_hd，buvid 用 SPI 签发并已激活的值。
+                    val feedBuvid = TokenManager.buvid3Cache.orEmpty()
+                        .ifBlank { account?.get("buvid3").orEmpty() }
                     builder
-                        .header("app-key", "android64")
-                        .header("buvid", account?.get("buvid3") ?: TokenManager.buvid3Cache.orEmpty())
+                        .header("app-key", "android_hd")
+                        .header("buvid", feedBuvid)
                         .header("fp_local", HOME_FEED_FP)
                         .header("fp_remote", HOME_FEED_FP)
                         .header("session_id", HOME_FEED_SESSION_ID)

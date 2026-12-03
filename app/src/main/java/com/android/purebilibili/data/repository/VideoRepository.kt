@@ -820,8 +820,8 @@ object VideoRepository {
         }
     }
     
-    // 「App」来源：参数与官方手机 App 一致，签名密钥沿用当前凭证平台；
-    // 参数被服务端拒绝时回退到与授权匹配的 HD 渠道，避免首页空白。
+    // 「App」来源：请求形态与 PiliPlus 的 App 端点一致——HD 客户端参数（mobi_app=android_i）
+    // 加 Cookie/buvid 身份，不附带 appkey/access_key；参数被拒时回退旧的签名请求。
     private suspend fun fetchAppFeed(
         idx: Int,
         flush: Int,
@@ -832,43 +832,58 @@ object VideoRepository {
         val account = try {
             com.android.purebilibili.core.network.purposeAccount(com.android.purebilibili.core.store.AccountPurpose.RECOMMENDATION)
         } catch (e: java.io.IOException) { return Result.failure(e) }
-        val (token, platform, session) = if (account != null) {
-            Triple(
-                account.accessToken.takeIf { it.isNotBlank() },
-                account.accessTokenPlatform,
-                AccountCookieSession.from(account),
-            )
-        } else synchronized(TokenManager) {
-            Triple(
-                TokenManager.accessTokenCache?.takeIf { it.isNotBlank() },
-                TokenManager.accessTokenPlatformCache,
-                AccountCookieSession.main(),
-            )
+        // 先补服务端 SPI 签发的 buvid，再建 Cookie 会话，保证 Cookie 与 buvid 头是同一个设备身份。
+        try {
+            com.android.purebilibili.core.network.BuvidManager.ensureBuvid3(account)
+        } catch (e: java.io.IOException) { return Result.failure(e) }
+        val session = if (account != null) {
+            AccountCookieSession.from(account)
+        } else {
+            AccountCookieSession.main()
         }
-        // app 取流依赖 buvid 会话, 缺失时先通过 SPI 获取
-        if (TokenManager.buvid3Cache.isNullOrEmpty()) {
-            ensurePlaybackBuvid()
-        }
-        val params = buildSignedHomeAppFeedParams(
-            idx = idx,
-            accessToken = token,
-            platform = platform,
-            flush = flush,
-        ).mapValues { (_, value) -> AppSignUtils.percentEncode(value) }
-        return try {
-            val response = api.getMobileFeedEncoded(params, session)
-            if (response.code != 0) {
-                com.android.purebilibili.core.util.Logger.d(
-                    "VideoRepo",
-                    " App feed fallback: code=${response.code}, msg=${response.message}",
-                )
-                return fetchMobileFeed(idx, flush, hdFeedIndex, wideMobileCovers, allowAnonymous = true)
-            }
-            val list = response.data?.items.orEmpty()
+        val toVideos: (com.android.purebilibili.data.model.response.MobileFeedResponse) -> List<VideoItem> = { response ->
+            response.data?.items.orEmpty()
                 .filter { it.isSupportedRecommendation }
                 .map { it.toVideoItem() }
                 .filter { it.bvid.isNotEmpty() }
-            com.android.purebilibili.core.util.Logger.d("VideoRepo", " App推荐: total=${list.size}")
+        }
+        return try {
+            val response = api.getMobileFeed(
+                buildPiliPlusHomeAppFeedParams(idx, wideMobileCovers),
+                session,
+            )
+            if (response.code == 0) {
+                val list = toVideos(response)
+                com.android.purebilibili.core.util.Logger.d("VideoRepo", " App推荐(PiliPlus): total=${list.size}")
+                return Result.success(list)
+            }
+            com.android.purebilibili.core.util.Logger.d(
+                "VideoRepo",
+                " App feed (PiliPlus) rejected: code=${response.code}, msg=${response.message}",
+            )
+            // 旧签名参数兜底，避免服务端策略变化后首页空白。
+            val (token, platform) = if (account != null) {
+                account.accessToken.takeIf { it.isNotBlank() } to account.accessTokenPlatform
+            } else synchronized(TokenManager) {
+                TokenManager.accessTokenCache?.takeIf { it.isNotBlank() } to
+                    TokenManager.accessTokenPlatformCache
+            }
+            val signed = buildSignedHomeAppFeedParams(
+                idx = idx,
+                accessToken = token,
+                platform = platform,
+                flush = flush,
+            ).mapValues { (_, value) -> AppSignUtils.percentEncode(value) }
+            val signedResponse = api.getMobileFeedEncoded(signed, session)
+            if (signedResponse.code != 0) {
+                com.android.purebilibili.core.util.Logger.d(
+                    "VideoRepo",
+                    " App feed fallback: code=${signedResponse.code}, msg=${signedResponse.message}",
+                )
+                return fetchMobileFeed(idx, flush, hdFeedIndex, wideMobileCovers, allowAnonymous = true)
+            }
+            val list = toVideos(signedResponse)
+            com.android.purebilibili.core.util.Logger.d("VideoRepo", " App推荐(签名兜底): total=${list.size}")
             Result.success(list)
         } catch (e: CancellationException) {
             throw e
