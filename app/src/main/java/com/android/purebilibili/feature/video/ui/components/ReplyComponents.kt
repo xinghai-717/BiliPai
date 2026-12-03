@@ -25,6 +25,7 @@ import com.android.purebilibili.core.ui.components.AppIcon
 import com.android.purebilibili.core.ui.components.AppText
 import com.android.purebilibili.core.ui.components.AppTextButton
 import com.android.purebilibili.core.ui.components.AppHorizontalDivider
+import com.android.purebilibili.core.ui.components.appTabularNumberTextStyle
 
 import android.content.Intent
 import android.graphics.Bitmap
@@ -118,7 +119,10 @@ import com.android.purebilibili.data.model.response.ReplySailingFan
 import com.android.purebilibili.data.model.response.ReplyUpAction
 import com.android.purebilibili.data.repository.BlockedUpRelationSource
 import com.android.purebilibili.data.repository.BlockedUpRepository
+import com.android.purebilibili.data.repository.COMMENT_EMOTE_INLINE_EM
 import com.android.purebilibili.data.repository.COMMENT_EMOTE_TOKEN_PATTERN
+import com.android.purebilibili.data.repository.CommentEmoteSegment
+import com.android.purebilibili.data.repository.resolveCommentEmoteSegments
 import com.android.purebilibili.data.repository.resolveCommentPictureUrls
 import com.android.purebilibili.data.repository.resolveCommentPictureGridColumns
 import com.android.purebilibili.data.repository.resolveCommentRenderableEmoteKeys
@@ -149,6 +153,7 @@ import com.android.purebilibili.core.ui.OfficialVerifyBadgeSpec
 import com.android.purebilibili.core.ui.OfficialVerifyBadgeTone
 import com.android.purebilibili.core.ui.AppModalBottomSheet
 import com.android.purebilibili.core.ui.rememberAppLikeFilledIcon
+import com.android.purebilibili.core.ui.rememberAppLikeIcon
 import com.android.purebilibili.core.ui.UserAvatarCornerMarkBadge
 import com.android.purebilibili.core.ui.resolveOfficialVerifyBadge
 import com.android.purebilibili.core.ui.resolveUserAvatarCornerMark
@@ -404,6 +409,85 @@ internal fun collectRenderableEmoteKeys(
     emoteMap: Map<String, String>
 ): Set<String> = resolveCommentRenderableEmoteKeys(text, emoteMap)
 
+@Composable
+private fun rememberReplyEmoteUrls(content: ReplyContent, emoteMap: Map<String, String>): Map<String, String> {
+    val inlineEmotes = content.emote.orEmpty()
+    return remember(inlineEmotes, emoteMap) {
+        if (inlineEmotes.isEmpty()) emoteMap else buildMap(emoteMap.size + inlineEmotes.size) {
+            putAll(emoteMap)
+            inlineEmotes.forEach { (key, value) -> put(key, value.url) }
+        }
+    }
+}
+
+private fun replyEmoteInlineContent(
+    context: android.content.Context,
+    url: String,
+    respectPageVisibility: Boolean = false,
+): InlineTextContent {
+    val request = ImageRequest.Builder(context)
+        .data(url)
+        .size(128, 128)
+        .crossfade(true)
+        .build()
+    return InlineTextContent(
+        Placeholder(
+            width = COMMENT_EMOTE_INLINE_EM.em,
+            height = COMMENT_EMOTE_INLINE_EM.em,
+            placeholderVerticalAlign = PlaceholderVerticalAlign.Center,
+        )
+    ) {
+        if (respectPageVisibility) {
+            com.android.purebilibili.core.ui.components.PageAwareAsyncImage(
+                model = request,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            AsyncImage(model = request, contentDescription = null, modifier = Modifier.fillMaxSize())
+        }
+    }
+}
+
+@Composable
+internal fun CommentEmotePreviewText(
+    content: ReplyContent,
+    emoteMap: Map<String, String>,
+    style: TextStyle,
+    color: Color,
+    maxLines: Int,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val emoteUrls = rememberReplyEmoteUrls(content, emoteMap)
+    val (text, inlineContent) = remember(content.message, emoteUrls, context) {
+        val emotes = mutableMapOf<String, InlineTextContent>()
+        val text = buildAnnotatedString {
+            resolveCommentEmoteSegments(content.message.trim(), emoteUrls).forEach { segment ->
+                when (segment) {
+                    is CommentEmoteSegment.Text -> append(segment.value)
+                    is CommentEmoteSegment.Emote -> {
+                        appendInlineContent(id = segment.token, alternateText = segment.token)
+                        emotes.getOrPut(segment.token) {
+                            replyEmoteInlineContent(context, segment.url, respectPageVisibility = true)
+                        }
+                    }
+                }
+            }
+        }
+        text to emotes
+    }
+    AppText(
+        text = text,
+        modifier = modifier,
+        inlineContent = inlineContent,
+        style = style,
+        color = color,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
 /**
  * 是否挂载 SelectionContainer。
  *
@@ -454,6 +538,33 @@ internal fun resolveReplyDisplayLikeCount(
         !isLiked && initialAction == 1 -> baseLikeCount - 1
         else -> baseLikeCount
     }
+}
+
+/**
+ * 评论点赞数槽位。
+ *
+ * [shownText] 为当前显示的数字（0 赞时为 null，不显示数字）；
+ * [reservedTexts] 为点赞前、点赞后两种状态下会出现的非空数字，槽位宽度取其中最宽者，
+ * 因此点赞/取消点赞（包括 0↔1、9↔10、999↔1000 等进位）不会改变操作栏宽度。
+ */
+internal data class ReplyLikeCountSlot(
+    val shownText: String?,
+    val reservedTexts: List<String>,
+)
+
+internal fun resolveReplyLikeCountSlot(
+    displayLikeCount: Int,
+    isLiked: Boolean,
+): ReplyLikeCountSlot {
+    val display = displayLikeCount.toLong().coerceAtLeast(0L)
+    val unliked = if (isLiked) (display - 1).coerceAtLeast(0L) else display
+    val liked = unliked + 1
+    fun format(count: Long): String? =
+        count.takeIf { it > 0L }?.let(FormatUtils::formatStat)
+    return ReplyLikeCountSlot(
+        shownText = format(display),
+        reservedTexts = listOfNotNull(format(unliked), format(liked)).distinct(),
+    )
 }
 
 internal fun resolveReplyLocationText(location: String?): String? {
@@ -1465,17 +1576,7 @@ fun ReplyItemView(
     val previewRoot = remember(item, previewReplies) {
         if (item.replies.orEmpty() == previewReplies) item else item.copy(replies = previewReplies)
     }
-    val localEmoteMap = remember(item.content.emote, emoteMap) {
-        val inlineEmotes = item.content.emote.orEmpty()
-        if (inlineEmotes.isEmpty()) {
-            emoteMap
-        } else {
-            buildMap(emoteMap.size + inlineEmotes.size) {
-                putAll(emoteMap)
-                inlineEmotes.forEach { (key, value) -> put(key, value.url) }
-            }
-        }
-    }
+    val localEmoteMap = rememberReplyEmoteUrls(item.content, emoteMap)
     val commentIpLocationEnabled = com.android.purebilibili.core.ui.LocalCommentIpLocationEnabled.current
     val commentSexEnabled = com.android.purebilibili.core.ui.LocalCommentSexEnabled.current
     val displayLocation = remember(location, item.member.sex, commentIpLocationEnabled, commentSexEnabled) {
@@ -2193,9 +2294,32 @@ fun ReplyItemView(
                         Spacer(modifier = Modifier.width(8.dp))
                     }
 
+                    val likeIcon = rememberAppLikeIcon()
                     val likeFilledIcon = rememberAppLikeFilledIcon()
+                    val likeTint = if (effectiveIsLiked) appearance.accentColor else appearance.actionTint
+                    val likeCountSlot = remember(displayLikeCount, effectiveIsLiked) {
+                        resolveReplyLikeCountSlot(displayLikeCount, effectiveIsLiked)
+                    }
+                    val likeCountStyle = appTabularNumberTextStyle().copy(
+                        fontSize = VideoCommentTypographyTokens.actionCount,
+                    )
+                    val countMeasurer = rememberTextMeasurer()
+                    val likeCountSize = remember(countMeasurer, likeCountStyle, likeCountSlot.reservedTexts) {
+                        likeCountSlot.reservedTexts.fold(IntSize.Zero) { size, text ->
+                            val measured = countMeasurer.measure(
+                                text = text,
+                                style = likeCountStyle,
+                                maxLines = 1,
+                                softWrap = false,
+                            ).size
+                            IntSize(maxOf(size.width, measured.width), maxOf(size.height, measured.height))
+                        }
+                    }
+                    val countSlotModifier = with(androidx.compose.ui.platform.LocalDensity.current) {
+                        Modifier.size(likeCountSize.width.toDp(), likeCountSize.height.toDp())
+                    }
 
-                    // Like
+                    // 点赞前后的数字共用同一槽位，0 赞时只保留尺寸。
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
@@ -2204,18 +2328,22 @@ fun ReplyItemView(
                             .padding(4.dp)
                     ) {
                         AppIcon(
-                            imageVector = likeFilledIcon,
+                            imageVector = if (effectiveIsLiked) likeFilledIcon else likeIcon,
                             contentDescription = "Like",
-                            tint = if (effectiveIsLiked) appearance.accentColor else appearance.actionTint,
+                            tint = likeTint,
                             modifier = Modifier.size(16.dp)
                         )
-                        if (displayLikeCount > 0) {
-                            Spacer(modifier = Modifier.width(4.dp))
-                            AppText(
-                                text = FormatUtils.formatStat(displayLikeCount.toLong()),
-                                fontSize = VideoCommentTypographyTokens.actionCount,
-                                color = if (effectiveIsLiked) appearance.accentColor else appearance.actionTint
-                            )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Box(modifier = countSlotModifier, contentAlignment = Alignment.CenterStart) {
+                            likeCountSlot.shownText?.let { text ->
+                                AppText(
+                                    text = text,
+                                    style = likeCountStyle,
+                                    color = likeTint,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
                         }
                     }
 
@@ -2226,7 +2354,7 @@ fun ReplyItemView(
                             enabled = effectiveOnHateClick != null
                         ) {
                             AppIcon(
-                                imageVector = Icons.Filled.ThumbDown,
+                                imageVector = if (effectiveIsHated) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown,
                                 contentDescription = if (effectiveIsHated) "取消点踩" else "点踩评论",
                                 tint = if (effectiveIsHated) AppContentColors.error() else appearance.actionTint,
                                 modifier = Modifier.size(16.dp)
@@ -2272,17 +2400,7 @@ fun ReplyItemView(
                                         )
                                         return@CommentContentReveal
                                     }
-                                    val subEmoteMap = remember(subReply.content.emote, emoteMap) {
-                                        val inlineEmotes = subReply.content.emote.orEmpty()
-                                        if (inlineEmotes.isEmpty()) {
-                                            emoteMap
-                                        } else {
-                                            buildMap(emoteMap.size + inlineEmotes.size) {
-                                                putAll(emoteMap)
-                                                inlineEmotes.forEach { (key, value) -> put(key, value.url) }
-                                            }
-                                        }
-                                    }
+                                    val subEmoteMap = rememberReplyEmoteUrls(subReply.content, emoteMap)
 
                                     val subReplyOfficialBadge = remember(subReply.member.officialVerify) {
                                         resolveOfficialVerifyBadge(
@@ -2919,24 +3037,7 @@ fun RichCommentText(
     ) {
         buildMap {
             renderableEmoteKeys.forEach { key ->
-                val url = emoteMap[key].orEmpty()
-                val emoteRequest = ImageRequest.Builder(context)
-                    .data(url)
-                    .size(128, 128)
-                    .crossfade(true)
-                    .build()
-                put(
-                    key,
-                    InlineTextContent(
-                        Placeholder(width = 1.4.em, height = 1.4.em, placeholderVerticalAlign = PlaceholderVerticalAlign.Center)
-                    ) {
-                        AsyncImage(
-                            model = emoteRequest,
-                            contentDescription = null,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                )
+                put(key, replyEmoteInlineContent(context, emoteMap[key].orEmpty()))
             }
             content?.urls.orEmpty().forEach { (token, richUrl) ->
                 if (hideSearchKeywords && isReplySearchKeywordUrl(token, richUrl)) return@forEach

@@ -580,12 +580,12 @@ enum class HomeFeedCardWidthPreset(
 /**
  * 视频卡封面框三档：
  * - [CURRENT] 16:9：完整容纳封面
- * - [OFFICIAL] 4:3：较高的框，居中铺满
+ * - [OFFICIAL] 4:3：较高的框，等比铺满
  * - [BILIPAI] 16:10：介于两者之间，居中铺满
  */
 enum class HomeFeedCardStyle(val value: Int, val label: String, val subtitle: String) {
     CURRENT(0, "16:9", "等比完整显示，比例不同时留边"),
-    OFFICIAL(1, "4:3", "较高的封面框，居中铺满"),
+    OFFICIAL(1, "4:3", "等比铺满封面框，比例不同时居中裁切"),
     BILIPAI(2, "16:10", "封面比例介于 16:9 与 4:3 之间，居中铺满");
 
     companion object {
@@ -1321,6 +1321,7 @@ data class PlayerInteractionSettings(
     val doubleTapJumpAheadEnabled: Boolean = true,
     val progressFineScrubbingEnabled: Boolean = true,
     val progressSnapAndOriginCancelEnabled: Boolean = true,
+    val progressRelativeDragEnabled: Boolean = false,
     val fullscreenSwipeUpMoreEnabled: Boolean = true,
     val endScreenNextCountdownEnabled: Boolean = true,
     val endScreenNextPromptMode: EndScreenNextPromptMode = EndScreenNextPromptMode.BOTTOM_RIGHT_COUNTDOWN,
@@ -1899,6 +1900,8 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
         booleanPreferencesKey("foldable_splits_long")
     private val KEY_FOLDABLE_FORM_FACTOR =
         stringPreferencesKey("foldable_form_factor")
+    private val KEY_FOLDABLE_IMU_PHYSICAL_SIDE =
+        intPreferencesKey("foldable_imu_physical_side")
     // [New] 运行时视觉降级守卫开关
     private val KEY_SMART_VISUAL_GUARD_ENABLED = booleanPreferencesKey("smart_visual_guard_enabled")
     // 新 key：旧 key 的 false 是「已下线」的产物，不应被迁移成「用户主动关闭」。
@@ -2021,6 +2024,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     private val KEY_AUDIO_NOW_PLAYING_BAR_OPENS_AUDIO_MODE =
         booleanPreferencesKey("audio_now_playing_bar_opens_audio_mode")
     private val KEY_MUSIC_LYRICS_UI_STYLE = intPreferencesKey("music_lyrics_ui_style")
+    private val KEY_MUSIC_PLAYER_UI_STYLE = intPreferencesKey("music_player_ui_style")
     private val KEY_VIDEO_AI_SUMMARY_ENTRY_ENABLED = booleanPreferencesKey("video_ai_summary_entry_enabled")
     private val KEY_VIDEO_NOTE_ENABLED = booleanPreferencesKey("video_note_enabled")
     private val KEY_VIDEO_NOTE_DEFAULT_COLLAPSED = booleanPreferencesKey("video_note_default_collapsed")
@@ -2326,6 +2330,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
             doubleTapJumpAheadEnabled = preferences[KEY_DOUBLE_TAP_JUMP_AHEAD_ENABLED] ?: true,
             progressFineScrubbingEnabled = preferences[KEY_PROGRESS_FINE_SCRUBBING_ENABLED] ?: true,
             progressSnapAndOriginCancelEnabled = preferences[KEY_PROGRESS_SNAP_AND_ORIGIN_CANCEL_ENABLED] ?: true,
+            progressRelativeDragEnabled = preferences[KEY_PROGRESS_RELATIVE_DRAG_ENABLED] ?: false,
             fullscreenSwipeUpMoreEnabled = preferences[KEY_FULLSCREEN_SWIPE_UP_MORE_ENABLED] ?: true,
             endScreenNextPromptMode = resolveEndScreenNextPromptMode(
                 storedModeValue = preferences[KEY_END_SCREEN_NEXT_PROMPT_MODE],
@@ -4363,6 +4368,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
                     formFactor = com.android.purebilibili.core.ui.foldable.FoldableFormFactor.fromStorageValue(
                         preferences[KEY_FOLDABLE_FORM_FACTOR]
                     ),
+                    imuPhysicalSide = (preferences[KEY_FOLDABLE_IMU_PHYSICAL_SIDE] ?: 0).coerceIn(-1, 1),
                 )
             }
             .distinctUntilChanged()
@@ -4379,6 +4385,9 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
             }
             if (profile.formFactor != com.android.purebilibili.core.ui.foldable.FoldableFormFactor.UNKNOWN) {
                 preferences[KEY_FOLDABLE_FORM_FACTOR] = profile.formFactor.storageValue
+            }
+            if (profile.imuPhysicalSide != 0) {
+                preferences[KEY_FOLDABLE_IMU_PHYSICAL_SIDE] = profile.imuPhysicalSide.coerceIn(-1, 1)
             }
         }
     }
@@ -7777,6 +7786,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
         val immersiveVideoPageStatusBar: Boolean = false,
         val progressFineScrubbingEnabled: Boolean = true,
         val progressSnapAndOriginCancelEnabled: Boolean = true,
+        val progressRelativeDragEnabled: Boolean = false,
     )
 
     /** 单次映射横屏/全屏播放控制层全部 UI 开关，避免 VideoPlayerOverlay 挂载十余个独立 DataStore 订阅。 */
@@ -7811,6 +7821,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
                     immersiveVideoPageStatusBar = preferences[KEY_HIDE_VIDEO_PAGE_STATUS_BAR] ?: false,
                     progressFineScrubbingEnabled = preferences[KEY_PROGRESS_FINE_SCRUBBING_ENABLED] ?: true,
                     progressSnapAndOriginCancelEnabled = preferences[KEY_PROGRESS_SNAP_AND_ORIGIN_CANCEL_ENABLED] ?: true,
+                    progressRelativeDragEnabled = preferences[KEY_PROGRESS_RELATIVE_DRAG_ENABLED] ?: false,
                 )
             }
             .distinctUntilChanged()
@@ -8251,9 +8262,9 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
      */
     enum class MiniPlayerMode(val value: Int, val label: String, val description: String) {
         OFF(0, "默认", "切到桌面后台播放，返回主页停止"),
-        IN_APP_ONLY(1, "应用内小窗", "返回主页时显示悬浮小窗"),
-        SYSTEM_PIP(2, "画中画", "切到桌面进入系统画中画"),
-        IN_APP_AND_SYSTEM_PIP(3, "小窗+画中画", "返回主页显示小窗，切到桌面进入画中画");
+        IN_APP_ONLY(1, "应用内小窗", "返回应用内其他页面时显示小窗"),
+        SYSTEM_PIP(2, "桌面画中画", "播放时回到桌面会显示画中画"),
+        IN_APP_AND_SYSTEM_PIP(3, "小窗和画中画", "返回应用内其他页面时显示小窗，回到桌面时显示画中画");
 
         val supportsInAppMiniPlayer: Boolean
             get() = this == IN_APP_ONLY || this == IN_APP_AND_SYSTEM_PIP
@@ -8282,6 +8293,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
             audioNowPlayingBarEnabled = preferences[KEY_AUDIO_NOW_PLAYING_BAR_ENABLED] ?: true,
             audioNowPlayingBarImmersiveEnabled = preferences[KEY_AUDIO_NOW_PLAYING_BAR_IMMERSIVE_ENABLED] ?: true,
             audioNowPlayingBarOpensAudioMode = preferences[KEY_AUDIO_NOW_PLAYING_BAR_OPENS_AUDIO_MODE] ?: false,
+            musicPlayerUiStyle = MusicPlayerUiStyle.fromValue(preferences[KEY_MUSIC_PLAYER_UI_STYLE] ?: MusicPlayerUiStyle.ALBUM.value),
             musicLyricsUiStyle = MusicLyricsUiStyle.fromValue(preferences[KEY_MUSIC_LYRICS_UI_STYLE] ?: MusicLyricsUiStyle.ARC.value),
             loudnessNormalizationEnabled = preferences[KEY_LOUDNESS_NORMALIZATION_ENABLED] ?: false,
             audioSpectrumEnabled = preferences[KEY_AUDIO_SPECTRUM_ENABLED] ?: false,
@@ -8595,6 +8607,41 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     suspend fun setAudioNowPlayingBarImmersiveEnabled(context: Context, value: Boolean) {
         context.settingsDataStore.edit { preferences ->
             preferences[KEY_AUDIO_NOW_PLAYING_BAR_IMMERSIVE_ENABLED] = value
+        }
+    }
+
+    /**
+     * 听视频界面风格。
+     * - ALBUM: 专辑封面沉浸界面（封面/唱片 + 歌词双页）
+     * - PODCAST: 播客随听界面（封面卡片 + 作者关注 + 互动统计 + 15秒快进退）
+     */
+    enum class MusicPlayerUiStyle(val value: Int, val label: String) {
+        ALBUM(0, "专辑封面"),
+        PODCAST(1, "播客随听");
+
+        fun next(): MusicPlayerUiStyle = when (this) {
+            ALBUM -> PODCAST
+            PODCAST -> ALBUM
+        }
+
+        companion object {
+            fun fromValue(value: Int): MusicPlayerUiStyle = when (value) {
+                1 -> PODCAST
+                else -> ALBUM
+            }
+        }
+    }
+
+    fun getMusicPlayerUiStyle(context: Context): Flow<MusicPlayerUiStyle> =
+        context.settingsDataStore.data.map { preferences ->
+            MusicPlayerUiStyle.fromValue(
+                preferences[KEY_MUSIC_PLAYER_UI_STYLE] ?: MusicPlayerUiStyle.ALBUM.value
+            )
+        }
+
+    suspend fun setMusicPlayerUiStyle(context: Context, style: MusicPlayerUiStyle) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[KEY_MUSIC_PLAYER_UI_STYLE] = style.value
         }
     }
 
@@ -9149,6 +9196,8 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
         booleanPreferencesKey("progress_fine_scrubbing_enabled")
     private val KEY_PROGRESS_SNAP_AND_ORIGIN_CANCEL_ENABLED =
         booleanPreferencesKey("progress_snap_and_origin_cancel_enabled")
+    private val KEY_PROGRESS_RELATIVE_DRAG_ENABLED =
+        booleanPreferencesKey("progress_relative_drag_enabled")
     private val KEY_FULLSCREEN_SWIPE_UP_MORE_ENABLED =
         booleanPreferencesKey("fullscreen_swipe_up_more_enabled")
     private val KEY_END_SCREEN_NEXT_COUNTDOWN_ENABLED =
@@ -9646,6 +9695,15 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     suspend fun setProgressSnapAndOriginCancelEnabled(context: Context, enabled: Boolean) {
         context.settingsDataStore.edit { preferences ->
             preferences[KEY_PROGRESS_SNAP_AND_ORIGIN_CANCEL_ENABLED] = enabled
+        }
+    }
+
+    fun getProgressRelativeDragEnabled(context: Context): Flow<Boolean> = context.settingsDataStore.data
+        .map { preferences -> preferences[KEY_PROGRESS_RELATIVE_DRAG_ENABLED] ?: false }
+
+    suspend fun setProgressRelativeDragEnabled(context: Context, enabled: Boolean) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[KEY_PROGRESS_RELATIVE_DRAG_ENABLED] = enabled
         }
     }
 
@@ -10584,6 +10642,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
                 KEY_AUDIO_NOW_PLAYING_BAR_OPENS_AUDIO_MODE,
                 SettingsShareSection.PLAYBACK,
             ),
+            IntShareablePreferenceDefinition(KEY_MUSIC_PLAYER_UI_STYLE, SettingsShareSection.PLAYBACK),
             IntShareablePreferenceDefinition(KEY_MUSIC_LYRICS_UI_STYLE, SettingsShareSection.PLAYBACK),
             BooleanShareablePreferenceDefinition(KEY_VIDEO_AI_SUMMARY_ENTRY_ENABLED, SettingsShareSection.PLAYBACK),
             BooleanShareablePreferenceDefinition(KEY_VIDEO_NOTE_ENABLED, SettingsShareSection.PLAYBACK),
@@ -10690,6 +10749,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
             BooleanShareablePreferenceDefinition(KEY_DOUBLE_TAP_JUMP_AHEAD_ENABLED, SettingsShareSection.GESTURE),
             BooleanShareablePreferenceDefinition(KEY_PROGRESS_FINE_SCRUBBING_ENABLED, SettingsShareSection.GESTURE),
             BooleanShareablePreferenceDefinition(KEY_PROGRESS_SNAP_AND_ORIGIN_CANCEL_ENABLED, SettingsShareSection.GESTURE),
+            BooleanShareablePreferenceDefinition(KEY_PROGRESS_RELATIVE_DRAG_ENABLED, SettingsShareSection.GESTURE),
             BooleanShareablePreferenceDefinition(KEY_FULLSCREEN_SWIPE_UP_MORE_ENABLED, SettingsShareSection.GESTURE),
             BooleanShareablePreferenceDefinition(KEY_END_SCREEN_NEXT_COUNTDOWN_ENABLED, SettingsShareSection.GESTURE),
             BooleanShareablePreferenceDefinition(KEY_PINCH_ZOOM_SNAP_AND_BADGE_ENABLED, SettingsShareSection.GESTURE),

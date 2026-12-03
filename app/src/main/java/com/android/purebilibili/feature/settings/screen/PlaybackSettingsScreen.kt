@@ -206,6 +206,7 @@ fun PlaybackSettingsContent(
     }.collectAsStateWithLifecycle(initialValue = true)
     val audioNowPlayingBarImmersiveEnabled = playbackPreferences.audioNowPlayingBarImmersiveEnabled
     val audioNowPlayingBarOpensAudioMode = playbackPreferences.audioNowPlayingBarOpensAudioMode
+    val musicPlayerUiStyle = playbackPreferences.musicPlayerUiStyle
     val musicLyricsUiStyle = playbackPreferences.musicLyricsUiStyle
     val loudnessNormalizationEnabled = playbackPreferences.loudnessNormalizationEnabled
     val audioSpectrumEnabled = playbackPreferences.audioSpectrumEnabled
@@ -737,12 +738,9 @@ SettingsItemAnchor("playback.video_second_codec_preference") {
             }
             miniPlayerPreferenceGroup(PlaybackMiniPlayerGroup.BACKGROUND) {
                 val miniPlayerOptions = remember {
-                    listOf(
-                        AppSegmentOption(SettingsManager.MiniPlayerMode.OFF, "默认"),
-                        AppSegmentOption(SettingsManager.MiniPlayerMode.IN_APP_ONLY, "小窗"),
-                        AppSegmentOption(SettingsManager.MiniPlayerMode.SYSTEM_PIP, "画中画"),
-                        AppSegmentOption(SettingsManager.MiniPlayerMode.IN_APP_AND_SYSTEM_PIP, "两种小窗"),
-                    )
+                    SettingsManager.MiniPlayerMode.entries.map { mode ->
+                        AppSegmentOption(mode, mode.label, description = mode.description)
+                    }
                 }
                 SettingsItemAnchor("playback.stop_playback_on_exit") {
                     AppSwitchPreference(
@@ -1144,6 +1142,36 @@ SettingsItemAnchor("playback.video_second_codec_preference") {
                             settingsScope.launch {
                                 com.android.purebilibili.core.store.SettingsManager
                                     .setStartupAutoPlayEnabled(context, it)
+                            }
+                        },
+                        iconTint = AppContentColors.secondaryText()
+                    )
+                }
+                AppPreferenceDivider()
+                SettingsItemAnchor("playback.music_player_ui_style") {
+                    SettingsSingleChoicePreference(
+                        icon = rememberSettingsSemanticIcon(SettingsIconRole.DISPLAY_STYLE),
+                        title = settingItemTitle("playback.music_player_ui_style"),
+                        subtitle = when (musicPlayerUiStyle) {
+                            SettingsManager.MusicPlayerUiStyle.ALBUM ->
+                                "专辑封面双页沉浸；可在听视频菜单中切换"
+                            SettingsManager.MusicPlayerUiStyle.PODCAST ->
+                                "播客随听卡片；包含作者关注、互动统计与 15 秒快进退"
+                        },
+                        options = listOf(
+                            AppSegmentOption(
+                                SettingsManager.MusicPlayerUiStyle.ALBUM,
+                                SettingsManager.MusicPlayerUiStyle.ALBUM.label
+                            ),
+                            AppSegmentOption(
+                                SettingsManager.MusicPlayerUiStyle.PODCAST,
+                                SettingsManager.MusicPlayerUiStyle.PODCAST.label
+                            ),
+                        ),
+                        selectedValue = musicPlayerUiStyle,
+                        onSelectionChange = { style ->
+                            settingsScope.launch {
+                                SettingsManager.setMusicPlayerUiStyle(context, style)
                             }
                         },
                         iconTint = AppContentColors.secondaryText()
@@ -2737,6 +2765,7 @@ internal enum class PlaybackMiniPlayerGroup(
         "playback.sleep_timer_fade_duration_sec",
         "playback.audio_spectrum_enabled",
         "playback.startup_auto_play_enabled",
+        "playback.music_player_ui_style",
         "playback.music_lyrics_ui_style",
         "playback.music_theme_color_mode",
     ),
@@ -2847,6 +2876,7 @@ internal enum class PlaybackFullscreenGroup(private vararg val settingIds: Strin
         "playback.progress_peak_danmaku_enabled",
         "playback.progress_fine_scrubbing_enabled",
         "playback.progress_snap_and_origin_cancel_enabled",
+        "playback.progress_relative_drag_enabled",
     );
 
     val itemKey: String
@@ -4180,6 +4210,8 @@ SettingsItemAnchor("playback.app_screenshot_capture_mode") {
             .collectAsStateWithLifecycle(initialValue = true)
         val progressSnapAndOriginCancelEnabled by remember(context) { SettingsManager.getProgressSnapAndOriginCancelEnabled(context) }
             .collectAsStateWithLifecycle(initialValue = true)
+        val progressRelativeDragEnabled by remember(context) { SettingsManager.getProgressRelativeDragEnabled(context) }
+            .collectAsStateWithLifecycle(initialValue = false)
 
         AppPreferenceDivider()
         SettingsItemAnchor("playback.chapter_display_mode") {
@@ -4267,6 +4299,25 @@ SettingsItemAnchor("playback.bottom_progress_behavior") {
                 onCheckedChange = { enabled ->
                     scope.launch {
                         SettingsManager.setProgressSnapAndOriginCancelEnabled(context, enabled)
+                    }
+                },
+                iconTint = AppContentColors.secondaryText(),
+            )
+        }
+        AppPreferenceDivider()
+        SettingsItemAnchor("playback.progress_relative_drag_enabled") {
+            AppSwitchPreference(
+                icon = rememberSettingsSemanticIcon(SettingsIconRole.PROGRESS_RELATIVE_DRAG),
+                title = playbackSettingTitle("playback.progress_relative_drag_enabled"),
+                subtitle = if (progressRelativeDragEnabled) {
+                    "拖动时从当前播放位置按左右位移快进或回退，单手更易操作；点击仍直达落点"
+                } else {
+                    "关闭后拖动进度条直接跳转到手指所在位置"
+                },
+                checked = progressRelativeDragEnabled,
+                onCheckedChange = { enabled ->
+                    scope.launch {
+                        SettingsManager.setProgressRelativeDragEnabled(context, enabled)
                     }
                 },
                 iconTint = AppContentColors.secondaryText(),
@@ -4764,7 +4815,7 @@ private fun PortraitPlayerCollapseLivePreview(mode: com.android.purebilibili.cor
         ) {
             AppText(
                 text = "效果示意：${mode.label}",
-                style = MaterialTheme.typography.labelLarge,
+                style = com.android.purebilibili.core.ui.appSectionLabelTextStyle(),
                 color = AppContentColors.primaryText(),
             )
             AppText(

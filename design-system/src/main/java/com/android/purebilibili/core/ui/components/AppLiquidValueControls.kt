@@ -18,6 +18,8 @@ import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
@@ -39,9 +41,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.isOutOfBounds
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.*
@@ -51,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.DpSize
 import com.android.purebilibili.core.theme.calculateContrastRatio
 import com.android.purebilibili.core.theme.opaqueCompositeOver
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -64,15 +67,18 @@ import top.yukonga.miuix.kmp.material.EdgeStrokes
 import top.yukonga.miuix.kmp.material.drawEdgeStroke
 import androidx.compose.ui.res.colorResource
 import com.android.purebilibili.designsystem.R
+import com.android.purebilibili.core.ui.AppHapticScene
 import com.android.purebilibili.core.ui.LocalComponentMotionEnabled
 import com.android.purebilibili.core.ui.MediaContrastPalette
+import com.android.purebilibili.core.ui.rememberAppHapticFeedback
 import kotlin.math.roundToInt
 
-/** A row can record explicit intent without treating persisted state restoration as input. */
-internal class LiquidSwitchIntent {
-    var requested by mutableStateOf<Boolean?>(null)
+internal class LiquidSwitchActivation {
+    var activate: (() -> Unit)? = null
 }
-internal val LocalLiquidSwitchIntent = compositionLocalOf<LiquidSwitchIntent?> { null }
+
+internal val LocalLiquidSwitchActivation = compositionLocalOf<LiquidSwitchActivation?> { null }
+private const val LiquidSwitchPreviewMillis = 500L
 
 private class LiquidValueMotion(private val scope: CoroutineScope, initial: Float, private val motionEnabled: Boolean) {
     private val value = Animatable(initial)
@@ -88,12 +94,10 @@ private class LiquidValueMotion(private val scope: CoroutineScope, initial: Floa
     private var valueJob: Job? = null
     private var pressJob: Job? = null
     private var releaseJob: Job? = null
-    private var selectionPulseJob: Job? = null
     private var lastFrameNanos = 0L
     private var lastFrameValue = initial
 
     fun beginGesture() {
-        selectionPulseJob?.cancel()
         val current = position
         valueJob?.cancel()
         velocity.freeze()
@@ -174,7 +178,6 @@ private class LiquidValueMotion(private val scope: CoroutineScope, initial: Floa
     fun synchronize(next: Float) {
         if (pointerValue != null || abs(target - next) < 0.001f) return
         target = next.coerceIn(0f, 1f)
-        selectionPulseJob?.cancel()
         valueJob?.cancel()
         releaseJob?.cancel()
         pressJob?.cancel()
@@ -185,23 +188,6 @@ private class LiquidValueMotion(private val scope: CoroutineScope, initial: Floa
             scaleX.snapTo(1f)
             scaleY.snapTo(1f)
         }
-    }
-
-    /** Preference rows can toggle checked without sending pointer events to the thumb. */
-    fun animateSelection(next: Float) {
-        if (pointerValue != null || abs(target - next) < 0.001f) return
-        selectionPulseJob?.cancel()
-        update(next)
-        if (!motionEnabled) return
-        pressed(true)
-        selectionPulseJob = scope.launch {
-            valueJob?.join()
-            pressed(false)
-        }
-    }
-
-    suspend fun awaitSelection(next: Float) {
-        snapshotFlow { pointerValue == null && value.value == next }.first { it }
     }
 
     private fun animatePress(active: Boolean) {
@@ -261,54 +247,49 @@ private fun Modifier.liquidValueGesture(
     val latestFinish by rememberUpdatedState(onFinish)
     val latestCancel by rememberUpdatedState(onCancel)
     return pointerInput(motion, interactionSource, absoluteDrag) {
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = true, pass = PointerEventPass.Main)
-            // Main visits the switch before the preference row; dispatch the tap only once.
-            down.consume()
-            var complete = false
-            var dragging = false
-            val slop = viewConfiguration.touchSlop
-            val pressInteraction = PressInteraction.Press(down.position)
-            interactionSource?.tryEmit(pressInteraction)
-            motion.beginGesture()
-            motion.pressed(true)
-            try {
-                while (true) {
-                    val event = awaitPointerEvent(PointerEventPass.Main)
-                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                    if (change.isConsumed || event.changes.any { it.id != down.id && it.pressed }) break
-                    val offset = change.position - down.position
-                    // A tap near the edge can drift beyond the control before crossing touch slop.
-                    if (!dragging && maxOf(abs(offset.x), abs(offset.y)) > slop &&
-                        change.isOutOfBounds(size, extendedTouchPadding)
-                    ) break
-                    if (!change.pressed) {
-                        complete = true
-                        change.consume()
-                        val tapFraction = if (dragging) null else change.position.x / size.width.coerceAtLeast(1)
-                        latestFinish(dragging, tapFraction, size.width.toFloat())
-                        break
-                    }
-                    val delta = if (dragging) change.position.x - change.previousPosition.x else {
-                        if (abs(offset.y) > slop && abs(offset.y) > abs(offset.x)) break
-                        if (abs(offset.x) <= slop) {
-                            awaitPointerEvent(PointerEventPass.Final)
-                            if (change.isConsumed) break
-                            continue
-                        }
-                        offset.x - kotlin.math.sign(offset.x) * slop
-                    }
-                    dragging = true
-                    change.consume()
-                    latestDrag.update(if (absoluteDrag) change.position.x else delta, size.width.toFloat())
-                }
-            } finally {
-                interactionSource?.tryEmit(if (complete) PressInteraction.Release(pressInteraction) else PressInteraction.Cancel(pressInteraction))
-                if (!complete) latestCancel()
-                motion.pressed(false)
+    awaitEachGesture {
+        // Slop detection also reads Main. Starting in Initial would re-read this
+        // consumed down in Main and immediately cancel instead of seeing movement.
+        val down = awaitFirstDown(false, PointerEventPass.Main)
+        // Main visits the child before enclosing clickables. Own the press here;
+        // horizontal slop still arbitrates against vertical scrolling.
+        down.consume()
+        var complete = false
+        val pressInteraction = PressInteraction.Press(down.position)
+        interactionSource?.tryEmit(pressInteraction)
+        motion.beginGesture()
+        motion.pressed(true)
+        try {
+            val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
+                if (currentEvent.changes.count { it.pressed } > 1) throw CancellationException("Multiple pointers")
+                change.consume()
+                latestDrag.update(if (absoluteDrag) change.position.x else over, size.width.toFloat())
             }
+            if (drag != null) {
+                complete = horizontalDrag(drag.id) { change ->
+                    if (currentEvent.changes.count { it.pressed } > 1) throw CancellationException("Multiple pointers")
+                    latestDrag.update(
+                        if (absoluteDrag) change.position.x else change.position.x - change.previousPosition.x,
+                        size.width.toFloat(),
+                    )
+                    change.consume()
+                }
+                if (complete) latestFinish(true, null, size.width.toFloat())
+            } else {
+                val end = currentEvent.changes.firstOrNull { it.id == down.id }
+                if (end != null && !end.pressed && !end.isConsumed) {
+                    complete = true
+                    end.consume()
+                    latestFinish(false, end.position.x / size.width.coerceAtLeast(1), size.width.toFloat())
+                }
+            }
+        } finally {
+            interactionSource?.tryEmit(if (complete) PressInteraction.Release(pressInteraction) else PressInteraction.Cancel(pressInteraction))
+            if (!complete) latestCancel()
+            motion.pressed(false)
         }
     }
+}
 }
 
 /** Fill the lens's complete sampling area before compositing its sibling track. */
@@ -422,8 +403,7 @@ internal fun AppLiquidSwitch(
         val inset = (geometry.switchInset.value * thisDensity).coerceAtMost((trackWidthPx - thumb) / 2f)
         return (trackWidthPx - thumb - inset * 2f).coerceAtLeast(0f)
     }
-    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
-    val hapticsEnabled = com.android.purebilibili.core.ui.LocalAppThemeConfig.current.hapticFeedbackEnabled
+    val haptic = rememberAppHapticFeedback(AppHapticScene.CONTROLS)
     val scope = rememberCoroutineScope()
     val motionEnabled = LocalComponentMotionEnabled.current
     val motion = remember(scope, motionEnabled) { LiquidValueMotion(scope, if (checked) 1f else 0f, motionEnabled) }
@@ -457,33 +437,46 @@ internal fun AppLiquidSwitch(
     val switchBackdrop = remember(track, background, motion) {
         LiquidValueBackdrop(track, background, { motion.press.value }, compressTrack = true)
     }
-    val localIntent = remember { LiquidSwitchIntent() }
-    val intent = LocalLiquidSwitchIntent.current ?: localIntent
-    val requested = intent.requested
-    LaunchedEffect(checked, requested, motion, intent, interactive) {
-        val committed = if (checked) 1f else 0f
-        if (requested == null || !interactive) {
-            intent.requested = null
-            motion.synchronize(committed)
-            return@LaunchedEffect
-        }
-        val target = if (requested) 1f else 0f
-        motion.animateSelection(target)
-        motion.awaitSelection(target)
-        // A confirmation or a rejected change leaves the caller's checked value authoritative.
-        if (intent.requested == requested) {
-            intent.requested = null
-            if (latestChecked != requested) motion.update(if (latestChecked) 1f else 0f)
-        }
+    val rowActivation = LocalLiquidSwitchActivation.current
+    LaunchedEffect(checked, motion) {
+        motion.synchronize(if (checked) 1f else 0f)
     }
-    fun currentSelection(): Boolean = intent.requested ?: latestChecked
+    var previewJob by remember(motion) { mutableStateOf<Job?>(null) }
     fun select(next: Boolean) {
-        if (hapticsEnabled && next != currentSelection()) haptic.performHapticFeedback(if (next) androidx.compose.ui.hapticfeedback.HapticFeedbackType.ToggleOn else androidx.compose.ui.hapticfeedback.HapticFeedbackType.ToggleOff)
-        intent.requested = next
+        if (next != latestChecked) {
+            haptic.performHapticFeedback(if (next) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
+        }
         motion.finishGesture(if (next) 1f else 0f)
         latestChange?.invoke(next)
+        if (rowActivation != null) {
+            previewJob?.cancel()
+            if (next != latestChecked) {
+                previewJob = scope.launch {
+                    // 需要授权的设置可能不接受切换请求，短暂反馈结束后以调用方状态为准。
+                    withTimeoutOrNull(LiquidSwitchPreviewMillis) {
+                        snapshotFlow { latestChecked }.first { it == next }
+                    }
+                    motion.synchronize(if (latestChecked) 1f else 0f)
+                }
+            }
+        }
     }
-    fun activate() { motion.pressed(true); select(!currentSelection()); motion.pressed(false) }
+    fun activate() {
+        motion.beginGesture()
+        motion.pressed(true)
+        select(!latestChecked)
+        motion.pressed(false)
+    }
+    if (rowActivation != null && interactive) {
+        val latestActivate by rememberUpdatedState(::activate)
+        DisposableEffect(rowActivation, motion) {
+            rowActivation.activate = { latestActivate() }
+            onDispose {
+                rowActivation.activate = null
+                previewJob?.cancel()
+            }
+        }
+    }
     Box(modifier
         .sizeIn(minWidth = geometry.switchTrack.width, minHeight = geometry.controlHeight)
         .graphicsLayer { alpha = if (enabled) 1f else 0.38f }
@@ -506,8 +499,8 @@ internal fun AppLiquidSwitch(
                 val travel = switchTravel()
                 if (travel > 0f) motion.trackPointer(motion.target + delta / travel * if (latestLtr) 1f else -1f)
             },
-            onFinish = { dragged, _, _ -> select(if (dragged) motion.target >= 0.5f else !currentSelection()) },
-            onCancel = { motion.finishGesture(if (currentSelection()) 1f else 0f) },
+            onFinish = { dragged, _, _ -> select(if (dragged) motion.target >= 0.5f else !latestChecked) },
+            onCancel = { motion.finishGesture(if (latestChecked) 1f else 0f) },
             interactionSource = interactionSource,
         ) else Modifier), contentAlignment = Alignment.CenterStart) {
         Box(Modifier.align(Alignment.CenterStart).size(geometry.switchTrack)

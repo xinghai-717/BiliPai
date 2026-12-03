@@ -2034,26 +2034,46 @@ fun OfflineVideoPlayerScreen(
                 }
             }
 
-            AnimatedVisibility(
-                visible = isFullscreen && showControls && playbackFailure == null &&
-                    (playerOverlaySettings.showFullscreenLockButton || isScreenLocked),
-                enter = fadeIn(),
-                exit = fadeOut(),
-                modifier = Modifier.align(Alignment.CenterStart)
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start))
-                    .padding(start = 4.dp),
+            val offlineDensity = LocalDensity.current
+            val offlineConfig = LocalConfiguration.current
+            val offlineTabletopUpperHeightDp = if (appWindowAdaptiveInfo.posture == AppFoldPosture.Tabletop) {
+                com.android.purebilibili.core.util.resolvePlayerTabletopLayoutPolicy(
+                    foldPosture = appWindowAdaptiveInfo.posture,
+                    hingeOrientation = appWindowAdaptiveInfo.foldingFeature.hingeOrientation,
+                    hingeTopPx = appWindowAdaptiveInfo.foldingFeature.hingeBounds?.top,
+                    windowWidthPx = with(offlineDensity) { offlineConfig.screenWidthDp.dp.roundToPx() },
+                    windowHeightPx = with(offlineDensity) { offlineConfig.screenHeightDp.dp.roundToPx() },
+                    density = offlineDensity.density,
+                ).videoHostHeightDp?.dp
+            } else null
+            Box(
+                modifier = if (offlineTabletopUpperHeightDp != null) {
+                    Modifier.fillMaxSize().padding(top = offlineTabletopUpperHeightDp, bottom = 72.dp)
+                } else {
+                    Modifier.fillMaxSize()
+                },
             ) {
-                PlayerControlsBackdropHost(enabled = LocalAppThemeConfig.current.playerGlassEnabled) {
-                    FullscreenLockButton(
-                        visualState = resolveFullscreenLockButtonVisualState(isScreenLocked),
-                        onClick = {
-                            isScreenLocked = !isScreenLocked
-                            playerGestureHaptic(com.android.purebilibili.core.util.HapticType.LIGHT)
-                            showOfflineFeedback(if (isScreenLocked) "屏幕已锁定" else "屏幕已解锁")
-                        },
-                        cornerRadiusDp = 8,
-                        iconSizeDp = 15,
-                    )
+                AnimatedVisibility(
+                    visible = isFullscreen && showControls && playbackFailure == null &&
+                        (playerOverlaySettings.showFullscreenLockButton || isScreenLocked),
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier.align(Alignment.CenterStart)
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start))
+                        .padding(start = 4.dp),
+                ) {
+                    PlayerControlsBackdropHost(enabled = LocalAppThemeConfig.current.playerGlassEnabled) {
+                        FullscreenLockButton(
+                            visualState = resolveFullscreenLockButtonVisualState(isScreenLocked),
+                            onClick = {
+                                isScreenLocked = !isScreenLocked
+                                playerGestureHaptic(com.android.purebilibili.core.util.HapticType.LIGHT)
+                                showOfflineFeedback(if (isScreenLocked) "屏幕已锁定" else "屏幕已解锁")
+                            },
+                            cornerRadiusDp = 8,
+                            iconSizeDp = 15,
+                        )
+                    }
                 }
             }
 
@@ -2087,6 +2107,7 @@ fun OfflineVideoPlayerScreen(
                         scrubbingConfig = VideoProgressScrubbingConfig(
                             fineScrubbingEnabled = playerOverlaySettings.progressFineScrubbingEnabled,
                             snapAndOriginCancelEnabled = playerOverlaySettings.progressSnapAndOriginCancelEnabled,
+                            relativeDragEnabled = playerOverlaySettings.progressRelativeDragEnabled,
                         ),
                         onSeek = ::seekToPosition,
                     )
@@ -2385,6 +2406,12 @@ fun OfflineVideoPlayerScreen(
             )
         }
     }
+    val latestOfflinePlayerSurface = androidx.compose.runtime.rememberUpdatedState(offlinePlayerSurface)
+    val movableOfflinePlayerSurface = remember {
+        androidx.compose.runtime.movableContentOf {
+            latestOfflinePlayerSurface.value()
+        }
+    }
     // 无二级内容的播放器仅避让物理遮挡铰链；软折痕跨整窗，避免半开下半屏留黑。
     val offlineOccludingHingePresent = appWindowAdaptiveInfo.foldingFeature
         .layoutHinges()
@@ -2392,10 +2419,10 @@ fun OfflineVideoPlayerScreen(
     if (offlineOccludingHingePresent) {
         com.android.purebilibili.core.ui.adaptive.AppHingePaneLayout(
             modifier = Modifier.fillMaxSize().background(Color.Black),
-            primaryContent = offlinePlayerSurface,
+            primaryContent = movableOfflinePlayerSurface,
         )
     } else {
-        offlinePlayerSurface()
+        movableOfflinePlayerSurface()
     }
 
     if (showSubtitleSheet && !task.isAudioOnly) {
@@ -2759,7 +2786,7 @@ private fun OfflineSubtitleControlSheet(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         AppText(
                             text = "显示模式",
-                            style = MaterialTheme.typography.labelLarge,
+                            style = com.android.purebilibili.core.ui.appSectionLabelTextStyle(),
                             color = AppContentColors.secondaryText(),
                         )
                         androidx.compose.foundation.layout.FlowRow(
@@ -2782,7 +2809,7 @@ private fun OfflineSubtitleControlSheet(
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         AppText(
                             text = "字幕轨道",
-                            style = MaterialTheme.typography.labelLarge,
+                            style = com.android.purebilibili.core.ui.appSectionLabelTextStyle(),
                             color = AppContentColors.secondaryText(),
                         )
                         controls.trackOptions.forEach { option ->

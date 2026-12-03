@@ -434,10 +434,10 @@ fun BangumiPlayerView(
     var isPlaying by remember { mutableStateOf(exoPlayer.isPlaying) }
     var duration by remember { mutableLongStateOf(1L) }
 
-    // 监听播放器状态（仅在页面活跃且前台有焦点时轮询）
-    val bangumiVisualWorkActive = com.android.purebilibili.core.ui.rememberVisualWorkActive()
-    LaunchedEffect(exoPlayer, bangumiVisualWorkActive) {
-        if (!bangumiVisualWorkActive) return@LaunchedEffect
+    val bangumiPlaybackWorkActive =
+        com.android.purebilibili.core.player.rememberVisiblePlaybackWorkActive() && !features.isInPipMode
+    LaunchedEffect(exoPlayer, bangumiPlaybackWorkActive) {
+        if (!bangumiPlaybackWorkActive) return@LaunchedEffect
         while (true) {
             isPlaying = exoPlayer.isPlaying
             duration = exoPlayer.duration.coerceAtLeast(1L)
@@ -938,7 +938,19 @@ fun BangumiPlayerView(
                 BangumiSubtitleOverlay(exoPlayer, features.subtitle, showControls, isFullscreen, playerViewRef?.height ?: 0)
             }
         }
+        val bangumiDensity = LocalDensity.current
+        val bangumiTabletopOverlayHeightDp = if (bangumiTabletopFullscreen) {
+            com.android.purebilibili.core.util.resolvePlayerTabletopLayoutPolicy(
+                foldPosture = bangumiAdaptiveInfo.posture,
+                hingeOrientation = bangumiAdaptiveInfo.foldingFeature.hingeOrientation,
+                hingeTopPx = bangumiAdaptiveInfo.foldingFeature.hingeBounds?.top,
+                windowWidthPx = constraints.maxWidth,
+                windowHeightPx = constraints.maxHeight,
+                density = bangumiDensity.density,
+            ).videoHostHeightDp?.dp
+        } else null
         CompositionLocalProvider(
+            com.android.purebilibili.core.util.LocalTabletopVideoHostHeightDp provides bangumiTabletopOverlayHeightDp,
             com.android.purebilibili.feature.video.ui.overlay.LocalPlayerLevelGestureActive provides
                 (gestureMode == BangumiGestureMode.Brightness || gestureMode == BangumiGestureMode.Volume),
             com.android.purebilibili.feature.video.ui.overlay.LocalPlayerPageBackdrop provides

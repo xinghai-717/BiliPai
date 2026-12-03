@@ -1,6 +1,7 @@
 package com.android.purebilibili.core.ui.foldable
 
 import android.os.Build
+import android.view.HapticFeedbackConstants
 import android.view.Surface
 import com.android.purebilibili.core.util.AppFoldPosture
 import com.android.purebilibili.core.util.AppFoldableDisplayRole
@@ -10,6 +11,7 @@ import com.android.purebilibili.navigation3.BiliPaiNavKey
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class FoldableUnfoldEffectPolicyTest {
@@ -47,7 +49,6 @@ class FoldableUnfoldEffectPolicyTest {
                 enabledByUser = true,
                 supported = true,
                 reduceMotion = false,
-                uiEntranceAnimationEnabled = true,
             )
         )
         assertFalse(
@@ -56,7 +57,6 @@ class FoldableUnfoldEffectPolicyTest {
                 enabledByUser = true,
                 supported = true,
                 reduceMotion = true,
-                uiEntranceAnimationEnabled = true,
             )
         )
         assertFalse(
@@ -64,7 +64,6 @@ class FoldableUnfoldEffectPolicyTest {
                 enabledByUser = true,
                 supported = true,
                 reduceMotion = false,
-                uiEntranceAnimationEnabled = true,
                 isInPipMode = false,
                 isInMultiWindowMode = false,
                 isSurfaceViewRouteActive = true,
@@ -76,7 +75,6 @@ class FoldableUnfoldEffectPolicyTest {
                 enabledByUser = true,
                 supported = true,
                 reduceMotion = false,
-                uiEntranceAnimationEnabled = true,
                 isInPipMode = false,
                 isInMultiWindowMode = false,
                 isSurfaceViewRouteActive = false,
@@ -248,9 +246,16 @@ class FoldableUnfoldEffectPolicyTest {
     }
 
     @Test
-    fun `coarse sensor detection catches declared resolution and runtime 0-90-180 stops and blocks swap learning`() {
+    fun `coarse sensor detection catches declared resolution and runtime 0-90-180 stops without misclassifying stationary 178 degree streaming`() {
         assertTrue(isCoarseHingeAngleSensor(resolutionDegrees = 90f))
         assertFalse(isCoarseHingeAngleSensor(resolutionDegrees = 1f, observedEventCount = 2, distinctRoundedAngles = setOf(0, 90)))
+        assertFalse(
+            isCoarseHingeAngleSensor(
+                resolutionDegrees = 0.1f,
+                observedEventCount = 164,
+                distinctRoundedAngles = setOf(178, 179),
+            )
+        )
         assertTrue(
             isCoarseHingeAngleSensor(
                 resolutionDegrees = 1f,
@@ -299,6 +304,44 @@ class FoldableUnfoldEffectPolicyTest {
 
         assertTrue(shouldPulseTiltOnPostureHalfOpened(AppFoldPosture.Flat, AppFoldPosture.Book, isCoarseSensor = true))
         assertFalse(shouldPulseTiltOnPostureHalfOpened(AppFoldPosture.Flat, AppFoldPosture.Book, isCoarseSensor = false))
+    }
+
+    @Test
+    fun `cover and inner transitions survive temporary unknown display roles`() {
+        val history = FoldableUnfoldDisplayRoleHistory()
+        assertFalse(history.update(AppFoldableDisplayRole.Standard))
+        assertFalse(history.update(AppFoldableDisplayRole.Cover))
+        assertFalse(history.update(AppFoldableDisplayRole.UnknownFoldable))
+        assertFalse(history.update(AppFoldableDisplayRole.Cover))
+        assertFalse(history.update(AppFoldableDisplayRole.Standard))
+        assertTrue(history.update(AppFoldableDisplayRole.Inner))
+        assertFalse(history.update(AppFoldableDisplayRole.Inner))
+        assertFalse(history.update(AppFoldableDisplayRole.UnknownFoldable))
+        assertTrue(history.update(AppFoldableDisplayRole.Cover))
+    }
+
+    @Test
+    fun `starting on a wide inner display can close to a compact cover without a fold feature`() {
+        val history = FoldableUnfoldDisplayRoleHistory()
+        val standard = AppFoldableDisplayRole.Standard
+        assertEquals(standard, history.resolveRole(standard, shortSideDp = 420, isInMultiWindowMode = false))
+        assertFalse(history.update(AppFoldableDisplayRole.Inner, shortSideDp = 630))
+        assertEquals(standard, history.resolveRole(standard, shortSideDp = 630, isInMultiWindowMode = false))
+        assertEquals(standard, history.resolveRole(standard, shortSideDp = 420, isInMultiWindowMode = true))
+
+        val coverRole = history.resolveRole(standard, shortSideDp = 420, isInMultiWindowMode = false)
+        assertEquals(AppFoldableDisplayRole.Cover, coverRole)
+        assertTrue(history.update(coverRole, shortSideDp = 420))
+        assertFalse(history.update(coverRole, shortSideDp = 420))
+        assertTrue(history.update(AppFoldableDisplayRole.Inner, shortSideDp = 630))
+    }
+
+    @Test
+    fun `arrival at a hinge endpoint still needs a display transition pulse`() {
+        assertFalse(canUseFineAngleForFoldableScreenSwitch(4f, hasRecentFineMovement = true))
+        assertFalse(canUseFineAngleForFoldableScreenSwitch(180f, hasRecentFineMovement = true))
+        assertFalse(canUseFineAngleForFoldableScreenSwitch(35f, hasRecentFineMovement = false))
+        assertTrue(canUseFineAngleForFoldableScreenSwitch(35f, hasRecentFineMovement = true))
     }
 
     @Test
@@ -370,17 +413,285 @@ class FoldableUnfoldEffectPolicyTest {
             displayRotation = Surface.ROTATION_0,
             learnedFoldSplitsLong = false,
             foldMode = FoldableUnfoldFoldMode.AUTO,
-            gyroMovingSideHint = 1,
+            autoMovingPhysicalSide = 1,
         )
         assertEquals(1f, innerAutoGyro.paneSide)
     }
 
     @Test
-    fun `gyroscope hint distinguishes stationary vs moving half and falls back to symmetric when balanced`() {
-        assertEquals(-1, resolveGyroMovingPaneSideHint(gyroAxisRadPerSec = 0.05f, hingeVelocityDps = 120f))
-        assertEquals(1, resolveGyroMovingPaneSideHint(gyroAxisRadPerSec = 1.9f, hingeVelocityDps = 120f))
-        assertEquals(0, resolveGyroMovingPaneSideHint(gyroAxisRadPerSec = 0.9f, hingeVelocityDps = 120f))
-        assertEquals(0, resolveGyroMovingPaneSideHint(gyroAxisRadPerSec = 1.5f, hingeVelocityDps = 8f))
+    fun `automatic side measures slow hinge steps over the same interval as gyro rotation`() {
+        val samples = FoldableAutoSideSamples()
+        var anchor = 120f
+        var previousAngle = anchor
+        val rate = Math.toRadians(3.75).toFloat()
+        for (index in 0..12) {
+            val timeMs = 100L + 20L * index
+            val angle = 120f + 0.3f * index
+            samples.recordGyro(timeMs * 1_000_000L, rate)
+            val decision = evaluateFoldableHingeSample(
+                FoldableHingeSampleInput(
+                    previousRawAngle = previousAngle.takeIf { index != 0 },
+                    lastSignificantAngle = anchor,
+                    nextAngle = angle,
+                    stalled = false,
+                    stallAngle = null,
+                    wasAtRestPose = false,
+                    wasActivelyUnfolding = true,
+                    nowMs = timeMs,
+                    lastDetentAtMs = 0L,
+                ),
+            )
+            samples.recordHinge(timeMs * 1_000_000L, angle, decision)
+            samples.motionSample()
+            previousAngle = angle
+            anchor = decision.nextSignificantAngle
+        }
+        val motion = requireNotNull(samples.motionSample())
+        assertEquals(3.3f, motion.hingeDeltaDegrees, 0.001f)
+        assertEquals(Math.toRadians(0.825).toFloat(), motion.gyroIntegratedRad, 0.0001f)
+        val estimate = resolveFoldableAutoMovingPaneSide(
+            motion.hingeDeltaDegrees, motion.gyroIntegratedRad, 1, false, Surface.ROTATION_0,
+        )
+        assertTrue(estimate.isDecisionReady)
+        assertEquals(-1, estimate.movingSide)
+    }
+
+    @Test
+    fun `automatic side waits for synchronized gyro samples and accepts measured zero`() {
+        val samples = FoldableAutoSideSamples()
+        fun recordHinge(timeMs: Long, previousAngle: Float?, angle: Float) {
+            val decision = evaluateFoldableHingeSample(
+                FoldableHingeSampleInput(
+                    previousRawAngle = previousAngle,
+                    lastSignificantAngle = previousAngle,
+                    nextAngle = angle,
+                    stalled = false,
+                    stallAngle = null,
+                    wasAtRestPose = false,
+                    wasActivelyUnfolding = true,
+                    nowMs = timeMs,
+                    lastDetentAtMs = 0L,
+                ),
+            )
+            samples.recordHinge(timeMs * 1_000_000L, angle, decision)
+        }
+        recordHinge(100, null, 120f)
+        recordHinge(120, 120f, 124f)
+        assertNull(samples.motionSample())
+
+        samples.recordGyro(120_000_000L, 0f)
+        samples.recordGyro(140_000_000L, 0f)
+        recordHinge(150, 124f, 128f)
+        assertNull(samples.motionSample())
+        samples.recordGyro(160_000_000L, 0f)
+        assertEquals(FoldableAutoSideMotionSample(4f, 0f), samples.motionSample())
+        samples.recordGyro(250_000_000L, 0f)
+        assertNull(samples.motionSample())
+    }
+
+    @Test
+    fun `automatic side does not guess the half from zero rotation until imu location is known`() {
+        assertFalse(resolveFoldableAutoMovingPaneSide(6f, 0f, 0, false, Surface.ROTATION_0).isDecisionReady)
+        assertFalse(resolveFoldableAutoMovingPaneSide(6f, null, 1, false, Surface.ROTATION_0).isDecisionReady)
+        assertFalse(
+            resolveFoldableAutoMovingPaneSide(
+                6f, 0f, 1, false, Surface.ROTATION_0, hasReliableHingeAxis = false,
+            ).isDecisionReady,
+        )
+        assertEquals(-1, resolveFoldableAutoMovingPaneSide(6f, 0f, 1, false, Surface.ROTATION_0).movingSide)
+    }
+
+    @Test
+    fun `integrated auto side detection distinguishes stationary, recoil, moving, and balanced gestures regardless of IMU physical half`() {
+        val sixDegClosingRad = Math.toRadians(-6.0).toFloat()
+
+        // Right IMU (+1) held steady (0% & 25% recoil) while Left half (-1) closes -> -1, avoiding both-side blur
+        assertEquals(
+            -1,
+            resolveFoldableAutoMovingPaneSide(
+                hingeDeltaDeg = -6f,
+                gyroIntegratedRad = sixDegClosingRad * 0.0f,
+                imuPhysicalSide = 1,
+                isHorizontalHinge = false,
+                displayRotation = Surface.ROTATION_0,
+            ).movingSide,
+        )
+        assertEquals(
+            -1,
+            resolveFoldableAutoMovingPaneSide(
+                hingeDeltaDeg = -6f,
+                gyroIntegratedRad = sixDegClosingRad * 0.25f,
+                imuPhysicalSide = 1,
+                isHorizontalHinge = false,
+                displayRotation = Surface.ROTATION_0,
+            ).movingSide,
+        )
+
+        // Right IMU (+1) closes while Left half held steady -> +1
+        assertEquals(
+            1,
+            resolveFoldableAutoMovingPaneSide(
+                hingeDeltaDeg = -6f,
+                gyroIntegratedRad = sixDegClosingRad * 0.95f,
+                imuPhysicalSide = 1,
+                isHorizontalHinge = false,
+                displayRotation = Surface.ROTATION_0,
+            ).movingSide,
+        )
+
+        // Left IMU (-1) closes (uncalibrated start imuPhysicalSide = 0) -> detects -1 directly from negative Δφ*Δθ and calibrates IMU to -1
+        val leftMoveOnLeftImuDevice = resolveFoldableAutoMovingPaneSide(
+            hingeDeltaDeg = -6f,
+            gyroIntegratedRad = -sixDegClosingRad * 0.96f,
+            imuPhysicalSide = 0,
+            isHorizontalHinge = false,
+            displayRotation = Surface.ROTATION_0,
+        )
+        assertEquals(-1, leftMoveOnLeftImuDevice.movingSide)
+        assertEquals(-1, leftMoveOnLeftImuDevice.observedImuPhysicalSide)
+
+        // Once calibrated to Left IMU (-1), holding Left steady (18% recoil) while closing Right (+1) resolves +1 instead of -1
+        val rightMoveOnLeftImuDevice = resolveFoldableAutoMovingPaneSide(
+            hingeDeltaDeg = -6f,
+            gyroIntegratedRad = -sixDegClosingRad * 0.18f,
+            imuPhysicalSide = -1,
+            isHorizontalHinge = false,
+            displayRotation = Surface.ROTATION_0,
+        )
+        assertEquals(1, rightMoveOnLeftImuDevice.movingSide)
+        assertNull(rightMoveOnLeftImuDevice.observedImuPhysicalSide)
+
+        // Balanced 50/50 two-hand gesture over >= 4° falls back to symmetric 0
+        val balanced = resolveFoldableAutoMovingPaneSide(
+            hingeDeltaDeg = -6f,
+            gyroIntegratedRad = sixDegClosingRad * 0.50f,
+            imuPhysicalSide = 1,
+            isHorizontalHinge = false,
+            displayRotation = Surface.ROTATION_0,
+        )
+        assertTrue(balanced.isDecisionReady)
+        assertEquals(0, balanced.movingSide)
+
+        // First 1.0° quantized hinge step (< 2.5°) remains undecided instead of locking symmetric blur
+        val firstStep = resolveFoldableAutoMovingPaneSide(
+            hingeDeltaDeg = -1.0f,
+            gyroIntegratedRad = 0f,
+            imuPhysicalSide = -1,
+            isHorizontalHinge = false,
+            displayRotation = Surface.ROTATION_0,
+        )
+        assertFalse(firstStep.isDecisionReady)
+    }
+
+    @Test
+    fun `automatic mode only renders inner blur after a decision and locks the physical half`() {
+        val pending = resolveFoldableMovingPhysicalSide(
+            currentPhysicalSide = null,
+            estimate = FoldableAutoSideEstimate(),
+            isHorizontalHinge = false,
+            displayRotation = Surface.ROTATION_0,
+        )
+        assertNull(pending)
+        assertFalse(canRenderFoldableUnfoldBlur(FoldableUnfoldFoldMode.AUTO, AppFoldableDisplayRole.Inner, pending))
+        assertTrue(canRenderFoldableUnfoldBlur(FoldableUnfoldFoldMode.AUTO, AppFoldableDisplayRole.Cover, pending))
+        assertTrue(canRenderFoldableUnfoldBlur(FoldableUnfoldFoldMode.SYMMETRIC, AppFoldableDisplayRole.Inner, pending))
+
+        val locked = resolveFoldableMovingPhysicalSide(
+            currentPhysicalSide = pending,
+            estimate = FoldableAutoSideEstimate(movingSide = -1, isDecisionReady = true),
+            isHorizontalHinge = false,
+            displayRotation = Surface.ROTATION_0,
+        )
+        assertEquals(-1, locked)
+        assertTrue(canRenderFoldableUnfoldBlur(FoldableUnfoldFoldMode.AUTO, AppFoldableDisplayRole.Inner, locked))
+        val held = resolveFoldableMovingPhysicalSide(
+            currentPhysicalSide = locked,
+            estimate = FoldableAutoSideEstimate(movingSide = -1, isDecisionReady = true),
+            isHorizontalHinge = false,
+            displayRotation = Surface.ROTATION_180,
+        )
+        assertEquals(locked, held)
+        assertEquals(
+            1f,
+            resolveFoldableShaderGeometry(
+                widthPx = 1800f,
+                heightPx = 2000f,
+                displayRole = AppFoldableDisplayRole.Inner,
+                hingeOrientation = AppHingeOrientation.Vertical,
+                hingeCenterAxisPx = 900f,
+                displayRotation = Surface.ROTATION_180,
+                learnedFoldSplitsLong = null,
+                foldMode = FoldableUnfoldFoldMode.AUTO,
+                autoMovingPhysicalSide = held,
+            ).paneSide,
+        )
+        val balanced = resolveFoldableMovingPhysicalSide(
+            currentPhysicalSide = pending,
+            estimate = FoldableAutoSideEstimate(movingSide = 0, isDecisionReady = true),
+            isHorizontalHinge = false,
+            displayRotation = Surface.ROTATION_0,
+        )
+        assertEquals(0, balanced)
+        assertTrue(canRenderFoldableUnfoldBlur(FoldableUnfoldFoldMode.AUTO, AppFoldableDisplayRole.Inner, balanced))
+    }
+
+    @Test
+    fun `automatic mode maps the physical IMU half across rotation and cover takeover`() {
+        // Left IMU (-1 in ROTATION_0) flips to Bottom (+1) in ROTATION_90 horizontal Book, Right (+1) in ROTATION_180, Top (-1) in ROTATION_270
+        assertEquals(-1, resolveImuScreenSide(-1, isHorizontalHinge = false, displayRotation = Surface.ROTATION_0))
+        assertEquals(1, resolveImuScreenSide(-1, isHorizontalHinge = true, displayRotation = Surface.ROTATION_90))
+        assertEquals(1, resolveImuScreenSide(-1, isHorizontalHinge = false, displayRotation = Surface.ROTATION_180))
+        assertEquals(-1, resolveImuScreenSide(-1, isHorizontalHinge = true, displayRotation = Surface.ROTATION_270))
+
+        // Stationary Left-IMU half rotated 180° onto Right screen side => moving pane is Left (-1)
+        val rotated180StationaryImu = resolveFoldableAutoMovingPaneSide(
+            hingeDeltaDeg = 6f,
+            gyroIntegratedRad = 0f,
+            imuPhysicalSide = -1,
+            isHorizontalHinge = false,
+            displayRotation = Surface.ROTATION_180,
+        )
+        assertEquals(-1, rotated180StationaryImu.movingSide)
+
+        // Effective horizontal axis matches Book Cover & Book Inner landscape fallback consistently
+        assertTrue(
+            resolveEffectiveIsHorizontalHinge(
+                widthPx = 2200f,
+                heightPx = 1900f,
+                displayRole = AppFoldableDisplayRole.Inner,
+                hingeOrientation = AppHingeOrientation.None,
+                displayRotation = Surface.ROTATION_90,
+                learnedFoldSplitsLong = false,
+                formFactor = FoldableFormFactor.BOOK,
+            )
+        )
+        assertTrue(
+            resolveEffectiveIsHorizontalHinge(
+                widthPx = 1000f,
+                heightPx = 420f,
+                displayRole = AppFoldableDisplayRole.Cover,
+                hingeOrientation = AppHingeOrientation.None,
+                displayRotation = Surface.ROTATION_90,
+                learnedFoldSplitsLong = false,
+                formFactor = FoldableFormFactor.BOOK,
+            )
+        )
+    }
+
+    @Test
+    fun `a small cover display keeps the learned book hinge geometry`() {
+        assertEquals(
+            FoldableFormFactor.BOOK,
+            resolveFoldableFormFactor(
+                currentWidthDp = 420,
+                currentHeightDp = 550,
+                maximumWidthDp = 420,
+                maximumHeightDp = 550,
+                hingeOrientation = AppHingeOrientation.None,
+                hasHingeAngleSensor = true,
+                learnedFormFactor = FoldableFormFactor.BOOK,
+            ),
+        )
     }
 
     @Test
@@ -724,5 +1035,322 @@ class FoldableUnfoldEffectPolicyTest {
         assertEquals(-top.translationYDp, bottom.translationYDp)
         assertEquals(0f, top.rotationYDegrees)
         assertTrue(top.scale < 1f && top.rotationXDegrees < 0f && bottom.rotationXDegrees > 0f)
+    }
+
+    @Test
+    fun `hinge candidate selection prevents vendor private sensor from hijacking standard hinge angle`() {
+        val nowMs = 2_000L
+        val standardIndex = selectPreferredHingeCandidateIndex(
+            listOf(
+                FoldableHingeCandidateDescriptor(
+                    isStandard = true,
+                    looksCoarse = false,
+                    resolutionDegrees = 1f,
+                    lastSampleAtMs = 1_950L,
+                ),
+                FoldableHingeCandidateDescriptor(
+                    isStandard = false,
+                    looksCoarse = false,
+                    resolutionDegrees = 0.01f,
+                    lastSampleAtMs = nowMs,
+                ),
+            ),
+            nowMs = nowMs,
+        )
+        assertEquals(0, standardIndex)
+
+        val nonCoarseVendorIndex = selectPreferredHingeCandidateIndex(
+            listOf(
+                FoldableHingeCandidateDescriptor(
+                    isStandard = true,
+                    looksCoarse = true,
+                    resolutionDegrees = 1f,
+                    lastSampleAtMs = 1_950L,
+                ),
+                FoldableHingeCandidateDescriptor(
+                    isStandard = false,
+                    looksCoarse = false,
+                    resolutionDegrees = 1f,
+                    lastSampleAtMs = nowMs,
+                ),
+            ),
+            nowMs = nowMs,
+        )
+        assertEquals(1, nonCoarseVendorIndex)
+    }
+
+    @Test
+    fun `a silent preferred hinge sensor yields to a live sensor`() {
+        val standard = FoldableHingeCandidateDescriptor(
+            isStandard = true,
+            looksCoarse = false,
+            resolutionDegrees = 1f,
+            lastSampleAtMs = 1_000L,
+        )
+        val vendor = FoldableHingeCandidateDescriptor(
+            isStandard = false,
+            looksCoarse = true,
+            resolutionDegrees = 90f,
+            lastSampleAtMs = 2_000L,
+        )
+        assertEquals(1, selectPreferredHingeCandidateIndex(listOf(standard, vendor), nowMs = 2_000L))
+        assertEquals(null, selectPreferredHingeCandidateIndex(listOf(standard, vendor), nowMs = 3_000L))
+    }
+
+    @Test
+    fun `half-opened posture pulses when no recent fine movement and backdrop pause ignores imperceptible tilt`() {
+        assertTrue(
+            shouldPulseTiltOnPostureHalfOpened(
+                previousPosture = AppFoldPosture.Flat,
+                nextPosture = AppFoldPosture.Book,
+                isCoarseSensor = false,
+                hasRecentFineMovement = false,
+            )
+        )
+        assertFalse(
+            shouldPulseTiltOnPostureHalfOpened(
+                previousPosture = AppFoldPosture.Flat,
+                nextPosture = AppFoldPosture.Book,
+                isCoarseSensor = false,
+                hasRecentFineMovement = true,
+            )
+        )
+        assertFalse(shouldPauseChromeBackdropDuringFold(tiltDegrees = 1.2f, rootFrostedEffectActive = true))
+        assertTrue(shouldPauseChromeBackdropDuringFold(tiltDegrees = 3.0f, rootFrostedEffectActive = true))
+    }
+
+    @Test
+    fun `entering half-open from the cover can pulse while an initial half-open posture stays still`() {
+        assertTrue(shouldPulseTiltOnPostureHalfOpened(AppFoldPosture.None, AppFoldPosture.Book, isCoarseSensor = true))
+        assertFalse(shouldPulseTiltOnPostureHalfOpened(null, AppFoldPosture.Book, isCoarseSensor = true))
+    }
+
+    @Test
+    fun `gyroscope hinge axis rate remaps across display rotations and detent haptic upgrades on API 34`() {
+        assertEquals(2f, resolveGyroHingeAxisRate(gyroX = 1f, gyroY = 2f, isHorizontalHinge = false, displayRotation = Surface.ROTATION_0))
+        assertEquals(1f, resolveGyroHingeAxisRate(gyroX = 1f, gyroY = 2f, isHorizontalHinge = false, displayRotation = Surface.ROTATION_90))
+        assertEquals(-2f, resolveGyroHingeAxisRate(gyroX = 1f, gyroY = 2f, isHorizontalHinge = false, displayRotation = Surface.ROTATION_180))
+        assertEquals(-1f, resolveGyroHingeAxisRate(gyroX = 1f, gyroY = 2f, isHorizontalHinge = false, displayRotation = Surface.ROTATION_270))
+        assertEquals(-2f, resolveGyroHingeAxisRate(gyroX = 1f, gyroY = 2f, isHorizontalHinge = true, displayRotation = Surface.ROTATION_90))
+        assertEquals(2f, resolveGyroHingeAxisRate(gyroX = 1f, gyroY = 2f, isHorizontalHinge = true, displayRotation = Surface.ROTATION_270))
+
+        assertEquals(HapticFeedbackConstants.CLOCK_TICK, resolveFoldableDetentHapticConstant(Build.VERSION_CODES.TIRAMISU))
+        assertEquals(HapticFeedbackConstants.SEGMENT_TICK, resolveFoldableDetentHapticConstant(Build.VERSION_CODES.UPSIDE_DOWN_CAKE))
+    }
+
+    @Test
+    fun `diagnostics report formats device, sensor candidates, hinge bounds, and shader readiness`() {
+        val report = formatFoldableHingeDiagnosticsReport(
+            manufacturer = "Xiaomi",
+            model = "26018FOLD",
+            androidRelease = "17",
+            sdkInt = 37,
+            displayRole = AppFoldableDisplayRole.Inner,
+            formFactor = FoldableFormFactor.BOOK,
+            posture = AppFoldPosture.Book,
+            displayRotation = Surface.ROTATION_0,
+            windowWidthDp = 840,
+            windowHeightDp = 920,
+            hingeOrientation = AppHingeOrientation.Vertical,
+            hingeBoundsText = "[1080,0-1080,2400]",
+            activeSensorName = "Hinge Angle",
+            isStandardSensor = true,
+            isCoarseSensor = false,
+            latestAngleDegrees = 112,
+            shadersReady = true,
+            isHardwareAccelerated = true,
+            candidateSummaries = listOf("Hinge Angle(type=36,std=true,res=1.0,wake=false,reg=true,ev=12)"),
+            gateSummary = "user=true,supported=true,reduceMotion=false,entrance=true",
+            sensorRegistered = true,
+            maxObservedTiltDegrees = 18.4f,
+            appliedRenderFrames = 42L,
+            maxAppliedTiltDegrees = 18.2f,
+            lastAppliedGeometry = "hinge=1080px,side=0,horiz=false,maxR=72px",
+            shaderError = null,
+        )
+        assertTrue(report.contains("Xiaomi 26018FOLD"))
+        assertTrue(report.contains("role=Inner, form=BOOK, posture=Book"))
+        assertTrue(report.contains("bounds=[1080,0-1080,2400]"))
+        assertTrue(report.contains("Gates: user=true,supported=true,reduceMotion=false,entrance=true"))
+        assertTrue(report.contains("active=Hinge Angle (reg=true, standard=true, coarse=false, angle=112°, maxTilt=18.4°)"))
+        assertTrue(report.contains("Candidates (1): Hinge Angle(type=36,std=true,res=1.0,wake=false,reg=true,ev=12)"))
+        assertTrue(report.contains("Render: appliedFrames=42, maxAppliedTilt=18.2°, lastGeo=hinge=1080px,side=0,horiz=false,maxR=72px"))
+        assertTrue(report.contains("Shader: ready=true, hwAccel=true"))
+    }
+
+    @Test
+    fun `video detail does not reattach shared element after leaving half-folded posture`() {
+        assertTrue(
+            com.android.purebilibili.feature.video.screen.shouldAttachVideoDetailSharedElementAfterPosture(
+                foldPosture = com.android.purebilibili.core.ui.adaptive.AdaptiveFoldPosture.Flat,
+                hasEnteredFoldedPosture = false,
+            )
+        )
+        assertFalse(
+            com.android.purebilibili.feature.video.screen.shouldAttachVideoDetailSharedElementAfterPosture(
+                foldPosture = com.android.purebilibili.core.ui.adaptive.AdaptiveFoldPosture.Book,
+                hasEnteredFoldedPosture = false,
+            )
+        )
+        assertFalse(
+            com.android.purebilibili.feature.video.screen.shouldAttachVideoDetailSharedElementAfterPosture(
+                foldPosture = com.android.purebilibili.core.ui.adaptive.AdaptiveFoldPosture.Flat,
+                hasEnteredFoldedPosture = true,
+            )
+        )
+    }
+
+    @Test
+    fun `binary rest-to-rest jump, early coarse step, short-stop handoff, and compact standard-to-inner transitions are caught`() {
+        val binaryUnfold = evaluateFoldableHingeSample(
+            FoldableHingeSampleInput(
+                previousRawAngle = 0f,
+                lastSignificantAngle = 0f,
+                nextAngle = 180f,
+                stalled = false,
+                stallAngle = null,
+                wasAtRestPose = true,
+                wasActivelyUnfolding = false,
+                nowMs = 2_000L,
+                lastDetentAtMs = 0L,
+            )
+        )
+        assertTrue(binaryUnfold.moved)
+        assertTrue(binaryUnfold.crossedOppositeRestPose)
+        assertTrue(binaryUnfold.triggerFlatDetent)
+
+        assertTrue(isCoarseHingeAngleSensor(resolutionDegrees = 0f, hasObservedFineAngle = false))
+        assertFalse(isCoarseHingeAngleSensor(resolutionDegrees = 0f, hasObservedFineAngle = true))
+        assertFalse(
+            isLikelyFineHingeStep(
+                isCoarseSensor = false,
+                previousAngleDegrees = 0f,
+                nextAngleDegrees = 90f,
+                hasObservedFineAngle = false,
+            )
+        )
+        assertTrue(
+            isLikelyFineHingeStep(
+                isCoarseSensor = false,
+                previousAngleDegrees = 40f,
+                nextAngleDegrees = 45f,
+                hasObservedFineAngle = false,
+            )
+        )
+
+        assertTrue(shouldTriggerShortStopResumePulse(stoppedDurationMs = 600L, angleBeforeStop = 0f, firstAngleAfterResume = 175f))
+        assertFalse(shouldTriggerShortStopResumePulse(stoppedDurationMs = 5_000L, angleBeforeStop = 0f, firstAngleAfterResume = 175f))
+        assertFalse(shouldTriggerShortStopResumePulse(stoppedDurationMs = 400L, angleBeforeStop = 176f, firstAngleAfterResume = 178f))
+
+        val compactCoverHistory = FoldableUnfoldDisplayRoleHistory()
+        assertFalse(compactCoverHistory.update(AppFoldableDisplayRole.Standard, shortSideDp = 412))
+        assertTrue(compactCoverHistory.update(AppFoldableDisplayRole.Inner, shortSideDp = 760))
+
+        val wideLaunchHistory = FoldableUnfoldDisplayRoleHistory()
+        assertFalse(wideLaunchHistory.update(AppFoldableDisplayRole.Standard, shortSideDp = 760))
+        assertFalse(wideLaunchHistory.update(AppFoldableDisplayRole.Inner, shortSideDp = 760))
+    }
+
+    @Test
+    fun `diagnostic analyzer pinpoints silent HyperOS sensors, multi-window, ON_STOP, and low-blur blocks while avoiding unmounted shader and stationary stream false positives`() {
+        val silentFindings = diagnoseFoldableUnfoldIssues(
+            FoldableDiagnosticSnapshot(
+                sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
+                supported = true,
+                hasFeatureHingeAngle = true,
+                userEnabled = true,
+                reduceMotion = false,
+                isInMultiWindowMode = false,
+                isInPipMode = false,
+                isHardwareAccelerated = true,
+                shadersReady = true,
+                shaderError = null,
+                candidateCount = 1,
+                sensorRegistered = true,
+                isCoarseSensor = false,
+                totalRawHingeEvents = 0L,
+                gyroRegistered = true,
+                gyroEventCount = 0L,
+                lifecycleStopCount = 1,
+                appliedRenderFrames = 0L,
+            )
+        )
+        assertTrue(silentFindings.any { it.code == FoldableDiagnosticIssueCode.SENSOR_SILENT_PERMISSION_OR_HAL })
+        assertTrue(silentFindings.any { it.code == FoldableDiagnosticIssueCode.LIFECYCLE_STOPPED_DURING_SWITCH })
+
+        val reduceMotionUnmountedFindings = diagnoseFoldableUnfoldIssues(
+            FoldableDiagnosticSnapshot(
+                sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
+                supported = true,
+                hasFeatureHingeAngle = true,
+                userEnabled = true,
+                reduceMotion = true,
+                isInMultiWindowMode = false,
+                isInPipMode = false,
+                isHardwareAccelerated = true,
+                shadersReady = false,
+                shaderError = null,
+                candidateCount = 2,
+                sensorRegistered = true,
+                isCoarseSensor = false,
+                totalRawHingeEvents = 164L,
+                movedHingeEvents = 0L,
+                hasObservedHingeInteraction = false,
+            )
+        )
+        assertTrue(reduceMotionUnmountedFindings.any { it.code == FoldableDiagnosticIssueCode.SYSTEM_REDUCE_MOTION })
+        assertFalse(reduceMotionUnmountedFindings.any { it.code == FoldableDiagnosticIssueCode.SHADER_COMPILE_FAILED })
+        assertFalse(reduceMotionUnmountedFindings.any { it.code == FoldableDiagnosticIssueCode.SENSOR_EVENTS_NOT_MOVING })
+
+        val blockedFindings = diagnoseFoldableUnfoldIssues(
+            FoldableDiagnosticSnapshot(
+                sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
+                supported = true,
+                hasFeatureHingeAngle = true,
+                userEnabled = true,
+                reduceMotion = false,
+                isInMultiWindowMode = true,
+                isInPipMode = false,
+                isHardwareAccelerated = true,
+                shadersReady = true,
+                shaderError = null,
+                candidateCount = 1,
+                sensorRegistered = false,
+                isCoarseSensor = false,
+                maxObservedTiltDegrees = 14f,
+                appliedRenderFrames = 0L,
+                renderBlockedByLowBlurCount = 8L,
+            )
+        )
+        assertTrue(blockedFindings.any { it.code == FoldableDiagnosticIssueCode.MULTI_WINDOW_BLOCKED })
+        assertTrue(blockedFindings.any { it.code == FoldableDiagnosticIssueCode.RENDER_BLOCKED_BY_LOW_BLUR_BUDGET })
+
+        val healthyFindings = diagnoseFoldableUnfoldIssues(
+            FoldableDiagnosticSnapshot(
+                sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
+                supported = true,
+                hasFeatureHingeAngle = true,
+                userEnabled = true,
+                reduceMotion = false,
+                isInMultiWindowMode = false,
+                isInPipMode = false,
+                isHardwareAccelerated = true,
+                shadersReady = true,
+                shaderError = null,
+                candidateCount = 1,
+                sensorRegistered = true,
+                isCoarseSensor = false,
+                totalRawHingeEvents = 164L,
+                movedHingeEvents = 0L,
+                hasObservedHingeInteraction = false,
+            )
+        )
+        assertEquals(listOf(FoldableDiagnosticIssueCode.HEALTHY_ACTIVE), healthyFindings.map { it.code })
+
+        val diagSearchWhenUnsupported = resolveSettingsSearchResults(
+            query = "折叠屏诊断",
+            includeFoldableUnfoldSettings = false,
+        )
+        assertTrue(diagSearchWhenUnsupported.any { it.settingId == "diagnostics.foldable_unfold_diagnostics" })
     }
 }

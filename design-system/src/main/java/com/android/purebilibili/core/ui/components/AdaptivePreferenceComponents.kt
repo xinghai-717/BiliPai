@@ -26,6 +26,7 @@ import androidx.compose.material3.*
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -696,34 +697,6 @@ internal fun AdaptiveSwitchPreferenceContent(
     subtitleColor: Color = AppContentColors.secondaryText(),
     titleTrailingContent: (@Composable () -> Unit)? = null,
 ) {
-    val intent = if (useAppLiquidValueControls()) remember { LiquidSwitchIntent() } else null
-    androidx.compose.runtime.CompositionLocalProvider(LocalLiquidSwitchIntent provides intent) {
-        AdaptiveSwitchPreferenceBody(
-            icon = icon, title = title, subtitle = subtitle, checked = checked,
-            onCheckedChange = { next ->
-                intent?.requested = next
-                onCheckedChange(next)
-            },
-            enabled = enabled, iconTint = iconTint, textColor = textColor,
-            subtitleColor = subtitleColor,
-            titleTrailingContent = titleTrailingContent,
-        )
-    }
-}
-
-@Composable
-private fun AdaptiveSwitchPreferenceBody(
-    icon: ImageVector? = null,
-    title: String,
-    subtitle: String? = null,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    enabled: Boolean = true,
-    iconTint: Color = AppContentColors.secondaryText(),
-    textColor: Color = AppContentColors.primaryText(),
-    subtitleColor: Color = AppContentColors.secondaryText(),
-    titleTrailingContent: (@Composable () -> Unit)? = null,
-) {
     val uiStyle = LocalAppUiStyle.current
     val visualSpec = rememberAdaptiveListComponentVisualSpec()
     val rowSpec = rememberAdaptiveListRowVisualSpec()
@@ -743,14 +716,28 @@ private fun AdaptiveSwitchPreferenceBody(
         iconStyle,
     )
     val listItemStyle = rememberResolvedAppListItemStyle()
-    val liquidIntent = LocalLiquidSwitchIntent.current
-    val rowCheckedChange = appValueChangeWithFeedback<Boolean>(
-        scene = com.android.purebilibili.core.ui.AppHapticScene.CONTROLS,
-        feedbackType = { if (it) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff },
-        onValueChange = onCheckedChange,
-    )
-    val toggleFromRow: (Boolean) -> Unit = { next ->
-        rowCheckedChange(liquidIntent?.requested?.let { !it } ?: next)
+    val liquidActivation = if (useAppLiquidValueControls()) {
+        remember { LiquidSwitchActivation() }
+    } else null
+    val rowCheckedChange: (Boolean) -> Unit = if (liquidActivation == null) {
+        appValueChangeWithFeedback(
+            scene = com.android.purebilibili.core.ui.AppHapticScene.CONTROLS,
+            feedbackType = { if (it) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff },
+            onValueChange = onCheckedChange,
+        )
+    } else {
+        { liquidActivation.activate?.invoke() }
+    }
+    val trailingSwitch: @Composable () -> Unit = {
+        CompositionLocalProvider(LocalLiquidSwitchActivation provides liquidActivation) {
+            AppAdaptiveSwitch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                enabled = enabled,
+                // 整行提供名称与状态；开关仍处理自己的触摸和滑动。
+                modifier = Modifier.clearAndSetSemantics { },
+            )
+        }
     }
     if (listItemStyle == AppListItemStyle.NATIVE && uiStyle == AppUiStyle.MATERIAL3) {
         // MD3 原生:ListItem + M3 Switch
@@ -805,20 +792,13 @@ private fun AdaptiveSwitchPreferenceBody(
             } else {
                 null
             },
-            trailingContent = {
-                AppAdaptiveSwitch(
-                    checked = checked,
-                    onCheckedChange = onCheckedChange,
-                    enabled = enabled,
-                    modifier = Modifier.clearAndSetSemantics { },
-                )
-            },
+            trailingContent = trailingSwitch,
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
             modifier = Modifier
                 .fillMaxWidth()
                 .alpha(if (enabled) 1f else 0.6f)
                 .heightIn(min = rowSpec.minTouchTargetHeightDp.dp)
-                .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = toggleFromRow),
+                .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = rowCheckedChange),
         )
         return
     }
@@ -831,7 +811,7 @@ private fun AdaptiveSwitchPreferenceBody(
             .fillMaxWidth()
             .heightIn(min = rowSpec.minTouchTargetHeightDp.dp)
             .alpha(if (enabled) 1f else 0.6f)
-            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = toggleFromRow)
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = rowCheckedChange)
             .padding(
                 horizontal = rowSpec.insideHorizontalPaddingDp.dp,
                 vertical = rowSpec.insideVerticalPaddingDp.dp
@@ -873,13 +853,7 @@ private fun AdaptiveSwitchPreferenceBody(
             }
         }
         Spacer(modifier = Modifier.width(rowSpec.trailingSpacingDp.dp))
-        AppAdaptiveSwitch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            enabled = enabled,
-            // 整行提供名称与状态；内部开关保留触摸和滑动操作。
-            modifier = Modifier.clearAndSetSemantics { },
-        )
+        trailingSwitch()
     }
 }
 

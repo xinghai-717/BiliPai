@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import com.android.purebilibili.core.util.toUserFriendlyMessage
 
 import com.android.purebilibili.feature.download.downloadAudioBackupUrls
+import com.android.purebilibili.core.player.isInMultiWindowPlaybackMode
+import com.android.purebilibili.core.player.rememberVisiblePlaybackWorkActive
 import com.android.purebilibili.core.player.withAppVideoDecoderDiagnostics
 import com.android.purebilibili.core.player.withAppVideoDecoderPreference
 
@@ -95,7 +97,6 @@ import com.android.purebilibili.feature.video.screen.VideoDetailHiddenSystemBars
 import com.android.purebilibili.feature.video.screen.VideoDetailSystemBarsApplySpec
 import com.android.purebilibili.feature.video.screen.applyVideoDetailSystemBarsSpec
 import com.android.purebilibili.feature.video.screen.findActivity
-import com.android.purebilibili.feature.video.playback.session.isInMultiWindowPlaybackMode
 import com.android.purebilibili.feature.video.screen.resolveVideoDetailSystemBarsApplySpec
 import com.android.purebilibili.feature.video.screen.resolveVideoDetailSystemBarsVisibilityPolicy
 import androidx.compose.runtime.rememberCoroutineScope
@@ -2454,14 +2455,21 @@ fun PortraitVideoPager(
         )
     }
     }
-    // 折叠屏 Book/Tabletop 存在铰链时将 9:16 短视频收进首个安全屏，避免画面从正中被折痕切开。
+    val latestPortraitPagerContent = rememberUpdatedState(portraitPagerContent)
+    val movablePortraitPagerContent = remember {
+        androidx.compose.runtime.movableContentOf {
+            latestPortraitPagerContent.value()
+        }
+    }
+    // 折叠屏 Book/Tabletop 存在铰链时将 9:16 短视频收进首个安全屏，避免画面从正中被折痕切开；
+    // 通过 movableContentOf 保持 Pager 与播放器实例连续，避免半折↔全展销毁重建导致封面闪现。
     if (pagerAdaptiveInfo.shouldAvoidHinge && !isInPipMode) {
         com.android.purebilibili.core.ui.adaptive.AppHingePaneLayout(
             modifier = Modifier.fillMaxSize().background(Color.Black),
-            primaryContent = portraitPagerContent,
+            primaryContent = movablePortraitPagerContent,
         )
     } else {
-        portraitPagerContent()
+        movablePortraitPagerContent()
     }
 
 }
@@ -2563,6 +2571,7 @@ private fun VideoPageItem(
     var portraitPageInViewport by remember { mutableStateOf(false) }
     val portraitVisualWorkActive = com.android.purebilibili.core.ui.rememberVisualWorkActive() &&
         portraitPageInViewport
+    val portraitPlaybackWorkActive = rememberVisiblePlaybackWorkActive() && portraitPageInViewport
     val surfaceHdrRequired = if (isCurrentPage) {
         com.android.purebilibili.feature.video.ui.components.rememberVideoSurfaceHdrRequired(
             exoPlayer, selectedQualityId,
@@ -3059,7 +3068,7 @@ private fun VideoPageItem(
         videoDuration = initialDuration,
         controlsVisible = portraitOverlayVisible,
         samplingActive = isCurrentPage && isPortraitPlaybackAllowed &&
-            isPlayerReadyForThisVideo && portraitVisualWorkActive,
+            isPlayerReadyForThisVideo && portraitPlaybackWorkActive,
         hasPendingSeekResume = pendingSeekPosition != null,
         highFrequencyProgressActive = false,
         onProgress = { sample ->
@@ -3312,10 +3321,12 @@ private fun VideoPageItem(
     )
     val portraitSupplementActive = isCurrentPage && isPortraitPlaybackAllowed &&
         portraitVisualWorkActive && !isInPipMode && !entryTransitionInProgress
+    val portraitSubtitleDataActive = isCurrentPage && isPortraitPlaybackAllowed &&
+        portraitPlaybackWorkActive && !isInPipMode && !entryTransitionInProgress
     val portraitPagePlayerInfo by rememberPortraitPagePlayerInfo(
         bvid = bvid,
         cid = snapshotCid,
-        active = portraitSupplementActive,
+        active = portraitSubtitleDataActive,
         hasSharedState = hasMatchingPageState,
     )
     val portraitHeatmapEnabled = portraitPlayerSettings.portraitHeatmapEnabled
@@ -4118,7 +4129,7 @@ private fun VideoPageItem(
                     ),
                 acquireNativeSubtitles = !hasMatchingPageState,
                 nativeSubtitleTracksKnown = hasMatchingPageState || portraitPagePlayerInfo != null,
-                nativeSubtitleAcquisitionActive = portraitSupplementActive && portraitPagePlayerInfo != null,
+                nativeSubtitleAcquisitionActive = portraitSubtitleDataActive && portraitPagePlayerInfo != null,
                 danmakuComposerVisible = portraitComposerVisible,
                 isSendingDanmakuComposer = portraitComposerSending,
                 danmakuComposerInitialText = portraitComposerText,

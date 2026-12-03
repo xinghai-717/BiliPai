@@ -14,7 +14,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -85,6 +84,8 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 internal fun LargeScreenVideoLayout(
+    windowWidthDp: Float,
+    windowHeightDp: Float,
     playerState: VideoPlayerState,
     uiState: VideoPlaybackUiState,
     detailContentState: VideoPlaybackUiState.Success? = null,
@@ -140,7 +141,9 @@ internal fun LargeScreenVideoLayout(
     videoAiSummaryEntryEnabled: Boolean = true,
     videoNoteEnabled: Boolean = true,
     videoNoteDefaultCollapsed: Boolean = true,
+    modifier: Modifier = Modifier,
     playerContent: (@Composable (Modifier) -> Unit)? = null,
+    allowCoverSharedBounds: Boolean = true,
     externalQueueTitle: String = "播放列表",
     externalQueueContent: (@Composable () -> Unit)? = null,
     transitionChromeAlphaProvider: () -> Float = { 1f },
@@ -165,18 +168,14 @@ internal fun LargeScreenVideoLayout(
             payload = pendingStageVideoShare,
             onDismiss = { pendingStageVideoShare = null },
         )
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .videoDetailBacking(pageColor, wallpaperCardBackingAlpha),
+    Box(
+        modifier = modifier.videoDetailBacking(pageColor, wallpaperCardBackingAlpha),
     ) {
         // 舞台 dock 的播放页 backdrop 出口：VideoPlayerSection 采样门控变化时写回，
         // dock 玻璃路径据此采样真实折射并随控制条显隐。
         val stageBackdropOutlet = remember { PlayerPageBackdropOutlet() }
         val liquidGlassEnabled = LocalAppThemeConfig.current.liquidGlassEnabled
         CompositionLocalProvider(LocalStagePageBackdropOutlet provides stageBackdropOutlet) {
-        val windowWidthDp = maxWidth.value
-        val windowHeightDp = maxHeight.value
         val metrics = remember(windowWidthDp, windowHeightDp, isVerticalVideo) {
             resolveLargeScreenVideoMetrics(
                 windowWidthDp = windowWidthDp,
@@ -250,6 +249,7 @@ internal fun LargeScreenVideoLayout(
             LargeScreenPlayerHost(
                 modifier = modifier,
                 playerContent = playerContent,
+                allowCoverSharedBounds = allowCoverSharedBounds,
                 playerState = playerState,
                 uiState = uiState,
                 commentStateHandle = commentStateHandle,
@@ -632,10 +632,23 @@ internal fun LargeScreenVideoLayout(
                         color = splitDividerColor,
                         thickness = 0.5.dp,
                     )
+                    val theaterFoldableAdaptiveInfo = com.android.purebilibili.core.util.LocalAppWindowAdaptiveInfo.current
+                    val theaterHingeOrientation = theaterFoldableAdaptiveInfo.foldingFeature.hingeOrientation
+                    val theaterDarkTheme = com.android.purebilibili.core.ui.components.LocalContentImageDarkTheme.current
+                    val theaterLiquidGlass = com.android.purebilibili.core.ui.LocalAppThemeConfig.current.liquidGlassEnabled
                     Box(
                         modifier = Modifier
                             .width(metrics.sidePaneWidthDp.dp)
                             .fillMaxHeight()
+                            .foldableHingePaneParallax(
+                                side = FoldableHingePaneSide.End,
+                                hingeOrientation = theaterHingeOrientation,
+                            )
+                            .foldablePaneFallbackFrostedEffect(
+                                adaptiveInfo = theaterFoldableAdaptiveInfo,
+                                isDarkTheme = theaterDarkTheme,
+                                liquidGlassEnabled = theaterLiquidGlass,
+                            )
                             .videoDetailTransitionSurface(sidePaneSurfaceColor, transitionChromeAlphaProvider),
                     ) {
                         side(true)
@@ -796,6 +809,7 @@ private fun LargeScreenPlayerHost(
     commentStateHandle: androidx.compose.runtime.State<com.android.purebilibili.feature.video.viewmodel.CommentUiState>,
     modifier: Modifier,
     playerContent: (@Composable (Modifier) -> Unit)? = null,
+    allowCoverSharedBounds: Boolean = true,
     playerState: VideoPlayerState,
     uiState: VideoPlaybackUiState,
     engagementState: VideoEngagementUiState,
@@ -852,6 +866,7 @@ private fun LargeScreenPlayerHost(
         )
     }
     val playerContainerModifier = if (
+        allowCoverSharedBounds &&
         transitionEnabled &&
         sharedTransitionScope != null &&
         animatedVisibilityScope != null &&

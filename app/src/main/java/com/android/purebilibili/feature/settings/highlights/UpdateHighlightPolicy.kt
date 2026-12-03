@@ -624,8 +624,176 @@ internal val updateHighlightCatalog = listOf(
         id = "liquid_switch_edge_tap_634",
         introducedVersionCode = 634,
         title = "修复液态玻璃开关点按",
-        description = "点按开关边缘时，手指轻微滑出控件也能切换设置。",
+        description = "恢复 v0.11.1 的触摸处理，解决设置开关需要多次点按的问题。",
         icon = UpdateHighlightIcon.TOGGLE_SWITCH,
+    ),
+    UpdateHighlight(
+        id = "foldable_hinge_unfold_fix_635",
+        introducedVersionCode = 635,
+        title = "折叠屏铰链动效修复与诊断增强",
+        description = "修复部分折叠屏铰链磨砂失效、仅顶栏遮蔽与半折全展封面闪现问题；动效预览卡片新增实时硬件状态与一键复制诊断快照。",
+        action = UpdateHighlightAction.OPEN_APPEARANCE_SETTINGS,
+        actionLabel = "外观与动效",
+        icon = UpdateHighlightIcon.FOLDABLE_HINGE,
+    ),
+    UpdateHighlight(
+        id = "foldable_large_screen_parity_635",
+        introducedVersionCode = 635,
+        title = "番剧、直播与消息中心折叠屏适配",
+        description = "补齐视频影院侧栏、番剧大屏与消息中心双栏视差，优化短视频流与直播间跨姿态连续播放，并为消息子页、热搜与赛事页补齐大屏宽度收敛。",
+        action = UpdateHighlightAction.OPEN_SETTINGS,
+        actionLabel = "查看设置",
+        icon = UpdateHighlightIcon.VIDEO_COMPANION,
+    ),
+    UpdateHighlight(
+        id = "player_backdrop_resume_635",
+        introducedVersionCode = 635,
+        title = "播放背景采样与液态玻璃控件优化",
+        description = "优化视频播放页背景采样与续播提示，改进液态玻璃控件点按响应，并同步优化 UP 主空间投稿与点赞列表加载。",
+        action = UpdateHighlightAction.OPEN_PLAYBACK_SETTINGS,
+        actionLabel = "播放设置",
+        icon = UpdateHighlightIcon.PLAY_CIRCLE,
+    ),
+    UpdateHighlight(
+        id = "foldable_diagnostics_636",
+        introducedVersionCode = 636,
+        title = "折叠屏动效诊断",
+        description = "在「帮助与关于 → 问题排查」查看铰链传感器、切屏和磨砂状态。设备未识别或动效关闭时也可以打开，并复制完整报告。",
+        icon = UpdateHighlightIcon.FOLDABLE_HINGE,
+    ),
+    UpdateHighlight(
+        id = "foldable_hinge_continuity_636",
+        introducedVersionCode = 636,
+        title = "折叠屏开合动效更连贯",
+        description = "改善内屏启动后首次合盖及内外屏切换的磨砂触发。自动单侧模式在一次开合中保持同侧，减少左右跳变。",
+        icon = UpdateHighlightIcon.PREDICTIVE_BACK_GESTURE,
+    ),
+    UpdateHighlight(
+        id = "tabletop_player_continuity_636",
+        introducedVersionCode = 636,
+        title = "半折播放控件与画面衔接",
+        description = "普通视频、番剧和离线播放器的控件适配桌立姿态。视频详情从半折回到展开时保持播放画面，避免首页封面闪现。",
+        icon = UpdateHighlightIcon.VIDEO_COMPANION,
+    ),
+    UpdateHighlight(
+        id = "settings_motion_and_switches_636",
+        introducedVersionCode = 636,
+        title = "设置返回平滑落位",
+        description = "设置子页返回后直接收稳到原条目，移除额外回弹。液态玻璃开关也改善了点按与拖动响应。",
+        icon = UpdateHighlightIcon.TOGGLE_SWITCH,
+    ),
+    UpdateHighlight(
+        id = "podcast_listen_player_637",
+        introducedVersionCode = 637,
+        title = "听视频新增播客随听",
+        description = "在听视频菜单里切换「播客随听」，查看作者与互动数据，并用按钮快进或快退 15 秒。也可以在播放设置中设为默认界面。",
+        action = UpdateHighlightAction.OPEN_PLAYBACK_SETTINGS,
+        actionLabel = "播放设置",
+        icon = UpdateHighlightIcon.HEADPHONES,
+    ),
+    UpdateHighlight(
+        id = "vivo_system_card_transition_637",
+        introducedVersionCode = 637,
+        title = "vivo / iQOO 优先使用系统转场",
+        description = "自动模式优先使用官方金标，金标不可用时尝试 vivo OneShot。支持的机型会在返回原卡时用来源页底色衔接蒙版。",
+        icon = UpdateHighlightIcon.PREDICTIVE_BACK_GESTURE,
+    ),
+    UpdateHighlight(
+        id = "foldable_hinge_controls_637",
+        introducedVersionCode = 637,
+        title = "折叠屏动效独立控制",
+        description = "关闭页面淡入后，铰链磨砂和分栏视差仍可使用。折叠屏动效诊断也会提供更详细的铰链传感器信息。",
+        icon = UpdateHighlightIcon.FOLDABLE_HINGE,
+    ),
+    UpdateHighlight(
+        id = "external_search_entry_637",
+        introducedVersionCode = 637,
+        title = "外部工具可直接打开搜索",
+        description = "手势或 OCR 工具可以直接打开 BiliPai 搜索页。通过搜索请求传入关键词时，应用会直接发起搜索。",
+        icon = UpdateHighlightIcon.CONTENT_CUT,
+    ),
+    UpdateHighlight(
+        id = "resume_playback_sheet_637",
+        introducedVersionCode = 637,
+        title = "续播提示移到底部",
+        description = "底部弹窗会显示上次播放进度，可一键继续。折叠屏上会避开铰链。",
+        icon = UpdateHighlightIcon.HISTORY,
+    ),
+    UpdateHighlight(
+        id = "comment_and_music_controls_637",
+        introducedVersionCode = 637,
+        title = "大屏评论与音乐页布局改进",
+        description = "大屏视频的评论预览可显示表情，输入栏布局也有调整。音乐详情页底部按钮会避让听视频小横条。",
+        icon = UpdateHighlightIcon.VIDEO_COMPANION,
+    ),
+    UpdateHighlight(
+        id = "relative_progress_drag_638",
+        introducedVersionCode = 638,
+        title = "进度条支持相对位移拖动",
+        description = "开启后从当前播放位置往左回退、往右快进。点按进度条仍可直达对应位置。",
+        action = UpdateHighlightAction.OPEN_PLAYBACK_SETTINGS,
+        actionLabel = "播放设置",
+        icon = UpdateHighlightIcon.PLAY_CIRCLE,
+    ),
+    UpdateHighlight(
+        id = "live_update_controls_638",
+        introducedVersionCode = 638,
+        title = "投屏控制与直播预约实时通知",
+        description = "投屏时可在通知中暂停、继续或断开。直播预约会显示开播倒计时，应用更新会显示下载百分比。",
+        icon = UpdateHighlightIcon.NOTIFICATIONS,
+    ),
+    UpdateHighlight(
+        id = "signed_cdn_auto_selection_638",
+        introducedVersionCode = 638,
+        title = "播放自动选线改进",
+        description = "自动模式优先使用服务端下发的签名线路，线路测速和可用性记录随当前网络区分。",
+        icon = UpdateHighlightIcon.SPEED,
+    ),
+    UpdateHighlight(
+        id = "foldable_playback_continuity_638",
+        introducedVersionCode = 638,
+        title = "折叠屏开合与播放衔接",
+        description = "改善开合动效的角度识别和自动选边，视频和番剧在半折与展开布局切换时保留播放画面。",
+        icon = UpdateHighlightIcon.FOLDABLE_HINGE,
+    ),
+    UpdateHighlight(
+        id = "recommendation_cover_sources_638",
+        introducedVersionCode = 638,
+        title = "首页封面跟随卡片比例",
+        description = "切换卡片比例后，移动端推荐会刷新并请求对应版式的封面。",
+        action = UpdateHighlightAction.OPEN_HOME_SETTINGS,
+        actionLabel = "首页设置",
+        icon = UpdateHighlightIcon.HOME,
+    ),
+    UpdateHighlight(
+        id = "side_dock_selection_638",
+        introducedVersionCode = 638,
+        title = "修复侧边导航选中图标",
+        description = "关闭液态玻璃后，侧边悬浮导航的选中图标仍能显示在选中底色上。",
+        action = UpdateHighlightAction.OPEN_BOTTOM_BAR_SETTINGS,
+        actionLabel = "导航栏设置",
+        icon = UpdateHighlightIcon.WIDGETS,
+    ),
+    UpdateHighlight(
+        id = "search_input_routing_638",
+        introducedVersionCode = 638,
+        title = "搜索词中的 av / BV 不再误跳转",
+        description = "包含 av1 等字样的关键词会正常搜索。完整稿件号和站内视频链接仍可直接打开视频。",
+        icon = UpdateHighlightIcon.CONTENT_CUT,
+    ),
+    UpdateHighlight(
+        id = "comment_reactions_638",
+        introducedVersionCode = 638,
+        title = "评论点赞和点踩更易区分",
+        description = "用空心和实心图标表示状态。点赞数从 0 变为 1 或从 1 变为 0 时，操作栏尺寸保持稳定。",
+        icon = UpdateHighlightIcon.FAVORITE,
+    ),
+    UpdateHighlight(
+        id = "gamepad_detection_638",
+        introducedVersionCode = 638,
+        title = "修复小米设备误识别手柄",
+        description = "部分小米设备的指纹输入设备不再被当作外接手柄。",
+        icon = UpdateHighlightIcon.TUNE,
     ),
 )
 
@@ -662,16 +830,17 @@ internal fun latestReleaseHighlights(versionCode: Int, catalog: List<UpdateHighl
     return available.filter { it.introducedVersionCode == latest }.take(MAX_RELEASE_HIGHLIGHTS)
 }
 
-/** Resolves only the latest release's pending highlights so each version update cleanly replaces older previews. */
+/** An unseen highlight opens the latest release's full list of eligible highlights. */
 internal fun resolveAutomaticReleaseHighlights(
     versionCode: Int,
     pendingIds: Set<String>,
     settings: AppThemeSettings,
     catalog: List<UpdateHighlight> = updateHighlightCatalog,
-): List<UpdateHighlight> = latestReleaseHighlights(versionCode, catalog).filter {
-    it.id in pendingIds &&
-        canPreviewUpdateHighlight(it, settings) &&
-        !isUpdateHighlightAlreadyEnabled(it, settings)
+): List<UpdateHighlight> {
+    val highlights = latestReleaseHighlights(versionCode, catalog).filter {
+        canPreviewUpdateHighlight(it, settings) && !isUpdateHighlightAlreadyEnabled(it, settings)
+    }
+    return if (highlights.any { it.id in pendingIds }) highlights else emptyList()
 }
 
 /** 去掉 `-debug` / `-dev` / `-smooth` 等构建变体后缀，返回面向用户的纯净展示版本号。 */

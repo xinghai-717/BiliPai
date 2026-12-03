@@ -1268,18 +1268,20 @@ fun SearchScreen(
 
     LaunchedEffect(initialKeyword) {
         val normalizedKeyword = initialKeyword.trim()
-        if (normalizedKeyword.isNotBlank()) {
-            if (consumedInitialKeyword != normalizedKeyword) {
-                consumedInitialKeyword = normalizedKeyword
-                val currentSearch = viewModel.uiState.value
-                if (shouldApplyInitialSearchKeyword(normalizedKeyword, currentSearch.query, currentSearch.showResults)) {
-                    searchInputState.setTextAndPlaceCursorAtEnd(normalizedKeyword)
-                    viewModel.onQueryChange(normalizedKeyword)
-                    submitSearch(normalizedKeyword)
-                }
-            }
-            onInitialKeywordConsumed(normalizedKeyword)
+        if (normalizedKeyword.isEmpty()) {
+            consumedInitialKeyword = null
+            return@LaunchedEffect
         }
+        if (consumedInitialKeyword != normalizedKeyword) {
+            consumedInitialKeyword = normalizedKeyword
+            val currentSearch = viewModel.uiState.value
+            if (shouldApplyInitialSearchKeyword(normalizedKeyword, currentSearch.query, currentSearch.showResults)) {
+                searchInputState.setTextAndPlaceCursorAtEnd(normalizedKeyword)
+                viewModel.onQueryChange(normalizedKeyword)
+                submitSearch(normalizedKeyword)
+            }
+        }
+        onInitialKeywordConsumed(normalizedKeyword)
     }
 
     val searchTopBarCallbacks = SearchTopBarCallbacks(
@@ -2146,7 +2148,7 @@ fun SearchHotSection(
                                     // 排名序号
                                     AppText(
                                         text = "${globalIndex + 1}",
-                                        style = MaterialTheme.typography.labelLarge,
+                                        style = com.android.purebilibili.core.ui.appCompactChipBaseTextStyle(),
                                         fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
                                         color = if (isTop3) AppContentColors.accent() else AppContentColors.secondaryText().copy(alpha = 0.5f),
                                         modifier = Modifier.width(24.dp)
