@@ -722,7 +722,7 @@ object VideoRepository {
             
             return when (feedApiType) {
                 SettingsManager.FeedApiType.APP -> {
-                    val appResult = fetchAppFeed(idx, flush, hdFeedIndex)
+                    val appResult = fetchAppFeed(idx, flush, hdFeedIndex, wideMobileCovers)
                     val appVideos = appResult.getOrNull().orEmpty()
                     if (appVideos.isNotEmpty()) {
                         Result.success(HomeFeedPage(appVideos, setOf(HomeFeedSource.MOBILE)))
@@ -826,6 +826,7 @@ object VideoRepository {
         idx: Int,
         flush: Int,
         hdFeedIndex: Int,
+        wideMobileCovers: Boolean,
     ): Result<List<VideoItem>> {
         TokenManager.awaitRestore()
         val account = try {
@@ -861,7 +862,7 @@ object VideoRepository {
                     "VideoRepo",
                     " App feed fallback: code=${response.code}, msg=${response.message}",
                 )
-                return fetchMobileFeed(idx, flush, hdFeedIndex, allowAnonymous = true)
+                return fetchMobileFeed(idx, flush, hdFeedIndex, wideMobileCovers, allowAnonymous = true)
             }
             val list = response.data?.items.orEmpty()
                 .filter { it.isSupportedRecommendation }
@@ -873,7 +874,7 @@ object VideoRepository {
             throw e
         } catch (e: Exception) {
             com.android.purebilibili.core.util.Logger.d("VideoRepo", " App feed exception: ${e.message}")
-            fetchMobileFeed(idx, flush, hdFeedIndex, allowAnonymous = true)
+            fetchMobileFeed(idx, flush, hdFeedIndex, wideMobileCovers, allowAnonymous = true)
         }
     }
 
