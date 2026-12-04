@@ -2152,6 +2152,7 @@ private fun ProfileSpaceContent(
                 onInboxClick = onInboxClick,
                 onPrivacyClick = onPrivacyClick,
                 onAccountManageClick = onAccountManageClick,
+                onLogout = onLogout,
                 onThemeClick = onThemeClick,
                 onSettingsClick = onSettingsClick,
                 onWallpaperClick = { showWallpaperActionSheet = true },
@@ -2199,6 +2200,7 @@ private fun ProfilePinnedSpaceTopBar(
     onInboxClick: () -> Unit,
     onPrivacyClick: () -> Unit,
     onAccountManageClick: () -> Unit,
+    onLogout: () -> Unit,
     onThemeClick: () -> Unit,
     onSettingsClick: () -> Unit,
     onWallpaperClick: () -> Unit,
@@ -2288,7 +2290,9 @@ private fun ProfilePinnedSpaceTopBar(
                         children = listOf(
                             AppWindowAction(label = "切换账号", onClick = onAccountManageClick),
                             AppWindowAction(label = "扫码授权登录", onClick = { showQrAuthorization = true }),
-                        ) + ledgerMenuActions(openLedger, openComments),
+                        ) + ledgerMenuActions(openLedger, openComments) + listOf(
+                            AppWindowAction(label = "退出登录", onClick = onLogout),
+                        ),
                     ),
                 ),
                 listOf(
