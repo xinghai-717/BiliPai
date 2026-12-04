@@ -582,7 +582,11 @@ interface BilibiliApi {
     
     //  移动端推荐流 API (需要 access_token + appkey 签名)
     @GET("https://app.bilibili.com/x/v2/feed/index")
-    suspend fun getMobileFeed(@QueryMap params: Map<String, String>, @retrofit2.http.Tag accountSession: AccountCookieSession? = null): MobileFeedResponse
+    suspend fun getMobileFeed(
+        @QueryMap params: Map<String, String>,
+        @retrofit2.http.Tag accountSession: AccountCookieSession? = null,
+        @Header(FORCE_COOKIE_HEADER) cookie: String? = null,
+    ): MobileFeedResponse
 
     // 保留签名使用的百分号编码，避免 Retrofit 二次编码。
     @GET("https://app.bilibili.com/x/v2/feed/index")

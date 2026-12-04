@@ -52,6 +52,15 @@ data class AccountCookieSession(
 fun mergeAccountCookies(seed: Map<String, String>, stored: Map<String, String>): Map<String, String> =
     seed + stored
 
+/**
+ * 首页 App 推荐专用：把当前会话的完整 Cookie 拼成请求头。
+ * app.bilibili.com 默认走匿名请求（网络拦截器会剥掉 Cookie），
+ * 但 App 推荐流必须带 SESSDATA/buvid3 才会按账号个性化，否则是冷启动内容。
+ */
+fun homeFeedCookieHeader(session: AccountCookieSession): String =
+    AccountCookieStore.read(NetworkModule.appContext, session)
+        .entries.joinToString("; ") { "${it.key}=${it.value}" }
+
 /** 完整 Cookie 集合按会话加密保存，旧账号仅有的指定字段作为首次迁移种子。 */
 object AccountCookieStore {
     private const val STORE = "account_cookie_sessions"

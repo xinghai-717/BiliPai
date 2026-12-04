@@ -5,6 +5,7 @@ import androidx.collection.LruCache
 import com.android.purebilibili.core.cache.PlayUrlCache
 import com.android.purebilibili.core.coroutines.AppScope
 import com.android.purebilibili.core.network.AccountCookieSession
+import com.android.purebilibili.core.network.homeFeedCookieHeader
 import com.android.purebilibili.core.network.AppSignUtils
 import com.android.purebilibili.core.network.NetworkModule
 import com.android.purebilibili.core.network.TokenRefreshHelper
@@ -848,13 +849,22 @@ object VideoRepository {
                 .filter { it.bvid.isNotEmpty() }
         }
         return try {
+            // PiliPlus 的 idx 从 0 开始：首屏 idx=0 且 pull=true，服务端才会返回"刷新后的推荐池"。
+            // 本项目 idx 从 1 开始计数，这里做一次基准换算，避免首屏永远是"第 2 页"。
+            val serverIdx = (idx - 1).coerceAtLeast(0)
+            // app.bilibili.com 默认被网络拦截器剥掉 Cookie；App 推荐必须带账号 Cookie，
+            // 否则服务端按全新设备（冷启动）出内容，和 App 的推荐完全对不上。
             val response = api.getMobileFeed(
-                buildPiliPlusHomeAppFeedParams(idx, wideMobileCovers),
+                buildPiliPlusHomeAppFeedParams(serverIdx, wideMobileCovers),
                 session,
+                homeFeedCookieHeader(session),
             )
             if (response.code == 0) {
                 val list = toVideos(response)
-                com.android.purebilibili.core.util.Logger.d("VideoRepo", " App推荐(PiliPlus): total=${list.size}")
+                com.android.purebilibili.core.util.Logger.d(
+                    "VideoRepo",
+                    " App推荐(PiliPlus): total=${list.size}, idx=$serverIdx, pull=${serverIdx == 0}",
+                )
                 return Result.success(list)
             }
             com.android.purebilibili.core.util.Logger.d(
