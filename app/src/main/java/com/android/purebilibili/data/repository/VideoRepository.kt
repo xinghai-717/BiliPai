@@ -852,10 +852,41 @@ object VideoRepository {
             // PiliPlus 的 idx 从 0 开始：首屏 idx=0 且 pull=true，服务端才会返回"刷新后的推荐池"。
             // 本项目 idx 从 1 开始计数，这里做一次基准换算，避免首屏永远是"第 2 页"。
             val serverIdx = (idx - 1).coerceAtLeast(0)
-            // app.bilibili.com 默认被网络拦截器剥掉 Cookie；App 推荐必须带账号 Cookie，
-            // 否则服务端按全新设备（冷启动）出内容，和 App 的推荐完全对不上。
             val cookieHeader = homeFeedCookieHeader(session)
-            val params = buildPiliPlusHomeAppFeedParams(serverIdx, wideMobileCovers, flush)
+            val (token, platform) = if (account != null) {
+                account.accessToken.takeIf { it.isNotBlank() } to account.accessTokenPlatform
+            } else synchronized(TokenManager) {
+                TokenManager.accessTokenCache?.takeIf { it.isNotBlank() } to
+                    TokenManager.accessTokenPlatformCache
+            }
+            // app.bilibili.com 认的是 access_key，Cookie 在这条链路上不承担身份。
+            // 有移动端凭证时先发签名请求，与 PiliPlus 登录态下的 App 端请求一致。
+            if (!token.isNullOrBlank()) {
+                val signedParams = buildSignedHomeHdCredentialFeedParams(
+                    serverIdx, token, wideMobileCovers = wideMobileCovers,
+                )
+                com.android.purebilibili.core.util.Logger.d(
+                    "VideoRepo",
+                    " App推荐请求(签名): idx=${signedParams["idx"]}," +
+                        "flush=${signedParams["flush"]},column=${signedParams["column"]}," +
+                        "mobi_app=${signedParams["mobi_app"]},access_key=present,platform=$platform",
+                )
+                val signedResp = api.getMobileFeedEncoded(signedParams, session)
+                if (signedResp.code == 0) {
+                    val list = toVideos(signedResp)
+                    com.android.purebilibili.core.util.Logger.d(
+                        "VideoRepo", " App推荐(签名): total=${list.size}, flush=${signedParams["flush"]}",
+                    )
+                    logPiliPlusFeedSample(list)
+                    return Result.success(list)
+                }
+                com.android.purebilibili.core.util.Logger.d(
+                    "VideoRepo",
+                    " App推荐(签名) rejected: code=${signedResp.code}, msg=${signedResp.message}",
+                )
+            }
+            // 无凭证或签名被拒：退回 PiliPlus 的匿名形态（Cookie + buvid 头）。
+            val params = buildPiliPlusHomeAppFeedParams(serverIdx, wideMobileCovers, HOME_FEED_FLUSH_PULL_UP)
             logPiliPlusFeedRequest(params, cookieHeader)
             val response = api.getMobileFeed(
                 params,
@@ -877,12 +908,6 @@ object VideoRepository {
                 " App feed (PiliPlus) rejected: code=${response.code}, msg=${response.message}",
             )
             // 旧签名参数兜底，避免服务端策略变化后首页空白。
-            val (token, platform) = if (account != null) {
-                account.accessToken.takeIf { it.isNotBlank() } to account.accessTokenPlatform
-            } else synchronized(TokenManager) {
-                TokenManager.accessTokenCache?.takeIf { it.isNotBlank() } to
-                    TokenManager.accessTokenPlatformCache
-            }
             val signed = buildSignedHomeAppFeedParams(
                 idx = idx,
                 accessToken = token,
