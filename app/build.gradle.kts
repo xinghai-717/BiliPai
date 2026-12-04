@@ -220,26 +220,28 @@ android {
         }
         create("dev") {
             // Dev 保持“接近发布”的验证语义，不用于日常本地快速迭代。
+            // 包名不再加 .dev：与正式包同 ID，才可以直接覆盖安装、保留登录态与数据。
             initWith(getByName("release"))
-            applicationIdSuffix = ".dev"
             versionNameSuffix = "-dev"
-            resValue("string", "app_name", "BiliPai Dev")
+            resValue("string", "app_name", "BiliPai")
             buildConfigField("boolean", "ALLOW_HARDCODED_DNS_FALLBACK", "true")
             buildConfigField("boolean", "ENABLE_VERBOSE_DEBUG_LOGS", "false")
             buildConfigField("boolean", "ENABLE_VERBOSE_RUNTIME_LOG_PERSISTENCE", "false")
-            signingConfig = signingConfigs.getByName("debug")
+            // 同包名必须同签名才能升级安装；CI 有正式密钥时优先用正式密钥，本地无密钥时才退到 debug。
+            signingConfig = signingConfigs.findByName("officialRelease")
+                ?: signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
         }
         create("smooth") {
             // Smooth 用于本地快速验证正式版运行语义：保留非 debug 行为，但跳过 R8/资源压缩。
             initWith(getByName("release"))
-            applicationIdSuffix = ".dev"
             versionNameSuffix = "-smooth"
-            resValue("string", "app_name", "BiliPai Smooth")
+            resValue("string", "app_name", "BiliPai")
             buildConfigField("boolean", "ALLOW_HARDCODED_DNS_FALLBACK", "true")
             buildConfigField("boolean", "ENABLE_VERBOSE_DEBUG_LOGS", "false")
             buildConfigField("boolean", "ENABLE_VERBOSE_RUNTIME_LOG_PERSISTENCE", "false")
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("officialRelease")
+                ?: signingConfigs.getByName("debug")
             isDebuggable = false
             isMinifyEnabled = false
             isShrinkResources = false
