@@ -151,8 +151,13 @@ jobs:
             # minifyReleaseWithR8 会报 Compilation failed to complete（都是内存耗尽）。
             # release 的 lint 分析已被 Quality 的 :app:lintDebug 覆盖，这里直接跳过，
             # 并把 CI 的 Gradle 堆提到 10G，避免再被同一个 OOM 卡住。
+            # Kotlin 编译改在 Gradle 进程内执行：默认的独立编译守护进程只按
+            # kotlin.daemon.jvmargs（gradle.properties 里写死 6144m）分配堆，
+            # 命令行给的 10G 传不过去，:app:compileDevKotlin/compileReleaseKotlin
+            # 仍会 Java heap space OOM；in-process 直接复用这 10G，还少起一个 JVM。
             ./gradlew "${COMMON_ARGS[@]}" \
               "-Dorg.gradle.jvmargs=-Xmx10g -XX:+UseParallelGC -Dfile.encoding=UTF-8" \
+              -Pkotlin.compiler.execution.strategy=in-process \
               -Pbili.firebase.uploadMapping=$UPLOAD_MAPPING \
               -Pbilipai.minify=false \
               :app:assembleRelease \
@@ -161,9 +166,12 @@ jobs:
             # dev 继承 release 的构建类型，不显式关闭 R8 就会跑 minify + 资源压缩，
             # 比 release 还慢且容易 OOM；push 验证只需要"能编出包"。
             # SubReplyDetailContent 这类巨型 Composable 在 6G 堆下会 GC overhead limit exceeded，
-            # 统一抬到 10G（runner 16G，质量检查在另一台 runner 上跑）。
+            # 统一抬到 10G（runner 16G，质量检查在另一台 runner 上跑），
+            # 并让 Kotlin 编译走 in-process，避免被 kotlin.daemon.jvmargs 的 6144m
+            # 单独限住（那才是 :app:compileDevKotlin 反复 Java heap space 的真正上限）。
             ./gradlew "${COMMON_ARGS[@]}" \
               "-Dorg.gradle.jvmargs=-Xmx10g -XX:+UseParallelGC -Dfile.encoding=UTF-8" \
+              -Pkotlin.compiler.execution.strategy=in-process \
               -Pbilipai.minify=false \
               :app:assembleDev \
               -x lintVitalDev -x lintVitalAnalyzeDev
