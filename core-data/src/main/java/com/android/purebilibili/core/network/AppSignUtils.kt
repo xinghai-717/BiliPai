@@ -18,18 +18,21 @@ object AppSignUtils {
     const val TV_APP_KEY = "4409e2ce8ffd12b8"
     private const val TV_APP_SEC = "59b43e04ad6965f34319062b478f83dd"
     
-    //  Android 客户端 appkey 和 appsec (用于获取高画质视频)
-    const val ANDROID_APP_KEY = "1d8b6e7d45233436"
-    private const val ANDROID_APP_SEC = "560c52ccd288fed045859ed18bffd973"
-
-    // Bilibili HD client credentials used by the current SMS login endpoints.
-    const val ANDROID_HD_APP_KEY = "dfca71928277209b"
-    private const val ANDROID_HD_APP_SEC = "b5475a8825547a4fc26c7d518eaaa02e"
-
     // Android64 client credentials; required by the web QR scan-authorization endpoints,
     // which authenticate via access_key + sign rather than SESSDATA cookies.
     const val ANDROID64_APP_KEY = "783bbb7264451d82"
     private const val ANDROID64_APP_SEC = "2653583c8873dea268ab9386918b1d65"
+
+    //  手机 App 身份使用的 appkey/appsec。
+    //  passport 的 /x/passport-tv-login/qrcode/auth_code 已经不再对旧的 1d8b… 签发手机端凭证
+    //  （实测 appkey=1d8b… + mobi_app=android 返回 -403 访问权限不足），只有 android64 这一对可用，
+    //  而 access_key 的签名必须与签发它的 appkey 一致，所以「android 平台」整体指向 android64。
+    const val ANDROID_APP_KEY = ANDROID64_APP_KEY
+    private const val ANDROID_APP_SEC = ANDROID64_APP_SEC
+
+    // Bilibili HD client credentials used by the current SMS login endpoints.
+    const val ANDROID_HD_APP_KEY = "dfca71928277209b"
+    private const val ANDROID_HD_APP_SEC = "b5475a8825547a4fc26c7d518eaaa02e"
     
     /**
      * Percent-encode like Dart/BiliPai Uri.encodeComponent / encodeURIComponent.

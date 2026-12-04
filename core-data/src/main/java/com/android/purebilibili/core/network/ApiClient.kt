@@ -3739,7 +3739,7 @@ object NetworkModule {
                     val feedBuvid = TokenManager.buvid3Cache.orEmpty()
                         .ifBlank { account?.get("buvid3").orEmpty() }
                     builder
-                        .header("app-key", if (isHdFeedRequest) "android_hd" else "android")
+                        .header("app-key", if (isHdFeedRequest) "android_hd" else "android64")
                         .header("buvid", feedBuvid)
                         .header("fp_local", HOME_FEED_FP)
                         .header("fp_remote", HOME_FEED_FP)

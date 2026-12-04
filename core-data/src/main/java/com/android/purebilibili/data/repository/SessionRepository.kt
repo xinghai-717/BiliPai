@@ -107,7 +107,9 @@ internal fun buildAppQrLoginParams(
     } else {
         params["auth_code"] = authCode
     }
-    return AppSignUtils.signForAndroidApi(params)
+    // 必须带上 appkey 一起签名：passport 靠 appkey 决定签发哪种客户端身份，
+    // 只签名不带 appkey 会被判 -400，用旧 1d8b… 则被判 -403。
+    return AppSignUtils.signForAndroid64Login(params)
 }
 
 internal fun buildHdQrLoginParams(
