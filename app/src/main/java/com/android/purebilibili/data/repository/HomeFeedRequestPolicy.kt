@@ -173,10 +173,14 @@ internal fun buildSignedHomeAppFeedParams(
  * 与 PiliPlus 首页「App 端」完全一致的参数组合：
  * 走 HD 客户端（mobi_app=android_i），身份由 Cookie（SESSDATA）+ buvid 头承担，
  * 不再附带 appkey/access_key 签名，因此不会被当成 TV/其他客户端身份。
+ *
+ * flush 必须随动作变化：5=首次进入，6=下拉刷新，8=上滑加载更多。
+ * flush=8 表示「续页」，若首屏/刷新也发 8，服务端会按续页返回缓存池而不是刷新后的推荐池。
  */
 internal fun buildPiliPlusHomeAppFeedParams(
     idx: Int,
     wideMobileCovers: Boolean = true,
+    flush: Int = HOME_FEED_FLUSH_DEFAULT,
 ): Map<String, String> = buildMap {
     put("build", "8430300")
     put("c_locale", "zh_CN")
@@ -186,7 +190,7 @@ internal fun buildPiliPlusHomeAppFeedParams(
     put("device_name", "android")
     put("device_type", "0")
     put("disable_rcmd", "0")
-    put("flush", "8")
+    put("flush", flush.toString())
     put("fnval", "976")
     put("fnver", "0")
     put("force_host", "2")
@@ -198,7 +202,7 @@ internal fun buildPiliPlusHomeAppFeedParams(
     put("network", "wifi")
     put("platform", "android")
     put("player_net", "1")
-    put("pull", (idx == 0).toString())
+    put("pull", if (flush == HOME_FEED_FLUSH_PULL_UP) "false" else "true")
     put("qn", "32")
     put("recsys_mode", "0")
     put("s_locale", "zh_CN")

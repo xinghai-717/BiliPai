@@ -854,17 +854,22 @@ object VideoRepository {
             val serverIdx = (idx - 1).coerceAtLeast(0)
             // app.bilibili.com 默认被网络拦截器剥掉 Cookie；App 推荐必须带账号 Cookie，
             // 否则服务端按全新设备（冷启动）出内容，和 App 的推荐完全对不上。
+            val cookieHeader = homeFeedCookieHeader(session)
+            val params = buildPiliPlusHomeAppFeedParams(serverIdx, wideMobileCovers, flush)
+            logPiliPlusFeedRequest(params, cookieHeader)
             val response = api.getMobileFeed(
-                buildPiliPlusHomeAppFeedParams(serverIdx, wideMobileCovers),
+                params,
                 session,
-                homeFeedCookieHeader(session),
+                cookieHeader,
             )
             if (response.code == 0) {
                 val list = toVideos(response)
                 com.android.purebilibili.core.util.Logger.d(
                     "VideoRepo",
-                    " App推荐(PiliPlus): total=${list.size}, idx=$serverIdx, pull=${serverIdx == 0}",
+                    " App推荐(PiliPlus): total=${list.size}, idx=${params["idx"]}, " +
+                        "pull=${params["pull"]}, flush=${params["flush"]}, column=${params["column"]}",
                 )
+                logPiliPlusFeedSample(list)
                 return Result.success(list)
             }
             com.android.purebilibili.core.util.Logger.d(
@@ -901,6 +906,35 @@ object VideoRepository {
             com.android.purebilibili.core.util.Logger.d("VideoRepo", " App feed exception: ${e.message}")
             fetchMobileFeed(idx, flush, hdFeedIndex, wideMobileCovers, allowAnonymous = true)
         }
+    }
+
+    // 诊断用：把实际发出的参数与身份形状写进日志，便于真机定位推荐不对的原因。
+    // 只记录字段名和 buvid3 的长度/后缀，不落任何 Token 明文。
+    private fun logPiliPlusFeedRequest(params: Map<String, String>, cookieHeader: String) {
+        val names = cookieHeader.split(';')
+            .map { it.substringBefore('=').trim() }
+            .filter { it.isNotEmpty() }
+        val buvid3 = cookieHeader.split(';')
+            .firstOrNull { it.substringBefore('=').trim() == "buvid3" }
+            ?.substringAfter('=', "")
+            ?.trim()
+        val buvidShape = when {
+            buvid3.isNullOrBlank() -> "missing"
+            buvid3.endsWith("infoc") -> "len=${buvid3.length},suffixInfoc"
+            else -> "len=${buvid3.length},noInfoc"
+        }
+        com.android.purebilibili.core.util.Logger.d(
+            "VideoRepo",
+            " App推荐请求: idx=${params["idx"]},pull=${params["pull"]},flush=${params["flush"]}," +
+                "column=${params["column"]},mobi_app=${params["mobi_app"]}," +
+                "cookieFields=${names.joinToString(",")},buvid3=$buvidShape",
+        )
+    }
+
+    // 诊断用：首屏前三条标题，用来和官方 App 的推荐流肉眼对照。
+    private fun logPiliPlusFeedSample(list: List<VideoItem>) {
+        val sample = list.take(3).joinToString(" | ") { it.title.take(20) }
+        com.android.purebilibili.core.util.Logger.d("VideoRepo", " App推荐样本: $sample")
     }
 
     // 推荐凭证在签名前固定；查询参数与账号身份使用同一会话。
