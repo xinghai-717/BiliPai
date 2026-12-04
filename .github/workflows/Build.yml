@@ -104,7 +104,8 @@ jobs:
           fi
 
       - name: Configure release signing
-        if: steps.set_build_type.outputs.build_type == 'release'
+        # dev 与 release 都要注入正式 keystore：dev 包名已与正式包一致，
+        # 签名不一致时无法覆盖安装（会丢登录态），所以 dev 也必须用正式密钥签名。
         env:
           KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           BILI_RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
@@ -112,8 +113,12 @@ jobs:
           BILI_RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
           if [ -z "$KEYSTORE_BASE64" ] || [ -z "$BILI_RELEASE_STORE_PASSWORD" ] || [ -z "$BILI_RELEASE_KEY_ALIAS" ] || [ -z "$BILI_RELEASE_KEY_PASSWORD" ]; then
-            echo 'Release signing secrets are missing.' >&2
-            exit 1
+            if [ "${{ steps.set_build_type.outputs.build_type }}" = "release" ]; then
+              echo 'Release signing secrets are missing.' >&2
+              exit 1
+            fi
+            echo 'Release signing secrets are missing; dev build falls back to debug signing.' >&2
+            exit 0
           fi
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
           echo "BILI_RELEASE_STORE_FILE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
