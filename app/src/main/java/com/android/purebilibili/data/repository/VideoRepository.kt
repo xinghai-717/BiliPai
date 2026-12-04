@@ -860,16 +860,17 @@ object VideoRepository {
                     TokenManager.accessTokenPlatformCache
             }
             // app.bilibili.com 认的是 access_key，Cookie 在这条链路上不承担身份。
-            // 有移动端凭证时先发签名请求，与 PiliPlus 登录态下的 App 端请求一致。
+            // 身份必须与签发凭证的 appkey 一致：android→手机 App，android_hd→HD 客户端。
             if (!token.isNullOrBlank()) {
-                val signedParams = buildSignedHomeHdCredentialFeedParams(
-                    serverIdx, token, wideMobileCovers = wideMobileCovers,
+                val signedParams = buildSignedFeedParamsForIdentity(
+                    platform, serverIdx, token, wideMobileCovers,
                 )
                 com.android.purebilibili.core.util.Logger.d(
                     "VideoRepo",
                     " App推荐请求(签名): idx=${signedParams["idx"]}," +
                         "flush=${signedParams["flush"]},column=${signedParams["column"]}," +
-                        "mobi_app=${signedParams["mobi_app"]},access_key=present,platform=$platform",
+                        "mobi_app=${signedParams["mobi_app"]},appkey=${signedParams["appkey"]}," +
+                        "access_key=present,platform=$platform",
                 )
                 val signedResp = api.getMobileFeedEncoded(signedParams, session)
                 if (signedResp.code == 0) {
@@ -884,9 +885,38 @@ object VideoRepository {
                     "VideoRepo",
                     " App推荐(签名) rejected: code=${signedResp.code}, msg=${signedResp.message}",
                 )
+                // 当前身份被服务端拒绝时，立刻用另一套客户端身份（不带 access_key）再试一次，
+                // 避免某一种身份整体不可用时首页直接空掉。
+                val fallbackParams = buildFallbackIdentityFeedParams(platform, serverIdx, wideMobileCovers)
+                com.android.purebilibili.core.util.Logger.d(
+                    "VideoRepo",
+                    " App推荐请求(换身份重试): mobi_app=${fallbackParams["mobi_app"]}," +
+                        "appkey=${fallbackParams["appkey"]},access_key=absent",
+                )
+                val fallbackResp = api.getMobileFeedEncoded(fallbackParams, session)
+                if (fallbackResp.code == 0) {
+                    val list = toVideos(fallbackResp)
+                    com.android.purebilibili.core.util.Logger.d(
+                        "VideoRepo", " App推荐(换身份): total=${list.size}, mobi_app=${fallbackParams["mobi_app"]}",
+                    )
+                    logPiliPlusFeedSample(list)
+                    return Result.success(list)
+                }
+                com.android.purebilibili.core.util.Logger.d(
+                    "VideoRepo",
+                    " App推荐(换身份) rejected: code=${fallbackResp.code}, msg=${fallbackResp.message}",
+                )
             }
             // 无凭证或签名被拒：退回 PiliPlus 的匿名形态（Cookie + buvid 头）。
-            val params = buildPiliPlusHomeAppFeedParams(serverIdx, wideMobileCovers, HOME_FEED_FLUSH_PULL_UP)
+            // 匿名请求同样跟随「客户端身份」设置，否则切换身份后未登录首页仍然是另一种 surface。
+            val anonymousMobiApp = if (
+                NetworkModule.appContext?.let {
+                    SettingsManager.getClientIdentitySync(it) == SettingsManager.ClientIdentity.PHONE_APP
+                } != false
+            ) "android" else com.android.purebilibili.core.network.policy.HD_SIGNED_HOME_FEED_MOBI_APP
+            val params = buildPiliPlusHomeAppFeedParams(
+                serverIdx, wideMobileCovers, HOME_FEED_FLUSH_PULL_UP, anonymousMobiApp,
+            )
             logPiliPlusFeedRequest(params, cookieHeader)
             val response = api.getMobileFeed(
                 params,

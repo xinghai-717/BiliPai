@@ -120,6 +120,11 @@ internal fun resolveFeedApiSegmentOptions(
     }
 }
 
+internal fun resolveClientIdentitySegmentOptions(): List<AppSegmentOption<SettingsManager.ClientIdentity>> =
+    SettingsManager.ClientIdentity.entries.map { identity ->
+        AppSegmentOption(value = identity, label = identity.label)
+    }
+
 internal fun resolveFullscreenModeSegmentOptions(): List<AppSegmentOption<FullscreenMode>> {
     return listOf(
         AppSegmentOption(FullscreenMode.AUTO, "自动"),

@@ -151,7 +151,7 @@ internal fun buildSignedHomeAppFeedParams(
         put("network", "wifi")
         put("platform", "android")
         put("player_net", "1")
-        put("pull", if (flush == HOME_FEED_FLUSH_PULL_UP) "false" else "true")
+        put("pull", if (idx == 0) "true" else "false")
         put("qn", "32")
         put("recsys_mode", "0")
         put("s_locale", "zh_CN")
@@ -181,6 +181,7 @@ internal fun buildPiliPlusHomeAppFeedParams(
     idx: Int,
     wideMobileCovers: Boolean = true,
     flush: Int = HOME_FEED_FLUSH_PULL_UP,
+    mobiApp: String = HD_SIGNED_HOME_FEED_MOBI_APP,
 ): Map<String, String> = buildMap {
     put("build", "8430300")
     put("c_locale", "zh_CN")
@@ -198,7 +199,7 @@ internal fun buildPiliPlusHomeAppFeedParams(
     put("guidance", "1")
     put("https_url_req", "1")
     put("idx", idx.toString())
-    put("mobi_app", HD_SIGNED_HOME_FEED_MOBI_APP)
+    put("mobi_app", mobiApp)
     put("network", "wifi")
     put("platform", "android")
     put("player_net", "1")
@@ -209,6 +210,92 @@ internal fun buildPiliPlusHomeAppFeedParams(
     put("splash_id", "")
     put("statistics", """{"appId":1,"platform":3,"version":"8.43.0","abtest":""}""")
     put("voice_balance", "0")
+}
+
+/** 按凭证平台选择客户端身份：android → 手机 App，android_hd → HD，tv → TV。 */
+internal fun buildSignedFeedParamsForIdentity(
+    platform: String,
+    idx: Int,
+    accessToken: String?,
+    wideMobileCovers: Boolean = true,
+): Map<String, String> = when (platform) {
+    TokenManager.ACCESS_TOKEN_PLATFORM_ANDROID -> buildSignedPiliPlusPhoneFeedParams(
+        idx = idx,
+        accessToken = accessToken,
+        wideMobileCovers = wideMobileCovers,
+    )
+    else -> buildSignedPiliPlusHdFeedParams(
+        idx = idx,
+        accessToken = accessToken,
+        wideMobileCovers = wideMobileCovers,
+    )
+}
+
+/**
+ * PiliPlus 首页 App 的字段集合 + access_key + 签名。
+ *
+ * 匿名请求与签名请求必须共用同一套字段，否则「池不同」这件事就有两个变量同时起作用
+ * （字段集 / 客户端 surface），无法判断是哪一个造成的。这里只留 surface 一个变量。
+ */
+private fun piliPlusFeedFields(
+    idx: Int,
+    accessToken: String?,
+    mobiApp: String,
+    wideMobileCovers: Boolean,
+    flush: Int,
+    timestampSec: Long,
+): Map<String, String> = buildMap {
+    putAll(buildPiliPlusHomeAppFeedParams(idx, wideMobileCovers, flush))
+    put("mobi_app", mobiApp)
+    put("ts", timestampSec.toString())
+    if (!accessToken.isNullOrBlank()) put("access_key", accessToken)
+}
+
+/** 手机 App（android）身份的签名推荐参数。 */
+internal fun buildSignedPiliPlusPhoneFeedParams(
+    idx: Int,
+    accessToken: String?,
+    wideMobileCovers: Boolean = true,
+    flush: Int = HOME_FEED_FLUSH_PULL_UP,
+    timestampSec: Long = AppSignUtils.getTimestamp(),
+): Map<String, String> = AppSignUtils.signForAndroidEncodedApi(
+    piliPlusFeedFields(
+        idx, accessToken, "android", wideMobileCovers, flush, timestampSec,
+    ),
+).mapValues { (_, value) -> AppSignUtils.percentEncode(value) }
+
+/** HD 客户端（android_i）身份的签名推荐参数。 */
+internal fun buildSignedPiliPlusHdFeedParams(
+    idx: Int,
+    accessToken: String?,
+    wideMobileCovers: Boolean = true,
+    flush: Int = HOME_FEED_FLUSH_PULL_UP,
+    timestampSec: Long = AppSignUtils.getTimestamp(),
+): Map<String, String> = AppSignUtils.signForAndroidHdLogin(
+    piliPlusFeedFields(
+        idx, accessToken, HD_SIGNED_HOME_FEED_MOBI_APP, wideMobileCovers, flush, timestampSec,
+    ),
+).mapValues { (_, value) -> AppSignUtils.percentEncode(value) }
+
+/** 当前身份被拒时的另一套身份（不带 access_key，纯客户端身份）重试参数。 */
+internal fun buildFallbackIdentityFeedParams(
+    platform: String,
+    idx: Int,
+    wideMobileCovers: Boolean = true,
+): Map<String, String> = if (platform == TokenManager.ACCESS_TOKEN_PLATFORM_ANDROID) {
+    buildSignedHomeHdCredentialFeedParams(
+        pageIndex = idx,
+        accessToken = null,
+        wideMobileCovers = wideMobileCovers,
+    )
+} else {
+    buildSignedHomeAppFeedParams(
+        idx = idx,
+        accessToken = null,
+        platform = TokenManager.ACCESS_TOKEN_PLATFORM_ANDROID,
+        columns = mobileFeedCoverColumn(wideMobileCovers),
+        flush = HOME_FEED_FLUSH_PULL_UP,
+    )
 }
 
 internal fun mergeHomeFeedResults(

@@ -1155,6 +1155,10 @@ fun FeedApiSection(
     onDynamicTabOrderChange: (List<String>) -> Unit,
 ) {
     ContentDisplayPreferences()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val clientIdentity by SettingsManager.getClientIdentity(context)
+        .collectAsStateWithLifecycle(initialValue = SettingsManager.getClientIdentitySync(context))
     val siblingTints = rememberSettingsSiblingIconTints(10, paletteOffset = 1)
     val feedIcon = rememberSettingsSemanticIcon(SettingsIconRole.FEED_API)
     val refreshIcon = rememberSettingsSemanticIcon(SettingsIconRole.REFRESH_COUNT)
@@ -1172,6 +1176,25 @@ fun FeedApiSection(
             icon = feedIcon,
             iconTint = siblingTints[0],
             onSelectionChange = onFeedApiTypeChange,
+        )
+        SettingsAdaptiveDivider()
+        SettingsSingleChoicePreference(
+            title = "客户端身份",
+            subtitle = "${clientIdentity.description}；失败时自动换另一种重试",
+            options = resolveClientIdentitySegmentOptions(),
+            selectedValue = clientIdentity,
+            icon = feedIcon,
+            iconTint = siblingTints[4],
+            onSelectionChange = { identity ->
+                scope.launch {
+                    SettingsManager.setClientIdentity(context, identity)
+                    android.widget.Toast.makeText(
+                        context,
+                        "身份已切换为${identity.label}，下拉刷新后生效",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
         )
         SettingsAdaptiveDivider()
         SettingsItemAnchor("home.incremental_timeline_refresh_enabled") {

@@ -16,4 +16,16 @@ class HdSignedHomeFeedPolicyTest {
         assertFalse(isHdSignedHomeFeedRequest(host, "$path/story", "android_i"))
         assertFalse(isHdSignedHomeFeedRequest("api.bilibili.com", path, "android_i"))
     }
+
+    @Test
+    fun matchesOnlyPhoneAppHomeFeed() {
+        val host = "app.bilibili.com"
+        val path = "/x/v2/feed/index"
+        assertTrue(isPhoneSignedHomeFeedRequest(host, path, "android"))
+        assertFalse(isPhoneSignedHomeFeedRequest(host, path, "android_i"))
+        assertFalse(isPhoneSignedHomeFeedRequest(host, path, "android_hd"))
+        assertFalse(isPhoneSignedHomeFeedRequest(host, path, null))
+        assertFalse(isPhoneSignedHomeFeedRequest(host, "$path/story", "android"))
+        assertFalse(isPhoneSignedHomeFeedRequest("api.bilibili.com", path, "android"))
+    }
 }

@@ -70,13 +70,44 @@ object SessionRepository {
 
 /** The polling lifecycle belongs to the caller so refresh/back cancels it immediately. */
 object QrLoginRepository {
-    suspend fun generate(): TvQrCodeResponse = NetworkModule.passportApi.generateHdQrCode(
-        buildHdQrLoginParams(authCode = null)
-    )
+    suspend fun generate(identity: LoginClientIdentity = LoginClientIdentity.PHONE_APP): TvQrCodeResponse =
+        NetworkModule.passportApi.generateHdQrCode(buildQrLoginParams(identity, authCode = null))
 
-    suspend fun poll(authCode: String): TvPollResponse = NetworkModule.passportApi.pollHdQrCode(
-        buildHdQrLoginParams(authCode)
+    suspend fun poll(
+        authCode: String,
+        identity: LoginClientIdentity = LoginClientIdentity.PHONE_APP,
+    ): TvPollResponse = NetworkModule.passportApi.pollHdQrCode(
+        buildQrLoginParams(identity, authCode)
     )
+}
+
+/**
+ * 扫码登录的客户端身份。凭证平台由签发它的 appkey 决定，之后所有签名都必须沿用同一套密钥。
+ * - [PHONE_APP]：官方手机 App（appkey=android），App 端推荐与官方首页同 surface；
+ * - [HD]：平板 HD 客户端（appkey=android_hd），画质链路历史沿用值。
+ */
+enum class LoginClientIdentity { PHONE_APP, HD }
+
+internal fun buildQrLoginParams(
+    identity: LoginClientIdentity,
+    authCode: String?,
+    timestampSeconds: Long = AppSignUtils.getTimestamp(),
+): Map<String, String> = when (identity) {
+    LoginClientIdentity.HD -> buildHdQrLoginParams(authCode, timestampSeconds)
+    LoginClientIdentity.PHONE_APP -> buildAppQrLoginParams(authCode, timestampSeconds)
+}
+
+internal fun buildAppQrLoginParams(
+    authCode: String?, timestampSeconds: Long = AppSignUtils.getTimestamp()
+): Map<String, String> {
+    val params = mutableMapOf("local_id" to "0", "ts" to timestampSeconds.toString())
+    if (authCode == null) {
+        params["platform"] = "android"
+        params["mobi_app"] = "android"
+    } else {
+        params["auth_code"] = authCode
+    }
+    return AppSignUtils.signForAndroidApi(params)
 }
 
 internal fun buildHdQrLoginParams(

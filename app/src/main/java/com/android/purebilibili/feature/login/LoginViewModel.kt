@@ -67,6 +67,10 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
     private var qrcodeKey: String = ""
     private var isPolling = true
 
+    /** 本次扫码使用的客户端身份，决定签发 appkey 与后续凭证平台。 */
+    private var qrLoginIdentity: com.android.purebilibili.data.repository.LoginClientIdentity =
+        com.android.purebilibili.data.repository.LoginClientIdentity.PHONE_APP
+
     /**
      *  [重构] 统一使用 TV 端二维码登录
      * 这样登录后自动获得 access_token，支持 4K/HDR/1080P60 高画质视频
@@ -999,13 +1003,23 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
      * 这个方法返回的 access_token 可用于获取 4K/HDR/1080P60 高画质视频
      */
     fun loadTvQrCode() {
+        //  扫码身份跟随「全局客户端身份」设置：手机 App（默认）或 HD 客户端。
+        qrLoginIdentity = com.android.purebilibili.core.store.SettingsManager
+            .getClientIdentitySync(getApplication())
+            .let { identity ->
+                if (identity == com.android.purebilibili.core.store.SettingsManager.ClientIdentity.HD) {
+                    com.android.purebilibili.data.repository.LoginClientIdentity.HD
+                } else {
+                    com.android.purebilibili.data.repository.LoginClientIdentity.PHONE_APP
+                }
+            }
         isTvPolling = true
         viewModelScope.launch {
             try {
                 _state.value = LoginState.Loading
                 Logger.d("TvLogin", "1. 开始获取 TV 二维码...")
                 
-                val response = com.android.purebilibili.data.repository.QrLoginRepository.generate()
+                val response = com.android.purebilibili.data.repository.QrLoginRepository.generate(qrLoginIdentity)
 
                 if (response.code == 0 && response.data != null) {
                     val checkedResponseData = requireNotNull(response.data)
@@ -1044,7 +1058,7 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
             while (isTvPolling) {
                 delay(2000)
                 try {
-                    val response = com.android.purebilibili.data.repository.QrLoginRepository.poll(tvAuthCode)
+                    val response = com.android.purebilibili.data.repository.QrLoginRepository.poll(tvAuthCode, qrLoginIdentity)
 
                     Logger.d("TvLogin", "TV 轮询状态: code=${response.code}")
                     
@@ -1071,7 +1085,10 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
                                     accessToken = data.accessToken,
                                     refreshToken = data.refreshToken,
                                     source = "qrcode_tv",
-                                    accessTokenPlatform = TokenManager.ACCESS_TOKEN_PLATFORM_ANDROID_HD,
+                                    accessTokenPlatform = if (qrLoginIdentity ==
+                                        com.android.purebilibili.data.repository.LoginClientIdentity.HD
+                                    ) TokenManager.ACCESS_TOKEN_PLATFORM_ANDROID_HD
+                                    else TokenManager.ACCESS_TOKEN_PLATFORM_ANDROID,
                                     cookies = cookies,
                                 )
                             } else {

@@ -7023,6 +7023,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     // ==========  推荐流 API 类型 ==========
     
     private val KEY_FEED_API_TYPE = intPreferencesKey("feed_api_type")
+    private val KEY_CLIENT_IDENTITY = intPreferencesKey("client_identity")
     private val KEY_INCREMENTAL_TIMELINE_REFRESH = booleanPreferencesKey("incremental_timeline_refresh")
     private val KEY_HOME_REFRESH_COUNT = intPreferencesKey("home_refresh_count")
     
@@ -7065,6 +7066,38 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
         val value = context.getSharedPreferences("feed_api", Context.MODE_PRIVATE)
             .getInt("type", FeedApiType.APP.value)
         return FeedApiType.fromValue(value)
+    }
+
+    //  --- 全局客户端身份（扫码登录签发哪种 appkey 的凭证）---
+    //  一个 access_key 只与签发它的 appkey 配对，签名也必须沿用同一套密钥；
+    //  因此推荐/播放等链路的“身份”由登录身份决定，而不是每次请求临时切换。
+    enum class ClientIdentity(val value: Int, val label: String, val description: String) {
+        PHONE_APP(0, "手机 App", "扫码签发 android 凭证，App 端推荐与官方手机客户端同一 surface（默认）"),
+        HD(1, "HD 客户端", "扫码签发 android_hd 凭证，沿用历史画质链路，App 端推荐 surface 与官方手机 App 不同");
+
+        companion object {
+            fun fromValue(value: Int): ClientIdentity = entries.find { it.value == value } ?: PHONE_APP
+        }
+    }
+
+    fun getClientIdentity(context: Context): Flow<ClientIdentity> = context.settingsDataStore.data
+        .map { preferences ->
+            ClientIdentity.fromValue(preferences[KEY_CLIENT_IDENTITY] ?: ClientIdentity.PHONE_APP.value)
+        }
+
+    suspend fun setClientIdentity(context: Context, identity: ClientIdentity) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[KEY_CLIENT_IDENTITY] = identity.value
+        }
+        //  同步到 SharedPreferences，供登录页与仓库同步读取
+        context.getSharedPreferences("feed_api", Context.MODE_PRIVATE)
+            .edit().putInt("client_identity", identity.value).apply()
+    }
+
+    fun getClientIdentitySync(context: Context): ClientIdentity {
+        val value = context.getSharedPreferences("feed_api", Context.MODE_PRIVATE)
+            .getInt("client_identity", ClientIdentity.PHONE_APP.value)
+        return ClientIdentity.fromValue(value)
     }
 
     // --- 时间线增量刷新开关 ---

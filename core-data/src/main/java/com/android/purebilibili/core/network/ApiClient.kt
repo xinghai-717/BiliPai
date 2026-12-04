@@ -3,6 +3,7 @@ package com.android.purebilibili.core.network
 
 import android.content.Context
 import com.android.purebilibili.core.network.policy.isHdSignedHomeFeedRequest
+import com.android.purebilibili.core.network.policy.isPhoneSignedHomeFeedRequest
 import com.android.purebilibili.core.network.policy.shouldEnableTrustAllCertificates
 import com.android.purebilibili.core.store.TokenManager
 import com.android.purebilibili.core.store.AccountSessionStore
@@ -3687,6 +3688,10 @@ object NetworkModule {
                 val isHdFeedRequest = isHdSignedHomeFeedRequest(
                     url.host, url.encodedPath, url.queryParameter("mobi_app"),
                 )
+                // 手机 App 身份的推荐请求：与 HD 同一形态，只有 app-key 不一样。
+                val isPhoneFeedRequest = isPhoneSignedHomeFeedRequest(
+                    url.host, url.encodedPath, url.queryParameter("mobi_app"),
+                )
                 val usesHdUserAgent = androidHdLoginAppKeyHeader != null || isHdFeedRequest
                 val isSpaceAppRequest = url.host == "app.bilibili.com" &&
                     (url.encodedPath == "/x/v2/space" || url.encodedPath == "/x/v2/space/likearc")
@@ -3727,14 +3732,14 @@ object NetworkModule {
                         .header("app-key", "android64")
                         .header("x-bili-aurora-zone", "sh001")
                 }
-                if (isHdFeedRequest) {
+                if (isHdFeedRequest || isPhoneFeedRequest) {
                     val account = original.tag(AccountCookieSession::class.java)?.seed
                     val mid = account?.get("DedeUserID")
-                    // 与 PiliPlus 首页 App 请求一致：app-key=android_hd，buvid 用 SPI 签发并已激活的值。
+                    // 与 PiliPlus 首页 App 请求一致：app-key 跟随身份，buvid 用 SPI 签发并已激活的值。
                     val feedBuvid = TokenManager.buvid3Cache.orEmpty()
                         .ifBlank { account?.get("buvid3").orEmpty() }
                     builder
-                        .header("app-key", "android_hd")
+                        .header("app-key", if (isHdFeedRequest) "android_hd" else "android")
                         .header("buvid", feedBuvid)
                         .header("fp_local", HOME_FEED_FP)
                         .header("fp_remote", HOME_FEED_FP)
