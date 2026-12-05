@@ -342,3 +342,62 @@ jobs:
 
           gh release upload "$RELEASE_TAG" "$DIST_DIR"/* --clobber
           gh release edit "$RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md" --draft=false
+
+  notify:
+    name: Mail build result
+    needs: [quality-guards, build]
+    if: always() && (needs.build.result == 'success' || needs.build.result == 'failure' || needs['quality-guards'].result == 'failure')
+    runs-on: ubuntu-latest
+    env:
+      MAIL_SERVER: ${{ secrets.MAIL_SERVER }}
+      MAIL_PORT: ${{ secrets.MAIL_PORT }}
+      MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
+      MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
+      MAIL_TO: ${{ secrets.MAIL_TO }}
+    steps:
+      - name: 生成邮件内容
+        id: mail
+        shell: bash
+        env:
+          BUILD_RESULT: ${{ needs.build.result }}
+          QUALITY_RESULT: ${{ needs['quality-guards'].result }}
+          BUILD_TYPE: ${{ github.event.inputs.build_type || 'release' }}
+        run: |
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          COMMIT_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}"
+          if [ "$BUILD_RESULT" = "success" ]; then
+            STATE="✅ 编译成功"
+          elif [ "$QUALITY_RESULT" = "failure" ]; then
+            STATE="❌ 代码检查失败（编译未执行）"
+          else
+            STATE="❌ 编译失败（${BUILD_RESULT:-unknown}）"
+          fi
+          echo "state=${STATE}" >> "$GITHUB_OUTPUT"
+          {
+            echo "${STATE}"
+            echo ""
+            echo "仓库：${GITHUB_REPOSITORY}"
+            echo "分支：${GITHUB_REF_NAME}（${BUILD_TYPE}）"
+            echo "提交：${GITHUB_SHA:0:9}"
+            echo "触发：${GITHUB_EVENT_NAME} / ${GITHUB_ACTOR}"
+            echo "提交详情：${COMMIT_URL}"
+            echo "运行记录：${RUN_URL}"
+            echo "产物名称：BiliPai"
+          } > body.txt
+          echo "body<<EOF" >> "$GITHUB_OUTPUT"
+          cat body.txt >> "$GITHUB_OUTPUT"
+          echo "EOF" >> "$GITHUB_OUTPUT"
+
+      - name: Send mail
+        if: env.MAIL_USERNAME != '' && env.MAIL_PASSWORD != ''
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: ${{ secrets.MAIL_SERVER }}
+          server_port: ${{ secrets.MAIL_PORT }}
+          secure: ${{ secrets.MAIL_PORT == '465' }}
+          username: ${{ secrets.MAIL_USERNAME }}
+          password: ${{ secrets.MAIL_PASSWORD }}
+          subject: "[BiliPai] ${{ steps.mail.outputs.state }}"
+          to: ${{ secrets.MAIL_TO }}
+          from: BiliPai CI
+          body: ${{ steps.mail.outputs.body }}
