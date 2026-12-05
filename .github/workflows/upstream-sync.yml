@@ -210,7 +210,7 @@ jobs:
           password: ${{ secrets.MAIL_PASSWORD }}
           subject: "[BiliPai] ${{ steps.mail.outputs.state }}"
           to: ${{ secrets.MAIL_TO }}
-          from: BiliPai Upstream Sync
+          from: BiliPai Upstream Sync <${{ secrets.MAIL_USERNAME }}>
           body: ${{ steps.mail.outputs.body }}
 
       - name: Fail job on merge failure
@@ -268,5 +268,5 @@ jobs:
           password: ${{ secrets.MAIL_PASSWORD }}
           subject: "[BiliPai] ${{ steps.mail.outputs.state }}"
           to: ${{ secrets.MAIL_TO }}
-          from: BiliPai Upstream Sync
+          from: BiliPai Upstream Sync <${{ secrets.MAIL_USERNAME }}>
           body: ${{ steps.mail.outputs.body }}

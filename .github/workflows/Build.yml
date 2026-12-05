@@ -399,5 +399,5 @@ jobs:
           password: ${{ secrets.MAIL_PASSWORD }}
           subject: "[BiliPai] ${{ steps.mail.outputs.state }}"
           to: ${{ secrets.MAIL_TO }}
-          from: BiliPai CI
+          from: BiliPai CI <${{ secrets.MAIL_USERNAME }}>
           body: ${{ steps.mail.outputs.body }}
