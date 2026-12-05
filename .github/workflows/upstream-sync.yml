@@ -35,8 +35,9 @@ jobs:
     outputs:
       merged: ${{ steps.merge.outputs.merged }}
       changed: ${{ steps.merge.outputs.changed }}
-      upstream_sha: ${{ steps.merge.outputs.upstream_sha }}
+      upstream_sha: ${{ steps.fetch.outputs.upstream_sha }}
       conflicted: ${{ steps.merge.outputs.conflicted }}
+      duplicate: ${{ steps.dup.outputs.duplicate }}
     steps:
       - name: Checkout target branch
         uses: actions/checkout@v4
@@ -45,6 +46,7 @@ jobs:
           fetch-depth: 0
 
       - name: Fetch upstream
+        id: fetch
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -52,10 +54,49 @@ jobs:
           git config tag.gpgsign false
           git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
           git fetch --no-tags upstream "${UPSTREAM_BRANCH}"
-          git rev-parse "upstream/${UPSTREAM_BRANCH}"
+          UPSTREAM_SHA="$(git rev-parse "upstream/${UPSTREAM_BRANCH}")"
+          echo "upstream_sha=${UPSTREAM_SHA}" >> "$GITHUB_OUTPUT"
+          echo "上游最新提交：${UPSTREAM_SHA}"
+
+      # 同一个上游提交如果已经合并失败过（Issue 里留了记录），就不再重试，
+      # 避免上游未变化时每隔 2 小时重复失败、重复发信；等上游有新提交或人工处理后自然恢复。
+      - name: Detect repeated failure for same upstream commit
+        id: dup
+        uses: actions/github-script@v7
+        env:
+          UPSTREAM_SHA: ${{ steps.fetch.outputs.upstream_sha }}
+        with:
+          script: |
+            const sha = process.env.UPSTREAM_SHA;
+            const { owner, repo } = context.repo;
+            let seen = false;
+            const issues = await github.rest.issues.listForRepo({
+              owner, repo, state: 'open', labels: 'upstream-sync', per_page: 5,
+            });
+            for (const issue of issues.data) {
+              const texts = [issue.body || ''];
+              const comments = await github.rest.issues.listComments({
+                owner, repo, issue_number: issue.number, per_page: 100,
+              });
+              for (const c of comments.data) texts.push(c.body || '');
+              if (texts.some((t) => t.includes(sha))) { seen = true; break; }
+            }
+            core.setOutput('duplicate', seen ? 'true' : 'false');
+            core.info(`upstream ${sha} 已失败过：${seen}`);
+
+      - name: Note skipped retry
+        if: steps.dup.outputs.duplicate == 'true'
+        run: |
+          {
+            echo "### 跳过合并重试"
+            echo ""
+            echo "上游 \`${UPSTREAM_REPO}@${{ steps.fetch.outputs.upstream_sha }}\` 之前已合并失败，"
+            echo "且上游没有新提交，本次不再重试。请先处理已有 Issue，或等上游产生新的提交。"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Merge upstream
         id: merge
+        if: steps.dup.outputs.duplicate != 'true'
         shell: bash
         run: |
           set -o pipefail
@@ -139,7 +180,7 @@ jobs:
   notify-merge:
     name: Mail merge result
     needs: sync
-    if: always() && (needs.sync.result == 'failure' || needs.sync.outputs.merged == 'false' || needs.sync.outputs.changed == 'true')
+    if: always() && needs.sync.outputs.duplicate != 'true' && (needs.sync.result == 'failure' || needs.sync.outputs.merged == 'false' || needs.sync.outputs.changed == 'true')
     runs-on: ubuntu-latest
     env:
       MAIL_SERVER: ${{ secrets.MAIL_SERVER }}
