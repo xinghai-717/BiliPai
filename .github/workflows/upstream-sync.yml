@@ -1,7 +1,12 @@
 name: Upstream Sync
 
-# 每次上游（原仓库）有新提交时，自动拉取并尝试合并到本分支，再编译验证；
-# 合并成功/失败、编译成功/失败都会发邮件（需配置 MAIL_* secrets），合并冲突另建 Issue。
+# 上游有新提交时自动合并到本分支并编译验证。
+# 规则：
+#   1. 上游没有新提交 → 本次运行判定为成功，不编译、不发信。
+#   2. 有更新且合并成功 → 发「合并成功」邮件，进入编译。
+#   3. 有更新但冲突 → 建/评论 Issue（标签 upstream-sync），发「合并失败」邮件，判失败。
+#   4. 之后只要该冲突 Issue 未关闭 → 跳过合并，直接判失败，不重复发信。
+# 邮件需要配置 MAIL_* secrets，未配置时发信步骤自动跳过。
 on:
   schedule:
     # 每 2 小时检查一次上游更新
@@ -35,9 +40,9 @@ jobs:
     outputs:
       merged: ${{ steps.merge.outputs.merged }}
       changed: ${{ steps.merge.outputs.changed }}
+      blocked: ${{ steps.merge.outputs.blocked }}
       upstream_sha: ${{ steps.fetch.outputs.upstream_sha }}
       conflicted: ${{ steps.merge.outputs.conflicted }}
-      duplicate: ${{ steps.dup.outputs.duplicate }}
     steps:
       - name: Checkout target branch
         uses: actions/checkout@v4
@@ -58,58 +63,65 @@ jobs:
           echo "upstream_sha=${UPSTREAM_SHA}" >> "$GITHUB_OUTPUT"
           echo "上游最新提交：${UPSTREAM_SHA}"
 
-      # 同一个上游提交如果已经合并失败过（Issue 里留了记录），就不再重试，
-      # 避免上游未变化时每隔 2 小时重复失败、重复发信；等上游有新提交或人工处理后自然恢复。
-      - name: Detect repeated failure for same upstream commit
-        id: dup
+      # 只要还有未解决的上游冲突 Issue（标题含「合并失败/合并冲突」），
+      # 本次就不再尝试合并，直接判定失败；关闭 Issue 后自动恢复。
+      - name: Check blocking conflict issue
+        id: gate
         uses: actions/github-script@v7
-        env:
-          UPSTREAM_SHA: ${{ steps.fetch.outputs.upstream_sha }}
         with:
           script: |
-            const sha = process.env.UPSTREAM_SHA;
             const { owner, repo } = context.repo;
-            let seen = false;
             const issues = await github.rest.issues.listForRepo({
-              owner, repo, state: 'open', labels: 'upstream-sync', per_page: 5,
+              owner, repo, state: 'open', labels: 'upstream-sync', per_page: 50,
             });
-            for (const issue of issues.data) {
-              const texts = [issue.body || ''];
-              const comments = await github.rest.issues.listComments({
-                owner, repo, issue_number: issue.number, per_page: 100,
-              });
-              for (const c of comments.data) texts.push(c.body || '');
-              if (texts.some((t) => t.includes(sha))) { seen = true; break; }
+            const conflict = issues.data.find(
+              (i) => !i.pull_request && /合并失败|合并冲突/.test(i.title || ''),
+            );
+            core.setOutput('blocked', conflict ? 'true' : 'false');
+            if (conflict) {
+              core.setOutput('issue_number', String(conflict.number));
+              core.info(`存在未解决的上游冲突 Issue #${conflict.number}，跳过合并`);
             }
-            core.setOutput('duplicate', seen ? 'true' : 'false');
-            core.info(`upstream ${sha} 已失败过：${seen}`);
-
-      - name: Note skipped retry
-        if: steps.dup.outputs.duplicate == 'true'
-        run: |
-          {
-            echo "### 跳过合并重试"
-            echo ""
-            echo "上游 \`${UPSTREAM_REPO}@${{ steps.fetch.outputs.upstream_sha }}\` 之前已合并失败，"
-            echo "且上游没有新提交，本次不再重试。请先处理已有 Issue，或等上游产生新的提交。"
-          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Merge upstream
         id: merge
-        if: steps.dup.outputs.duplicate != 'true'
         shell: bash
+        env:
+          BLOCKED: ${{ steps.gate.outputs.blocked }}
+          BLOCKING_ISSUE: ${{ steps.gate.outputs.issue_number }}
         run: |
           set -o pipefail
           BEFORE="$(git rev-parse HEAD)"
           UPSTREAM_SHA="$(git rev-parse "upstream/${UPSTREAM_BRANCH}")"
-          echo "upstream_sha=${UPSTREAM_SHA}" >> "$GITHUB_OUTPUT"
+
+          if [ "${BLOCKED}" = "true" ]; then
+            echo "blocked=true" >> "$GITHUB_OUTPUT"
+            echo "merged=false" >> "$GITHUB_OUTPUT"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### 已跳过合并（判定失败）"
+              echo ""
+              echo "存在未解决的上游冲突 Issue #${BLOCKING_ISSUE}，本次不再尝试合并，合并与编译均不执行。"
+              echo "处理完冲突并关闭该 Issue 后自动恢复。"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          echo "blocked=false" >> "$GITHUB_OUTPUT"
           if git merge --no-edit --no-gpg-sign "upstream/${UPSTREAM_BRANCH}"; then
             echo "merged=true" >> "$GITHUB_OUTPUT"
             if [ "$(git rev-parse HEAD)" != "${BEFORE}" ]; then
               echo "changed=true" >> "$GITHUB_OUTPUT"
+              echo "### 合并成功" >> "$GITHUB_STEP_SUMMARY"
+              echo "" >> "$GITHUB_STEP_SUMMARY"
+              echo "已合并上游 \`${UPSTREAM_REPO}@${UPSTREAM_SHA}\`，进入编译验证。" >> "$GITHUB_STEP_SUMMARY"
             else
               echo "changed=false" >> "$GITHUB_OUTPUT"
-              echo "上游没有新提交，跳过编译" >> "$GITHUB_STEP_SUMMARY"
+              {
+                echo "### 状态：成功"
+                echo ""
+                echo "上游 \`${UPSTREAM_REPO}@${UPSTREAM_SHA}\` 没有新提交，跳过合并与编译。"
+              } >> "$GITHUB_STEP_SUMMARY"
             fi
           else
             CONFLICTED="$(git diff --name-only --diff-filter=U | tr '\n' ' ')"
@@ -176,11 +188,11 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
-  # 上游有更新时，合并结果单独发一封邮件（无更新不发）。
+  # 合并结果单独发一封邮件：无更新不发；跳过（被冲突 Issue 阻塞）不发，避免每 2 小时刷屏。
   notify-merge:
     name: Mail merge result
     needs: sync
-    if: always() && needs.sync.outputs.duplicate != 'true' && (needs.sync.result == 'failure' || needs.sync.outputs.merged == 'false' || needs.sync.outputs.changed == 'true')
+    if: always() && (needs.sync.result == 'failure' || needs.sync.outputs.merged == 'false' || needs.sync.outputs.changed == 'true')
     runs-on: ubuntu-latest
     env:
       MAIL_SERVER: ${{ secrets.MAIL_SERVER }}
@@ -195,7 +207,10 @@ jobs:
         shell: bash
         run: |
           RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-          if [ "${{ needs.sync.outputs.merged }}" = "false" ]; then
+          if [ "${{ needs.sync.outputs.blocked }}" = "true" ]; then
+            STATE="⏭ 上游合并已跳过（判定失败）"
+            DETAIL="存在未解决的上游冲突 Issue，本次未尝试合并，直接判定为失败。处理完冲突并关闭该 Issue 后自动恢复。"
+          elif [ "${{ needs.sync.outputs.merged }}" = "false" ]; then
             STATE="❌ 上游合并失败"
             DETAIL="上游 ${UPSTREAM_LABEL} 与 ${TARGET_BRANCH} 存在冲突，已自动中止合并。"
             CONFLICT="${{ needs.sync.outputs.conflicted }}"
@@ -219,7 +234,7 @@ jobs:
           echo "EOF" >> "$GITHUB_OUTPUT"
 
       - name: Create issue on merge failure
-        if: needs.sync.outputs.merged == 'false' || needs.sync.result == 'failure'
+        if: needs.sync.outputs.blocked != 'true' && (needs.sync.outputs.merged == 'false' || needs.sync.result == 'failure')
         uses: actions/github-script@v7
         env:
           TITLE: ${{ steps.mail.outputs.state }}
@@ -241,7 +256,7 @@ jobs:
             }
 
       - name: Send mail
-        if: env.MAIL_USERNAME != '' && env.MAIL_PASSWORD != ''
+        if: env.MAIL_USERNAME != '' && env.MAIL_PASSWORD != '' && needs.sync.outputs.blocked != 'true'
         uses: dawidd6/action-send-mail@v3
         with:
           server_address: ${{ secrets.MAIL_SERVER }}
@@ -254,8 +269,9 @@ jobs:
           from: BiliPai Upstream Sync <${{ secrets.MAIL_USERNAME }}>
           body: ${{ steps.mail.outputs.body }}
 
-      - name: Fail job on merge failure
-        if: needs.sync.outputs.merged == 'false' || needs.sync.result == 'failure'
+      # 冲突或流程异常一律判失败；被冲突 Issue 阻塞时同样判失败。
+      - name: Fail job
+        if: needs.sync.outputs.blocked == 'true' || needs.sync.outputs.merged == 'false' || needs.sync.result == 'failure'
         run: |
           echo "::error::${{ steps.mail.outputs.state }}"
           exit 1
