@@ -1,7 +1,7 @@
 name: Upstream Sync
 
 # 每次上游（原仓库）有新提交时，自动拉取并尝试合并到本分支，再编译验证；
-# 合并冲突或编译失败会创建 Issue，并在配置了邮件密钥时发送邮件提醒。
+# 合并成功/失败、编译成功/失败都会发邮件（需配置 MAIL_* secrets），合并冲突另建 Issue。
 on:
   schedule:
     # 每 2 小时检查一次上游更新
@@ -35,8 +35,9 @@ jobs:
     outputs:
       merged: ${{ steps.merge.outputs.merged }}
       changed: ${{ steps.merge.outputs.changed }}
-      upstream_sha: ${{ steps.merge.outputs.upstream_sha }}
+      upstream_sha: ${{ steps.fetch.outputs.upstream_sha }}
       conflicted: ${{ steps.merge.outputs.conflicted }}
+      duplicate: ${{ steps.dup.outputs.duplicate }}
     steps:
       - name: Checkout target branch
         uses: actions/checkout@v4
@@ -45,6 +46,7 @@ jobs:
           fetch-depth: 0
 
       - name: Fetch upstream
+        id: fetch
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -52,10 +54,49 @@ jobs:
           git config tag.gpgsign false
           git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
           git fetch --no-tags upstream "${UPSTREAM_BRANCH}"
-          git rev-parse "upstream/${UPSTREAM_BRANCH}"
+          UPSTREAM_SHA="$(git rev-parse "upstream/${UPSTREAM_BRANCH}")"
+          echo "upstream_sha=${UPSTREAM_SHA}" >> "$GITHUB_OUTPUT"
+          echo "上游最新提交：${UPSTREAM_SHA}"
+
+      # 同一个上游提交如果已经合并失败过（Issue 里留了记录），就不再重试，
+      # 避免上游未变化时每隔 2 小时重复失败、重复发信；等上游有新提交或人工处理后自然恢复。
+      - name: Detect repeated failure for same upstream commit
+        id: dup
+        uses: actions/github-script@v7
+        env:
+          UPSTREAM_SHA: ${{ steps.fetch.outputs.upstream_sha }}
+        with:
+          script: |
+            const sha = process.env.UPSTREAM_SHA;
+            const { owner, repo } = context.repo;
+            let seen = false;
+            const issues = await github.rest.issues.listForRepo({
+              owner, repo, state: 'open', labels: 'upstream-sync', per_page: 5,
+            });
+            for (const issue of issues.data) {
+              const texts = [issue.body || ''];
+              const comments = await github.rest.issues.listComments({
+                owner, repo, issue_number: issue.number, per_page: 100,
+              });
+              for (const c of comments.data) texts.push(c.body || '');
+              if (texts.some((t) => t.includes(sha))) { seen = true; break; }
+            }
+            core.setOutput('duplicate', seen ? 'true' : 'false');
+            core.info(`upstream ${sha} 已失败过：${seen}`);
+
+      - name: Note skipped retry
+        if: steps.dup.outputs.duplicate == 'true'
+        run: |
+          {
+            echo "### 跳过合并重试"
+            echo ""
+            echo "上游 \`${UPSTREAM_REPO}@${{ steps.fetch.outputs.upstream_sha }}\` 之前已合并失败，"
+            echo "且上游没有新提交，本次不再重试。请先处理已有 Issue，或等上游产生新的提交。"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Merge upstream
         id: merge
+        if: steps.dup.outputs.duplicate != 'true'
         shell: bash
         run: |
           set -o pipefail
@@ -135,86 +176,138 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
-  notify:
-    name: Notify failure
-    needs: [sync, build]
-    if: always() && (needs.sync.result == 'failure' || needs.sync.outputs.merged == 'false' || needs.build.result == 'failure')
+  # 上游有更新时，合并结果单独发一封邮件（无更新不发）。
+  notify-merge:
+    name: Mail merge result
+    needs: sync
+    if: always() && needs.sync.outputs.duplicate != 'true' && (needs.sync.result == 'failure' || needs.sync.outputs.merged == 'false' || needs.sync.outputs.changed == 'true')
     runs-on: ubuntu-latest
     env:
+      MAIL_SERVER: ${{ secrets.MAIL_SERVER }}
+      MAIL_PORT: ${{ secrets.MAIL_PORT }}
       MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
       MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
+      MAIL_TO: ${{ secrets.MAIL_TO }}
+      UPSTREAM_LABEL: jay3-yy/BiliPai@${{ needs.sync.outputs.upstream_sha }}
     steps:
-      - name: Collect failure reason
-        id: reason
+      - name: 生成邮件内容
+        id: mail
         shell: bash
         run: |
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           if [ "${{ needs.sync.outputs.merged }}" = "false" ]; then
-            echo "title=上游合并失败" >> "$GITHUB_OUTPUT"
-            echo "detail=上游 ${UPSTREAM_LABEL} 与 ${{ env.TARGET_BRANCH }} 合并存在冲突：${{ needs.sync.outputs.conflicted }}" >> "$GITHUB_OUTPUT"
-          elif [ "${{ needs.build.result }}" = "failure" ]; then
-            echo "title=上游合并后编译失败" >> "$GITHUB_OUTPUT"
-            echo "detail=已成功合并上游 ${UPSTREAM_LABEL}，但 assembleDebug 编译失败。" >> "$GITHUB_OUTPUT"
+            STATE="❌ 上游合并失败"
+            DETAIL="上游 ${UPSTREAM_LABEL} 与 ${TARGET_BRANCH} 存在冲突，已自动中止合并。"
+            CONFLICT="${{ needs.sync.outputs.conflicted }}"
+            if [ -n "$CONFLICT" ]; then DETAIL="${DETAIL}"$'\n'"冲突文件：${CONFLICT}"; fi
+          elif [ "${{ needs.sync.result }}" = "failure" ]; then
+            STATE="❌ 上游同步流程失败"
+            DETAIL="上游 ${UPSTREAM_LABEL} 同步流程未正常完成（可能是合并提交推送失败），请查看运行记录。"
           else
-            echo "title=上游同步流程失败" >> "$GITHUB_OUTPUT"
-            echo "detail=上游 ${UPSTREAM_LABEL} 同步流程未正常完成（可能是合并提交推送失败），请查看运行记录。" >> "$GITHUB_OUTPUT"
+            STATE="✅ 上游合并成功"
+            DETAIL="已把上游 ${UPSTREAM_LABEL} 合并进 ${TARGET_BRANCH}，合并后开始编译验证。"
           fi
-        env:
-          UPSTREAM_LABEL: ${{ env.UPSTREAM_REPO }}@${{ needs.sync.outputs.upstream_sha }}
+          echo "state=${STATE}" >> "$GITHUB_OUTPUT"
+          {
+            echo "${DETAIL}"
+            echo ""
+            echo "目标分支：${TARGET_BRANCH}"
+            echo "运行记录：${RUN_URL}"
+          } > body.txt
+          echo "body<<EOF" >> "$GITHUB_OUTPUT"
+          cat body.txt >> "$GITHUB_OUTPUT"
+          echo "EOF" >> "$GITHUB_OUTPUT"
 
-      - name: Create issue
+      - name: Create issue on merge failure
+        if: needs.sync.outputs.merged == 'false' || needs.sync.result == 'failure'
         uses: actions/github-script@v7
         env:
-          TITLE: ${{ steps.reason.outputs.title }}
-          DETAIL: ${{ steps.reason.outputs.detail }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TITLE: ${{ steps.mail.outputs.state }}
+          BODY: ${{ steps.mail.outputs.body }}
         with:
           script: |
-            const title = `[上游同步] ${process.env.TITLE}`;
-            const body = [
-              process.env.DETAIL,
-              '',
-              `- 运行记录：${process.env.RUN_URL}`,
-              `- 目标分支：\`${{ env.TARGET_BRANCH }}\``,
-              '',
-              '处理建议：本地执行 `git fetch https://github.com/jay3-yy/BiliPai.git main` 后手动解决冲突并推送。',
-            ].join('\n');
+            const title = `[上游同步] ${process.env.TITLE.replace(/^[^\s]+\s/, '')}`;
             const open = await github.rest.issues.listForRepo({
               owner: context.repo.owner, repo: context.repo.repo, state: 'open', labels: 'upstream-sync',
             });
             if (open.data.length > 0) {
               await github.rest.issues.createComment({
-                owner: context.repo.owner, repo: context.repo.repo, issue_number: open.data[0].number, body,
+                owner: context.repo.owner, repo: context.repo.repo, issue_number: open.data[0].number, body: process.env.BODY,
               });
             } else {
               await github.rest.issues.create({
-                owner: context.repo.owner, repo: context.repo.repo, title, body, labels: ['upstream-sync'],
+                owner: context.repo.owner, repo: context.repo.repo, title, body: process.env.BODY, labels: ['upstream-sync'],
               });
             }
 
-      # 需要先在仓库 Secrets 中配置 MAIL_* 才能收到邮件；
-      # 未配置时依赖 GitHub 自带的 workflow 失败通知邮件。
       - name: Send mail
         if: env.MAIL_USERNAME != '' && env.MAIL_PASSWORD != ''
-        env:
-          MAIL_SERVER: ${{ secrets.MAIL_SERVER }}
-          MAIL_PORT: ${{ secrets.MAIL_PORT }}
-          MAIL_TO: ${{ secrets.MAIL_TO }}
         uses: dawidd6/action-send-mail@v3
         with:
           server_address: ${{ secrets.MAIL_SERVER }}
           server_port: ${{ secrets.MAIL_PORT }}
-          secure: true
+          secure: ${{ secrets.MAIL_PORT == '465' }}
           username: ${{ secrets.MAIL_USERNAME }}
           password: ${{ secrets.MAIL_PASSWORD }}
-          subject: "[BiliPai] ${{ steps.reason.outputs.title }}"
+          subject: "[BiliPai] ${{ steps.mail.outputs.state }}"
           to: ${{ secrets.MAIL_TO }}
-          from: BiliPai Upstream Sync
-          body: |
-            ${{ steps.reason.outputs.detail }}
+          from: BiliPai Upstream Sync <${{ secrets.MAIL_USERNAME }}>
+          body: ${{ steps.mail.outputs.body }}
 
-            运行记录：${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-
-      - name: Fail job
+      - name: Fail job on merge failure
+        if: needs.sync.outputs.merged == 'false' || needs.sync.result == 'failure'
         run: |
-          echo "::error::${{ steps.reason.outputs.title }}"
+          echo "::error::${{ steps.mail.outputs.state }}"
           exit 1
+
+  # 合并后有编译时，编译结果单独发一封邮件（编译被跳过不发）。
+  notify-build:
+    name: Mail build result
+    needs: [sync, build]
+    if: always() && (needs.build.result == 'success' || needs.build.result == 'failure')
+    runs-on: ubuntu-latest
+    env:
+      MAIL_SERVER: ${{ secrets.MAIL_SERVER }}
+      MAIL_PORT: ${{ secrets.MAIL_PORT }}
+      MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
+      MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
+      MAIL_TO: ${{ secrets.MAIL_TO }}
+      UPSTREAM_LABEL: jay3-yy/BiliPai@${{ needs.sync.outputs.upstream_sha }}
+    steps:
+      - name: 生成邮件内容
+        id: mail
+        shell: bash
+        run: |
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          if [ "${{ needs.build.result }}" = "success" ]; then
+            STATE="✅ 合并后编译成功"
+            DETAIL="上游 ${UPSTREAM_LABEL} 合并后 assembleDebug 通过，debug APK 已作为构建产物上传。"
+          else
+            STATE="❌ 合并后编译失败"
+            DETAIL="上游 ${UPSTREAM_LABEL} 已成功合并，但 assembleDebug 编译失败，需要人工介入。"
+          fi
+          echo "state=${STATE}" >> "$GITHUB_OUTPUT"
+          {
+            echo "${DETAIL}"
+            echo ""
+            echo "目标分支：${TARGET_BRANCH}"
+            echo "产物名称：BiliPai-debug-${{ github.run_number }}"
+            echo "运行记录：${RUN_URL}"
+          } > body.txt
+          echo "body<<EOF" >> "$GITHUB_OUTPUT"
+          cat body.txt >> "$GITHUB_OUTPUT"
+          echo "EOF" >> "$GITHUB_OUTPUT"
+
+      - name: Send mail
+        if: env.MAIL_USERNAME != '' && env.MAIL_PASSWORD != ''
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: ${{ secrets.MAIL_SERVER }}
+          server_port: ${{ secrets.MAIL_PORT }}
+          secure: ${{ secrets.MAIL_PORT == '465' }}
+          username: ${{ secrets.MAIL_USERNAME }}
+          password: ${{ secrets.MAIL_PASSWORD }}
+          subject: "[BiliPai] ${{ steps.mail.outputs.state }}"
+          to: ${{ secrets.MAIL_TO }}
+          from: BiliPai Upstream Sync <${{ secrets.MAIL_USERNAME }}>
+          body: ${{ steps.mail.outputs.body }}
