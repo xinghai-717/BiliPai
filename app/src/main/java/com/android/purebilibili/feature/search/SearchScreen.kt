@@ -33,7 +33,7 @@ import com.android.purebilibili.core.ui.components.AppSurface
 import com.android.purebilibili.core.ui.components.AppText
 import com.android.purebilibili.core.ui.components.AppTextButton
 import com.android.purebilibili.core.ui.components.KeepScrollableTabSelectionVisible
-import com.android.purebilibili.core.ui.components.liquidDockViewport
+import com.android.purebilibili.core.ui.components.liquidDockScrollViewport
 import com.android.purebilibili.navigation.animatePagerSelection
 import com.android.purebilibili.core.util.BilibiliNavigationTarget
 import com.android.purebilibili.data.model.response.MatchContestInfo
@@ -227,6 +227,9 @@ internal const val SEARCH_INPUT_LINE_HEIGHT_SP = 20
 
 /** Total vertical padding around the search controls. */
 internal const val SEARCH_TOP_BAR_VERTICAL_PADDING_DP = 4
+
+internal fun resolveSearchTopBarVerticalPaddingDp(liquidGlassEnabled: Boolean, showResults: Boolean): Int =
+    if (liquidGlassEnabled && showResults) 0 else SEARCH_TOP_BAR_VERTICAL_PADDING_DP
 
 internal fun resolveSearchTopBarRowMinHeightDp(
     inputHeightDp: Int,
@@ -676,6 +679,8 @@ fun SearchScreen(
     val windowSizeClass = LocalWindowSizeClass.current
     val startupSettled by com.android.purebilibili.core.ui.animation.LocalAppNavigationEntranceReady.current
     var searchFieldFocused by remember { mutableStateOf(false) }
+    // 搜索输入框的窗口坐标：联想框以它为锚点走同窗玻璃菜单宿主。
+    var searchInputBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     var retainSearchImeAfterClear by remember { mutableStateOf(false) }
     var searchQueryClearedAtElapsedMs by remember { mutableLongStateOf(-1L) }
     // Startup autofocus is one-shot; returning from results owns its explicit edit-context restore.
@@ -735,8 +740,6 @@ fun SearchScreen(
     val density = LocalDensity.current
     val statusBarHeight = WindowInsets.statusBars.getTop(density).let { with(density) { it.toDp() } }
     val inputHeightDp = rememberSearchInputHeightDp(searchChromeSpec.inputHeightDp)
-    val topBarHeight = resolveSearchTopBarRowMinHeightDp(inputHeightDp).dp
-    val contentTopPadding = statusBarHeight + topBarHeight
 
     //  读取动画设置开关
     val context = LocalContext.current
@@ -780,6 +783,9 @@ fun SearchScreen(
     val effectiveLiquidGlassEnabled = rememberAppChromeLiquidGlassEnabled(
         androidNativeEnabled = androidNativeLiquidGlassEnabled,
     )
+    val topBarVerticalPaddingDp = resolveSearchTopBarVerticalPaddingDp(effectiveLiquidGlassEnabled, state.showResults)
+    val topBarHeight = resolveSearchTopBarRowMinHeightDp(inputHeightDp, topBarVerticalPaddingDp).dp
+    val contentTopPadding = statusBarHeight + topBarHeight
     val headerBlurEnabled = appThemeConfig.headerBlurEnabled
     val progressiveTopBlurEnabled = appThemeConfig.progressiveTopBlurEnabled
     val bottomBarBlurEnabled = appThemeConfig.bottomBarBlurEnabled
@@ -1092,10 +1098,6 @@ fun SearchScreen(
             retainSearchImeAfterClear = true
             searchQueryClearedAtElapsedMs = android.os.SystemClock.elapsedRealtime()
         }
-        if (viewModel.uiState.value.showResults && query != viewModel.uiState.value.query) {
-            pendingLandingFocusRestore = searchFieldFocused
-            viewModel.exitResultsToLanding()
-        }
         viewModel.onQueryChange(query)
     }
     val latestUpdateSearchQuery by rememberUpdatedState(updateSearchQuery)
@@ -1106,9 +1108,8 @@ fun SearchScreen(
     }
     // Clear is an edit action, including when invoked from an unfocused result field.
     val clearSearchQuery = {
-        pendingLandingFocusRestore = true
+        retainSearchImeAfterClear = true
         searchQueryClearedAtElapsedMs = android.os.SystemClock.elapsedRealtime()
-        if (state.showResults) viewModel.exitResultsToLanding()
         searchInputState.setTextAndPlaceCursorAtEnd("")
         updateSearchQuery("")
     }
@@ -1299,6 +1300,7 @@ fun SearchScreen(
             }
         },
         isScrollInProgressProvider = { isSearchResultsScrolling },
+        onInputBoundsChanged = { bounds -> searchInputBounds = bounds },
     )
     // One BasicTextField moves between the results scaffold and the landing overlay.
     // Call sites pass the same edit state, placement, trailing actions, and callbacks so
@@ -1331,7 +1333,9 @@ fun SearchScreen(
                 liquidGlassEnabled = placement.liquidGlassEnabled,
                 miuixBackdrop = placement.miuixBackdrop,
                 includeStatusBarPadding = placement.includeStatusBarPadding,
+                verticalPaddingDp = placement.verticalPaddingDp,
                 trailingActions = trailingActions,
+                onInputBoundsChanged = callbacks.onInputBoundsChanged,
                 modifier = placement.modifier,
             )
         }
@@ -1351,16 +1355,26 @@ fun SearchScreen(
     }
 
     val searchSnackbarHostState = remember { androidx.compose.material3.SnackbarHostState() }
-    LaunchedEffect(viewModel) {
+    val bulletinController = com.android.purebilibili.core.ui.components.LocalAppBulletinController.current
+    LaunchedEffect(viewModel, bulletinController) {
         viewModel.watchLaterAddedEvents.collect {
-            searchSnackbarHostState.currentSnackbarData?.dismiss()
-            val result = searchSnackbarHostState.showSnackbar(
-                message = "已添加到稍后再看",
-                actionLabel = "去查看".takeIf { onWatchLaterClick != null },
-                duration = androidx.compose.material3.SnackbarDuration.Short,
-            )
-            if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) {
-                onWatchLaterClick?.invoke()
+            if (bulletinController != null) {
+                bulletinController.show(
+                    message = "已添加到稍后再看",
+                    tone = com.android.purebilibili.core.ui.components.AppBulletinTone.Success,
+                    actionLabel = "去查看".takeIf { onWatchLaterClick != null },
+                    onAction = onWatchLaterClick,
+                )
+            } else {
+                searchSnackbarHostState.currentSnackbarData?.dismiss()
+                val result = searchSnackbarHostState.showSnackbar(
+                    message = "已添加到稍后再看",
+                    actionLabel = "去查看".takeIf { onWatchLaterClick != null },
+                    duration = androidx.compose.material3.SnackbarDuration.Short,
+                )
+                if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                    onWatchLaterClick?.invoke()
+                }
             }
         }
     }
@@ -1369,10 +1383,12 @@ fun SearchScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         containerColor = Color.Transparent,
         snackbarHost = {
-            com.android.purebilibili.core.ui.components.AppSnackbarHost(
-                hostState = searchSnackbarHostState,
-                modifier = Modifier.padding(bottom = resultBottomPadding),
-            )
+            if (bulletinController == null) {
+                com.android.purebilibili.core.ui.components.AppSnackbarHost(
+                    hostState = searchSnackbarHostState,
+                    modifier = Modifier.padding(bottom = resultBottomPadding),
+                )
+            }
         },
         //  移除 bottomBar，搜索栏现在位于顶部 Box 中
     ) { padding ->
@@ -1501,6 +1517,7 @@ fun SearchScreen(
                                                     liquidGlassEnabled = effectiveLiquidGlassEnabled,
                                                     miuixBackdrop = topControlBackdrop,
                                                     includeStatusBarPadding = false,
+                                                    verticalPaddingDp = topBarVerticalPaddingDp,
                                                     // 返回、输入框和筛选共用前景层，拖拽越过行高时绘制在分类 dock 上方。
                                                     // 只调整兄弟节点绘制顺序，玻璃、MD3 与 Miuix 均保留原有布局和触摸区域。
                                                     modifier = Modifier.zIndex(1f),
@@ -1846,6 +1863,7 @@ fun SearchScreen(
                     liquidGlassEnabled = effectiveLiquidGlassEnabled,
                     miuixBackdrop = searchChromeBackdrop,
                     includeStatusBarPadding = true,
+                    verticalPaddingDp = topBarVerticalPaddingDp,
                     modifier = Modifier
                         .then(
                             if (!immersiveSearchChrome && shouldUseSearchTopBarBlur) {
@@ -1876,6 +1894,14 @@ fun SearchScreen(
 
             AppLiquidGlassBackToTopButton(
                 visible = backToTopButtonEnabled && shouldShowBackToTop,
+                statusBarCanScroll = {
+                    state.showResults && !searchPagerState.isScrollInProgress &&
+                        if (state.searchType == SearchType.VIDEO || state.searchType == SearchType.ALL) {
+                            resultGridState.canScrollBackward
+                        } else {
+                            resultListState.canScrollBackward
+                        }
+                },
                 onClick = {
                     scope.launch {
                         animateSearchHeaderOffsetTo(0f)
@@ -1897,6 +1923,7 @@ fun SearchScreen(
 
             SearchSuggestionsHost(
                 source = searchState,
+                enabled = searchFieldFocused,
                 onSuggestionClick = submitSearch,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1904,6 +1931,13 @@ fun SearchScreen(
                     .padding(horizontal = searchLayoutPolicy.resultHorizontalPaddingDp.dp)
                     .align(Alignment.TopCenter)
                     .responsiveContentWidth(),
+                // 联想框跟随搜索页的 OTHER_COMPONENTS 场景；backdrop 未就绪时自动回退实色。
+                glassEnabled = effectiveLiquidGlassEnabled,
+                backdrop = searchChromeBackdrop,
+                tuning = com.android.purebilibili.feature.home.components.LocalLiquidGlassRenderConfig.current.tuning,
+                darkTheme = com.android.purebilibili.core.ui.isAppInDarkTheme(),
+                anchorBounds = searchInputBounds,
+                onDismiss = { viewModel.dismissSuggestions() },
             )
         }
     }
@@ -1922,6 +1956,7 @@ private class SearchTopBarPlacement(
     val liquidGlassEnabled: Boolean,
     val miuixBackdrop: MiuixBackdrop?,
     val includeStatusBarPadding: Boolean,
+    val verticalPaddingDp: Int,
     val modifier: Modifier,
 )
 
@@ -1933,6 +1968,7 @@ private class SearchTopBarCallbacks(
     val onEntryMotionFinished: (Int) -> Unit,
     val onExitMotionFinished: (Int) -> Unit,
     val isScrollInProgressProvider: () -> Boolean,
+    val onInputBoundsChanged: (androidx.compose.ui.geometry.Rect) -> Unit,
 )
 
 // 气泡化历史记录：中性 InputChip（AppInputChip），视觉跟随主题层。
@@ -2300,8 +2336,17 @@ private fun SearchResultTypeTabRow(
                 }
             },
             modifier = if (useScrollableRail) {
-                Modifier.liquidDockViewport(
+                val horizontalBloom = com.android.purebilibili.feature.home.components
+                    .resolveFloatingDockCaptureInsets(
+                        shellHeightDp = AppChromeSizeTokens.BottomBarMatchedSegmentedControlHeightDp.toFloat(),
+                        requestedIndicatorHeightDp = AppChromeSizeTokens.BottomBarMatchedSegmentedIndicatorHeightDp.toFloat(),
+                        indicatorWidthDp = itemWidth.value,
+                        geometryMode = com.android.purebilibili.feature.home.components.FloatingBottomBarGeometryMode.Segmented,
+                    ).horizontalDp.dp
+                Modifier.liquidDockScrollViewport(
+                    scrollState = scrollState,
                     verticalOverflow = AppChromeSizeTokens.MinimumTouchTarget,
+                    horizontalBloomOverflow = horizontalBloom,
                     allowNativeOverflow = true,
                 )
             } else {

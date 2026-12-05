@@ -2,6 +2,8 @@
 
 package com.android.purebilibili.feature.settings
 
+import com.android.purebilibili.app.StatusBarScrollableContent
+
 import com.android.purebilibili.core.theme.SeedPaletteStyle
 import com.android.purebilibili.core.theme.SeedPresetColors
 import com.android.purebilibili.core.theme.SeedPresetColorNames
@@ -316,6 +318,7 @@ fun AppearanceSettingsContent(
         }
     }
     val listState = rememberLazyListState()
+    StatusBarScrollableContent(listState)
     val focusRequest by SettingsSearchFocusController.request.collectAsStateWithLifecycle()
     // Animation Trigger
     val displayModeTint = rememberAdaptiveSemanticIconTint(AppContentColors.accent())
@@ -1426,17 +1429,22 @@ fun AppearanceSettingsContent(
                         AppPreferenceDivider()
 
                         SettingsItemAnchor("appearance.app_ui_scale_preset") {
+                            val useFineTuning = state.appDpiOverridePercent > 0
                             SettingsSingleChoicePreference(
                                 icon = rememberSettingsSemanticIcon(SettingsIconRole.DISPLAY_SCALE),
                                 title = context.getString(R.string.appearance_setting_ui_scale_title),
-                                subtitle = context.getString(R.string.appearance_ui_scale_summary),
+                                subtitle = if (useFineTuning) {
+                                    context.getString(R.string.appearance_ui_scale_fine_tuning_active)
+                                } else {
+                                    context.getString(R.string.appearance_ui_scale_summary)
+                                },
                                 options = resolveAppUiScaleSegmentOptions().map { it.copy(label = context.getString(when (it.value) {
                                     AppUiScalePreset.COMPACT -> R.string.appearance_ui_scale_compact
                                     AppUiScalePreset.STANDARD -> R.string.appearance_ui_scale_standard
                                     AppUiScalePreset.COMFORTABLE -> R.string.appearance_ui_scale_comfortable
                                     AppUiScalePreset.LARGE -> R.string.appearance_ui_scale_large
                                 })) },
-                                selectedValue = state.appUiScalePreset,
+                                selectedValue = state.appUiScalePreset.takeUnless { useFineTuning },
                                 optionLeading = { value -> SettingsOptionPreviewThumb(SettingsOptionPreview.Density(value.densityMultiplier)) },
                                 onSelectionChange = { preset ->
                                     viewModel.setAppUiScalePreset(preset)
@@ -2068,6 +2076,8 @@ fun AppearanceSettingsContent(
                 AppPreferenceGroup(segment = AppPreferenceGroupSegment.LAST) {
                     com.android.purebilibili.feature.settings.RecommendRetentionPreference()
                     AppPreferenceDivider(modifier = Modifier.padding(start = 16.dp))
+                    com.android.purebilibili.feature.settings.HomeBackgroundAutoRefreshPreference()
+                    AppPreferenceDivider(modifier = Modifier.padding(start = 16.dp))
                     SettingsItemAnchor("appearance.home_refresh_count") {
                         AppSliderDialogPreference(
                             icon = rememberSettingsSemanticIcon(SettingsIconRole.REFRESH_COUNT),
@@ -2101,6 +2111,20 @@ fun AppearanceSettingsContent(
                                 }
                             },
                             iconTint = AppContentColors.secondaryText()
+                        )
+                    }
+
+                    AppPreferenceDivider(modifier = Modifier.padding(start = 16.dp))
+                    SettingsItemAnchor("appearance.refresh_locator_button_visible") {
+                        AppSwitchPreference(
+                            icon = rememberSettingsSemanticIcon(SettingsIconRole.REFRESH_LOCATOR_BUTTON),
+                            title = settingItemTitle("appearance.refresh_locator_button_visible", context),
+                            subtitle = context.getString(R.string.appearance_refresh_locator_button_description),
+                            checked = homeConfiguration.refreshLocatorButtonVisible,
+                            onCheckedChange = { visible ->
+                                scope.launch { SettingsManager.setRefreshLocatorButtonVisible(context, visible) }
+                            },
+                            iconTint = AppContentColors.secondaryText(),
                         )
                     }
 
@@ -3087,7 +3111,7 @@ private fun resolveDpiOverrideSubtitle(
     val modeLabel = if (currentOverridePercent > 0) {
         context.getString(R.string.appearance_display_scale_current, currentOverridePercent)
     } else {
-        context.getString(R.string.appearance_display_scale_follow_system)
+        context.getString(R.string.appearance_display_scale_use_preset)
     }
     return context.getString(
         R.string.appearance_display_metrics_system,

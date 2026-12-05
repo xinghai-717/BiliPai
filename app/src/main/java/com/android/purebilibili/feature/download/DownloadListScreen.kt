@@ -1,5 +1,6 @@
 package com.android.purebilibili.feature.download
 
+import com.android.purebilibili.app.StatusBarScrollableContent
 import com.android.purebilibili.core.util.responsiveContentWidth
 
 import com.android.purebilibili.core.ui.components.AppTextButton as TextButton
@@ -88,6 +89,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.android.purebilibili.core.ui.AppShapes
 import com.android.purebilibili.core.ui.ContainerLevel
 import com.android.purebilibili.core.ui.components.AppSurface
+import com.android.purebilibili.core.ui.components.LocalAppTopBarIconBackdrop
 import com.android.purebilibili.core.util.FormatUtils
 import com.android.purebilibili.navigation3.BiliPaiNavKey
 import com.android.purebilibili.navigation3.LocalNavigationControlMotionGroup
@@ -116,6 +118,7 @@ fun DownloadListScreen(
     val downloadHaptic = com.android.purebilibili.core.util.rememberVisibleHapticFeedback(com.android.purebilibili.core.ui.AppHapticScene.REFRESH)
     val listLayout = rememberVideoListLayoutControl(defaultSingleColumn = true)
     val gridState = rememberLazyGridState()
+    StatusBarScrollableContent(gridState, enabled = deletingTaskId == null)
     val tasks by DownloadManager.tasks.collectAsStateWithLifecycle()
     val downloadsInitialized by DownloadManager.isInitialized.collectAsStateWithLifecycle()
     var isNetworkAvailable by remember(context) { mutableStateOf(NetworkUtils.isNetworkAvailable(context)) }
@@ -419,7 +422,7 @@ fun DownloadListScreen(
                             } else {
                                 allTaskList.count {
                                     it.isComplete &&
-                                        it.exportedFileUri.isNullOrBlank() &&
+                                        !it.hasCompleteExport &&
                                         !it.filePath.isNullOrBlank()
                                 }
                             }
@@ -687,6 +690,7 @@ fun DownloadListScreen(
                             onQueryChange = { searchQuery = it },
                             placeholder = "搜索标题、合集、UP 主、BV 号或画质",
                             modifier = Modifier.fillMaxWidth(),
+                            backdrop = LocalAppTopBarIconBackdrop.current,
                             isScrollInProgressProvider = { gridState.isScrollInProgress },
                         )
                         com.android.purebilibili.core.ui.components.AppLazyRow(
@@ -978,11 +982,13 @@ fun DownloadListScreen(
                                     publishGlobalDissolveState = false,
                                     keepInvisibleAfterDissolve = true,
                                 ) {
-                                    val playableOffline = remember(task.filePath, task.status) {
-                                        isDownloadTaskPlayableOffline(task)
+                                    val playableOffline by produceState<Boolean?>(
+                                        null, task.filePath, task.localAudioTrackPath, task.status,
+                                    ) {
+                                        value = withContext(Dispatchers.IO) { isDownloadTaskPlayableOffline(task) }
                                     }
                                     val playbackTarget = if (!selectionMode && !isDissolving) {
-                                        resolveDownloadTaskClickTarget(task, isNetworkAvailable, playableOffline)
+                                        playableOffline?.let { resolveDownloadTaskClickTarget(task, isNetworkAvailable, it) }
                                     } else null
                                     val navigationTarget = when (playbackTarget) {
                                         DownloadTaskClickTarget.OfflinePlayer -> BiliPaiNavKey.OfflineVideoPlayer(task.id)
@@ -1016,9 +1022,13 @@ fun DownloadListScreen(
                                                     }
                                                 } else {
                                                     // 文件可能在列表显示后被清理，点击时按实际可用性决定去哪。
-                                                    val currentTarget = resolveDownloadTaskClickTarget(task, isNetworkAvailable)
-                                                    if (currentTarget == playbackTarget) playback.onClick()
-                                                    else openPlayback(currentTarget)
+                                                    actionScope.launch {
+                                                        val currentTarget = withContext(Dispatchers.IO) {
+                                                            resolveDownloadTaskClickTarget(task, isNetworkAvailable)
+                                                        }
+                                                        if (currentTarget == playbackTarget) playback.onClick()
+                                                        else openPlayback(currentTarget)
+                                                    }
                                                 }
                                             },
                                             onPauseResume = { handlePauseResumeTask(task) },
@@ -1066,7 +1076,7 @@ fun DownloadListScreen(
                                             selectionMode = selectionMode,
                                             selected = task.id in selectedCompletedIds,
                                             selectionEnabled = !deletingBatch && task.id in completedTaskIds,
-                                            offlinePlayable = playableOffline,
+                                            offlinePlayable = playableOffline != false,
                                             speedBytesPerSecond = if (task.status == DownloadStatus.DOWNLOADING) {
                                                 downloadSpeedsByTask[task.id] ?: 0L
                                             } else {
@@ -1222,7 +1232,7 @@ fun DownloadListScreen(
                         allTaskList.count { it.isComplete }
                     }
                     val exportedCompletedCount = remember(allTaskList) {
-                        allTaskList.count { it.isComplete && !it.exportedFileUri.isNullOrBlank() }
+                        allTaskList.count { it.isComplete && it.hasCompleteExport }
                     }
                     val videoStorageBytes = (totalStorageBytes - audioStorageBytes).coerceAtLeast(0L)
                     val storageSummary = buildString {
@@ -1530,10 +1540,10 @@ fun DownloadListScreen(
                         color = AppContentColors.secondaryText(),
                     )
                     AppText(
-                        text = if (!detailTask.exportedFileUri.isNullOrBlank()) {
-                            "外置导出：已同步（字幕 ${detailTask.exportedSubtitleUris.size} 轨）"
-                        } else {
-                            "外置导出：未导出"
+                        text = when {
+                            !detailTask.hasCompleteExport -> "外置导出：未导出"
+                            detailTask.exportedAsSplitArchive -> "外置导出：分轨 ZIP（字幕 ${detailTask.exportedSubtitleUris.size} 轨）"
+                            else -> "外置导出：已同步（字幕 ${detailTask.exportedSubtitleUris.size} 轨）"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = AppContentColors.secondaryText(),
@@ -1568,7 +1578,7 @@ fun DownloadListScreen(
             },
             dismissButton = if (!downloadExportTreeUri.isNullOrBlank() &&
                 detailTask.isComplete &&
-                detailTask.exportedFileUri.isNullOrBlank()
+                !detailTask.hasCompleteExport
             ) {
                 {
                     AppTextButton(
@@ -1906,7 +1916,7 @@ internal fun DownloadTaskItem(
             val cacheNotice = when {
                 isRefreshingDanmaku -> "正在更新弹幕…"
                 isRefreshingSubtitle -> "正在更新字幕…"
-                !offlinePlayable && !task.exportedFileUri.isNullOrBlank() -> "已导出到自定义目录，当前列表不直接离线播放"
+                !offlinePlayable && task.hasCompleteExport -> "已导出到自定义目录，当前列表不直接离线播放"
                 !offlinePlayable -> "本地缓存文件不可用"
                 danmakuAssetFailed -> "弹幕下载失败 · 点击重试"
                 subtitleAssetFailed -> "字幕下载失败 · 点击重试"

@@ -442,6 +442,30 @@ class CdnRegionPolicyTest {
     }
 
     @Test
+    fun `Akamai selection keeps the issued video and audio signatures`() {
+        val ordinary = "upos-sz-mirrorcosov.bilivideo.com"
+        val akamai = "upos-hz-mirrorakam.akamaized.net"
+        val candidates = buildPlaybackCdnCandidates(
+            videoUrls = listOf(
+                "https://$ordinary/upgcxcode/1/v.m4s?sign=u",
+                "https://$akamai/upgcxcode/1/v.m4s?hdnts=a%2Fb",
+            ),
+            audioUrls = listOf(
+                "https://$ordinary/upgcxcode/1/a.m4s?sign=v",
+                "https://$akamai/upgcxcode/1/a.m4s?hdnts=c%2Fd",
+            ),
+        )
+
+        assertEquals(listOf(candidates[1], candidates[0]), applyPlaybackCdnPreference(candidates, PlaybackCdnPreference.AKAMAI))
+        assertEquals(listOf(candidates[0]), applyPlaybackCdnPreference(candidates.take(1), PlaybackCdnPreference.AKAMAI))
+        assertTrue(rewritePlaybackCdnCandidatesForRegion(candidates, listOf(akamai)).isEmpty())
+        assertTrue(
+            rewritePlaybackCdnCandidatesForCustomRules(candidates, listOf(CdnCustomRule(Regex.escape(ordinary), akamai)))
+                .isEmpty(),
+        )
+    }
+
+    @Test
     fun `base preference skips an mcdn-marked primary and keeps the normal backup`() {
         val original = buildPlaybackCdnCandidates(
             videoUrls = listOf(
@@ -616,13 +640,17 @@ class CdnRegionPolicyTest {
     }
 
     @Test
-    fun `backup preference keeps original candidates when only non-portable paths exist`() {
-        val original = buildPlaybackCdnCandidates(
-            videoUrls = listOf("https://1.2.3.4/v1/resource/a?sign=a", "https://a.mcdn.bilivideo.cn/v?sign=b"),
-            audioUrls = emptyList(),
-        )
+    fun `default and backup preferences proxy only the track without a usable mirror`() {
+        val video = "https://a.bilivideo.com/upgcxcode/video.m4s?sign=a"
+        val audio = "https://audio.mcdn.bilivideo.cn:8082/v1/resource/audio?sign=x%2Fy%2Bz"
+        val original = buildPlaybackCdnCandidates(listOf(video), listOf(audio))
+        val proxy = "https://proxy-tf-all-ws.bilivideo.com?url=https%3A%2F%2Faudio.mcdn.bilivideo.cn%3A8082%2Fv1%2Fresource%2Faudio%3Fsign%3Dx%252Fy%252Bz"
 
-        assertEquals(original, applyPlaybackCdnPreference(original, PlaybackCdnPreference.BACKUP_URL))
+        for (preference in listOf(PlaybackCdnPreference.AUTO, PlaybackCdnPreference.BACKUP_URL)) {
+            val selected = applyPlaybackCdnPreference(original, preference)
+            assertEquals(original.single().copy(audioUrl = proxy), selected.first())
+            assertEquals(original.single(), selected.last())
+        }
     }
 
     @Test

@@ -1,6 +1,7 @@
 // 文件路径: feature/dynamic/components/DynamicCommentSheet.kt
 package com.android.purebilibili.feature.dynamic.components
 
+import com.android.purebilibili.app.StatusBarScrollableContent
 import com.android.purebilibili.feature.video.ui.components.commentThreadNavigationBlur
 import com.android.purebilibili.core.ui.AppContentColors
 import com.android.purebilibili.core.ui.components.AppIcon
@@ -90,6 +91,11 @@ import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import com.android.purebilibili.core.ui.CommentWindowNavigation
 
+internal fun shouldShowDynamicCommentOverlayWindow(
+    selectedDynamicId: String?,
+    navEntryContentVisible: Boolean,
+): Boolean = !selectedDynamicId.isNullOrBlank() && navEntryContentVisible
+
 @Composable
 fun DynamicCommentOverlayHost(
     viewModel: DynamicViewModel,
@@ -101,7 +107,8 @@ fun DynamicCommentOverlayHost(
     onCoveredBlurProgressChange: ((Float) -> Unit)? = null,
 ) {
     val selectedDynamicId by viewModel.selectedDynamicId.collectAsStateWithLifecycle()
-    val overlayVisible = !selectedDynamicId.isNullOrBlank()
+    val navEntryContentVisible = top.yukonga.miuix.kmp.nav.core.LocalNavEntryContentVisible.current
+    val overlayVisible = shouldShowDynamicCommentOverlayWindow(selectedDynamicId, navEntryContentVisible)
     val coveredBlurProgress by androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (overlayVisible) 1f else 0f,
         animationSpec = tween(200),
@@ -134,7 +141,7 @@ fun DynamicCommentOverlayHost(
             }
         }
     }
-    if (!selectedDynamicId.isNullOrBlank()) {
+    if (overlayVisible) {
         val dynamicId = requireNotNull(selectedDynamicId)
         val dynamicItem = remember(dynamicId, primaryItems, secondaryItems) {
             primaryItems.find { it.id_str == dynamicId }
@@ -209,7 +216,10 @@ fun DynamicCommentOverlayHost(
                 }
             },
             onLoadMore = { viewModel.loadMoreComments() },
-            onUserClick = onUserClick,
+            onUserClick = { mid ->
+                viewModel.closeCommentSheet()
+                onUserClick(mid)
+            },
             onUrlClick = onUrlClick,
             subReplyState = subReplyState,
             onCloseSubReply = { viewModel.closeSubReply() },
@@ -373,6 +383,11 @@ fun DynamicCommentSheet(
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)),
     ) {
         CommentWindowNavigation {
+            StatusBarScrollableContent(
+                listState,
+                enabled = hostContent != DynamicCommentSheetHostContent.THREAD_DETAIL && !showImagePreview,
+                overlay = true,
+            )
             val commentBackState = rememberNavigationEventState(NavigationEventInfo.None)
             val threadSheetMotion = com.android.purebilibili.core.ui.rememberAppBottomSheetMotion()
             var threadBackCompleted by remember { mutableStateOf(false) }
@@ -644,6 +659,8 @@ fun DynamicCommentSheet(
                                 .background(AppSurfaceTokens.background()),
                         ) {
                             SubReplyDetailContent(
+                                statusBarScrollEnabled = hostContent == DynamicCommentSheetHostContent.THREAD_DETAIL &&
+                                    !showImagePreview,
                                 headerDragModifier = threadDrag.headerModifier,
                                 rootReply = rootReply,
                                 upMid = dynamicAuthorMid,

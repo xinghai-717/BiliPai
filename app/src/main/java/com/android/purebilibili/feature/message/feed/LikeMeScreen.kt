@@ -1,5 +1,7 @@
 package com.android.purebilibili.feature.message.feed
 
+import com.android.purebilibili.app.rememberStatusBarLazyListState
+
 import com.android.purebilibili.core.ui.AppContentColors
 
 import androidx.compose.foundation.layout.Arrangement
@@ -42,6 +44,8 @@ import com.android.purebilibili.core.ui.AppTopBar
 import com.android.purebilibili.core.ui.AdaptivePullToRefreshBox
 import com.android.purebilibili.core.ui.rememberAppBackIcon
 import com.android.purebilibili.core.ui.components.AppIconButton
+import com.android.purebilibili.core.ui.components.LocalAppBulletinController
+import com.android.purebilibili.core.ui.components.showOrToast
 import com.android.purebilibili.data.model.response.MessageFeedLikeItem
 import com.android.purebilibili.data.repository.MessageRepository
 import kotlinx.collections.immutable.ImmutableList
@@ -279,10 +283,14 @@ fun LikeMeScreen(
     viewModel: LikeMeViewModel = viewModel(key = "message_LikeMe_" + TokenManager.accountIdentity.collectAsStateWithLifecycle().value)
 ) {
     val context = LocalContext.current
+    val bulletinController = com.android.purebilibili.core.ui.components.LocalAppBulletinController.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    LaunchedEffect(viewModel, context) {
+    LaunchedEffect(viewModel, context, bulletinController) {
         viewModel.events.collect { message ->
-            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            bulletinController.showOrToast(
+                context = context,
+                message = message,
+            )
         }
     }
     val account by com.android.purebilibili.core.store.TokenManager.accountIdentity.collectAsStateWithLifecycle()
@@ -321,6 +329,7 @@ fun LikeMeScreen(
                 modifier = Modifier.fillMaxSize()
             ) {
                 LazyColumn(
+                    state = rememberStatusBarLazyListState(),
                     modifier = Modifier.fillMaxSize().responsiveContentWidth(),
                     contentPadding = PaddingValues(top = paddingValues.calculateTopPadding() + 10.dp, bottom = paddingValues.calculateBottomPadding() + 10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)

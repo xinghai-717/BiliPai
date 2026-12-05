@@ -388,7 +388,8 @@ internal fun VideoSettingsPanel(
 ) {
     PlayerNativeMenuTheme(uiStyle) {
     var page by remember(customizeFullscreenMoreMenu) { mutableStateOf("main") }
-    val editorExitGuard = remember(page) { PlayerMenuEditorExitGuard() }
+    // 编辑页与普通页切换时不能重建退出守卫，否则未保存修改会被静默丢弃。
+    val editorExitGuard = remember { PlayerMenuEditorExitGuard() }
     var showPlayerVolumeDialog by remember(initialOpenAudioDialog) { mutableStateOf(initialOpenAudioDialog) }
     val controlCenterMotion: VideoControlCenterMotion? = null
     val useMiuixNonGlassPresentation = isMiuixNonGlassEnabled()
@@ -481,6 +482,7 @@ internal fun VideoSettingsPanel(
     val settingsIcon = rememberAppSettingsIcon()
 
     val canOpenAudioDialog = onPlayerVolumeChange != null ||
+        onAudioEffectPresetChange != null ||
         onMonoAudioEnabledChange != null ||
         onBluetoothSafeGainEnabledChange != null ||
         onBluetoothDisconnectRewindEnabledChange != null ||
@@ -508,6 +510,7 @@ internal fun VideoSettingsPanel(
             audioSyncOffsetMs = audioSyncOffsetMs,
             onAudioSyncOffsetMsChange = onAudioSyncOffsetMsChange,
             onDismiss = { showPlayerVolumeDialog = false },
+            audioEffectUnavailableReason = playerVolumeUnavailableReason,
         )
     }
     PlayerNativeSettingsHost(
@@ -693,7 +696,7 @@ internal fun VideoSettingsPanel(
         val fullscreenMainListState = rememberLazyListState()
         val playbackSettingsListState = rememberLazyListState()
         val settingsListState = rememberLazyListState()
-        if (page == "editMenu" && menuConfiguration != null) {
+        if (page == "editMenu") {
             PlayerMenuEditor(
                 configuration = menuConfiguration,
                 defaultEntries = fullscreenMoreMenuEntries,
@@ -710,7 +713,8 @@ internal fun VideoSettingsPanel(
             return@PlayerNativeSettingsHost
         }
         val visibleEntries = if (customizeFullscreenMoreMenu) {
-            menuConfiguration.visibleEntries(fullscreenMoreMenuEntries, mainRows.keys, bottomControlOverflowEntries)
+            (menuConfiguration ?: PlayerMenuConfiguration())
+                .visibleEntries(fullscreenMoreMenuEntries, mainRows.keys, bottomControlOverflowEntries)
                 .filterNot { it == topShortcutOnBar }
         } else emptyList()
         val playbackSettingsEntries = visibleEntries.filter { it in fullscreenPlaybackSettingsEntries }
@@ -728,7 +732,7 @@ internal fun VideoSettingsPanel(
                     item(key = "edit_menu") {
                         PlayerSettingsRow(
                             PLAYER_MENU_EDITOR_TITLE,
-                            onClick = if (menuConfiguration != null) ({ page = "editMenu" }) else null,
+                            onClick = { page = "editMenu" },
                         )
                     }
                     val firstPlaybackSetting = playbackSettingsEntries.firstOrNull()
@@ -845,7 +849,7 @@ internal fun VideoSettingsPanel(
                                     "左侧上下滑动" to "调节当前画面亮度",
                                     "右侧上下滑动" to "调节媒体播放音量",
                                     "长按画面" to "触发临时倍速，松手即恢复原速",
-                                    "双指缩放 / 调速" to "全屏缩放画面，或双指调节倍速",
+                                    "双指缩放 / 调速" to "捏合缩放，放大后双指拖动画面，未放大时双指滑动调速",
                                     "底边上滑" to "全屏下展开更多推荐与待播队列",
                                 )
                             }
@@ -1538,7 +1542,7 @@ internal fun VideoSettingsPanel(
                     VideoSettingsSwitchRow(
                         icon = flipVerticalIcon,
                         title = "双指上下滑动调倍速",
-                        subtitle = "仅全屏生效，开启一项时会关闭另一项",
+                        subtitle = "全屏未放大时生效，开启后关闭双指左右调速",
                         checked = twoFingerVerticalSpeedEnabled,
                         onCheckedChange = { checked ->
                             scope.launch {
@@ -1551,7 +1555,7 @@ internal fun VideoSettingsPanel(
                     VideoSettingsSwitchRow(
                         icon = flipHorizontalIcon,
                         title = "双指左右滑动调倍速",
-                        subtitle = "仅全屏生效，开启一项时会关闭另一项",
+                        subtitle = "全屏未放大时生效，开启后关闭双指上下调速",
                         checked = twoFingerHorizontalSpeedEnabled,
                         onCheckedChange = { checked ->
                             scope.launch {

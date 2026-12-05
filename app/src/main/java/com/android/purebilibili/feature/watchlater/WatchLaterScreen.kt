@@ -1,6 +1,8 @@
 // 文件路径: feature/watchlater/WatchLaterScreen.kt
 package com.android.purebilibili.feature.watchlater
 
+import com.android.purebilibili.app.StatusBarScrollToTopHandler
+
 import com.android.purebilibili.core.util.animateScrollToTop
 
 import com.android.purebilibili.core.ui.transition.videoCardSourceAnchor
@@ -1128,7 +1130,7 @@ fun WatchLaterScreen(
     }
 
     // 双指缩放列数：换档震动 + HUD 胶囊提示
-    val pinchScope = rememberCoroutineScope()
+    val interactionScope = rememberCoroutineScope()
     val hapticFeedback = com.android.purebilibili.core.ui.rememberAppHapticFeedback(com.android.purebilibili.core.ui.AppHapticScene.REFRESH)
     var pinchPillVisible by remember { mutableStateOf(false) }
     var pinchPillDismissJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -1143,7 +1145,7 @@ fun WatchLaterScreen(
     val onPinchColumnsEnd: (Int) -> Unit = { finalColumns ->
         gridColumnPreference.onGestureEnd(finalColumns)
         pinchPillDismissJob?.cancel()
-        pinchPillDismissJob = pinchScope.launch {
+        pinchPillDismissJob = interactionScope.launch {
             kotlinx.coroutines.delay(1000)
             pinchPillVisible = false
         }
@@ -1181,11 +1183,19 @@ fun WatchLaterScreen(
         }
     }
 
+    val latestGridState by rememberUpdatedState(gridState)
+    suspend fun scrollWatchLaterToTop() {
+        val activeGridState = latestGridState
+        if (activeGridState.canScrollBackward) activeGridState.animateScrollToTop()
+    }
+    StatusBarScrollToTopHandler(enabled = isCurrentPage && !isBatchMode) {
+        if (!filterPagerState.isScrollInProgress) {
+            interactionScope.launch { scrollWatchLaterToTop() }
+        }
+    }
     LaunchedEffect(scrollToTopChannel) {
         scrollToTopChannel?.receiveAsFlow()?.collect {
-            if (gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0) {
-                gridState.animateScrollToTop()
-            }
+            scrollWatchLaterToTop()
         }
     }
 
@@ -1361,16 +1371,27 @@ fun WatchLaterScreen(
     }
 
     val snackbarHostState = remember { androidx.compose.material3.SnackbarHostState() }
-    LaunchedEffect(viewModel) {
+    val bulletinController = com.android.purebilibili.core.ui.components.LocalAppBulletinController.current
+    LaunchedEffect(viewModel, bulletinController) {
         viewModel.undoRemovedItem.collect { removedItem ->
-            snackbarHostState.currentSnackbarData?.dismiss()
-            val result = snackbarHostState.showSnackbar(
-                message = "已从稍后再看移除",
-                actionLabel = "撤销",
-                duration = androidx.compose.material3.SnackbarDuration.Short,
-            )
-            if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) {
-                viewModel.restoreItem(removedItem)
+            if (bulletinController != null) {
+                bulletinController.show(
+                    message = "已从稍后再看移除",
+                    actionLabel = "撤销",
+                    durationMs = 4_000L,
+                    showUndoProgress = true,
+                    onAction = { viewModel.restoreItem(removedItem) },
+                )
+            } else {
+                snackbarHostState.currentSnackbarData?.dismiss()
+                val result = snackbarHostState.showSnackbar(
+                    message = "已从稍后再看移除",
+                    actionLabel = "撤销",
+                    duration = androidx.compose.material3.SnackbarDuration.Short,
+                )
+                if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                    viewModel.restoreItem(removedItem)
+                }
             }
         }
     }
@@ -1380,7 +1401,9 @@ fun WatchLaterScreen(
             .nestedScroll(bottomBarScrollHideConnection)
             .nestedScroll(scrollBehavior.nestedScrollConnection),
         snackbarHost = {
-            com.android.purebilibili.core.ui.components.AppSnackbarHost(hostState = snackbarHostState)
+            if (bulletinController == null) {
+                com.android.purebilibili.core.ui.components.AppSnackbarHost(hostState = snackbarHostState)
+            }
         },
         topBar = {
             // 使用 Box 包裹实现毛玻璃背景

@@ -1,5 +1,11 @@
 package com.android.purebilibili.feature.download
 
+import com.android.purebilibili.app.StatusBarScrollableContent
+import com.android.purebilibili.data.model.response.SponsorProgressMarker
+import com.android.purebilibili.feature.plugin.LocalSponsorStore
+import com.android.purebilibili.feature.plugin.sponsorBlockPlaybackConfigFlow
+import com.android.purebilibili.feature.video.ui.components.SponsorSkipButton
+import com.android.purebilibili.feature.video.ui.overlay.PlayerSponsorSegmentsPanel
 import com.android.purebilibili.core.player.withAppVideoDecoderDiagnostics
 import com.android.purebilibili.core.player.withAppVideoDecoderPreference
 import com.android.purebilibili.feature.video.state.withLocalFileLoadControl
@@ -67,7 +73,10 @@ import androidx.media3.common.Player
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.VideoSize
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import com.android.purebilibili.core.ui.rememberAppBackIcon
@@ -144,8 +153,6 @@ import com.android.purebilibili.feature.video.ui.section.PlayerSeekFeedback
 import com.android.purebilibili.feature.video.ui.section.PlayerOrientationHint
 import com.android.purebilibili.feature.video.ui.section.PlayerRestorePictureButton
 import com.android.purebilibili.feature.video.ui.section.VideoPlayerMultiTouchCallbacks
-import com.android.purebilibili.feature.video.ui.section.formatPinchZoomRestoreLabel
-import com.android.purebilibili.feature.video.ui.section.shouldEnableLongPressSpeedGesture
 import com.android.purebilibili.feature.video.ui.section.videoPlayerMultiTouchGestures
 import com.android.purebilibili.feature.video.ui.section.PlayerSpeedLockZones
 import com.android.purebilibili.feature.video.ui.section.SwipeToFullscreenDragThresholdDp
@@ -354,15 +361,6 @@ fun OfflineVideoPlayerScreen(
     var showZoomSnapHint by remember(currentTaskId) { mutableStateOf(false) }
     val visualWorkActive = rememberVisualWorkActive()
     val zoomMotionActive by rememberUpdatedState(visualWorkActive && !LocalSystemReduceMotion.current)
-    val zoomRestoreLabel by remember(currentTaskId) {
-        derivedStateOf {
-            if (!isMultiTouchActive && zoomSettleJob == null && zoomScale > 1.05f) {
-                formatPinchZoomRestoreLabel(zoomScale, playerInteractionSettings.pinchZoomSnapAndBadgeEnabled)
-            } else {
-                null
-            }
-        }
-    }
     var twoFingerSpeedFeedbackVisible by remember(currentTaskId, twoFingerSpeedMode) { mutableStateOf(false) }
     var twoFingerSpeedFeedback by remember(currentTaskId) { mutableFloatStateOf(1f) }
     // 手势状态
@@ -425,9 +423,12 @@ fun OfflineVideoPlayerScreen(
     }
 
     val file = remember(task.filePath) { File(task.filePath) }
-    val fileExists = if (verifiedEpisodeFile == file) true else key(file) {
-        produceState<Boolean?>(null, file) {
-            value = withContext(Dispatchers.IO) { file.isFile }
+    val splitAudioPath = task.localAudioTrackPath
+    val fileExists = if (verifiedEpisodeFile == file) true else key(file, splitAudioPath) {
+        produceState<Boolean?>(null, file, splitAudioPath) {
+            value = withContext(Dispatchers.IO) {
+                isDownloadTaskPlayableOffline(task)
+            }
         }.value
     }
     if (fileExists == null) {
@@ -498,6 +499,28 @@ fun OfflineVideoPlayerScreen(
                 if (SettingsManager.getStopPlaybackOnExitSync(context)) C.WAKE_MODE_NONE else C.WAKE_MODE_LOCAL,
             )
             .build().withAppVideoDecoderDiagnostics(context)
+    }
+    val sponsorConfig by remember(context) { sponsorBlockPlaybackConfigFlow(context) }
+        .collectAsStateWithLifecycle(initialValue = null)
+    val sponsorLibraryRevision by LocalSponsorStore.revision.collectAsStateWithLifecycle()
+    val offlineSponsor = remember(player) { OfflineSponsorPlayback(player) }
+    var showSponsorSegments by remember(task.id) { mutableStateOf(false) }
+    LaunchedEffect(task.id, task.createdAt, task.sponsorSnapshot, task.viewPoints, sponsorConfig, sponsorLibraryRevision) {
+        val config = sponsorConfig
+        if (config == null) {
+            offlineSponsor.clear()
+            showSponsorSegments = false
+            return@LaunchedEffect
+        }
+        val segments = withContext(Dispatchers.IO) { resolveOfflineSponsorSegments(context, task, config) }
+        offlineSponsor.configure(task.id, config, segments)
+    }
+    val sponsorServer = sponsorConfig?.takeIf { task.canDownloadSponsorSnapshot(it) }?.serverBaseUrl
+    LaunchedEffect(task.id, task.createdAt, sponsorServer) {
+        val config = sponsorConfig ?: return@LaunchedEffect
+        if (sponsorServer != null && withContext(Dispatchers.IO) { NetworkUtils.isNetworkAvailable(context) }) {
+            DownloadManager.cacheOfflineSponsorSegments(task, config)
+        }
     }
     val useTextureSurface = rememberCompatibleVideoTextureSurface(player, task.quality)
     val zoomScope = rememberCoroutineScope()
@@ -644,6 +667,7 @@ fun OfflineVideoPlayerScreen(
                 buffered = player.bufferedPosition
             )
             isPlaying = player.isPlaying
+            offlineSponsor.onPosition(context, value.current)
             if (player.playbackState == Player.STATE_READY && player.playerError == null) {
                 lastKnownPlaybackPosition = player.currentPosition.coerceAtLeast(0L)
             }
@@ -749,19 +773,34 @@ fun OfflineVideoPlayerScreen(
             targetPositionMs = safeTarget,
             durationMs = duration
         )
+        offlineSponsor.onUserSeek(safeTarget)
         player.seekTo(safeTarget)
         if (shouldResume) {
             player.play()
         }
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun prepareEpisode(episode: DownloadTask, episodeFile: File, positionMs: Long, play: Boolean) {
+        offlineSponsor.onMediaChanging(episode.id)
         playbackFailure = null
         lastKnownPlaybackPosition = positionMs
-        player.setMediaItem(
-            MediaItem.Builder().setMediaId(episode.id).setUri(Uri.fromFile(episodeFile)).build(),
-            positionMs,
-        )
+        val splitAudioFile = episode.localAudioTrackPath?.let(::File)
+        if (splitAudioFile != null) {
+            val mediaSourceFactory = ProgressiveMediaSource.Factory(DefaultDataSource.Factory(context))
+            val videoSource = mediaSourceFactory.createMediaSource(
+                MediaItem.Builder().setMediaId(episode.id).setUri(Uri.fromFile(episodeFile)).build(),
+            )
+            val audioSource = mediaSourceFactory.createMediaSource(
+                MediaItem.Builder().setUri(Uri.fromFile(splitAudioFile)).build(),
+            )
+            player.setMediaSource(MergingMediaSource(videoSource, audioSource), positionMs)
+        } else {
+            player.setMediaItem(
+                MediaItem.Builder().setMediaId(episode.id).setUri(Uri.fromFile(episodeFile)).build(),
+                positionMs,
+            )
+        }
         val payload = resolveOfflineMiniPlayerPayload(episode)
         miniPlayerManager.updateOfflinePlaybackItem(
             target = player,
@@ -806,7 +845,7 @@ fun OfflineVideoPlayerScreen(
         episodeSwitchJob = episodeSwitchScope.launch {
             val target = DownloadManager.tasks.value[targetTaskId]
             val targetFile = withContext(Dispatchers.IO) {
-                target?.filePath?.let(::File)?.takeIf(File::isFile)
+                target?.let(::resolveOfflineDownloadFile)
             }
             episodeSwitchJob = null
             if (target == null || targetFile == null) {
@@ -870,7 +909,7 @@ fun OfflineVideoPlayerScreen(
         showZoomSnapHint = false
     }
 
-    LaunchedEffect(player, isFullscreen, viewportAspectRatio, playbackFailure) { restorePicture() }
+    LaunchedEffect(player, currentTaskId, isFullscreen, viewportAspectRatio, playbackFailure) { restorePicture() }
     LaunchedEffect(zoomMotionActive) {
         if (!zoomMotionActive && zoomSettleJob?.isActive == true) restorePicture()
     }
@@ -881,7 +920,7 @@ fun OfflineVideoPlayerScreen(
         }
     }
 
-    val multiTouchCallbacks = remember(player) {
+    val multiTouchCallbacks = remember(player, currentTaskId) {
         VideoPlayerMultiTouchCallbacks(
             getScale = { zoomScale },
             setScale = { zoomScale = it },
@@ -977,7 +1016,7 @@ fun OfflineVideoPlayerScreen(
                     val target = resolveOfflineEpisodeAfterPlayback(
                         queue, queue.indexOfFirst { it.id == endedTask.id }, behavior, autoPlay,
                     ) ?: return@withContext null
-                    target.filePath?.let(::File)?.takeIf(File::isFile)?.let { target to it }
+                    resolveOfflineDownloadFile(target)?.let { target to it }
                 }
                 episodeSwitchJob = null
                 if (player.currentMediaItem?.mediaId != endedItem.mediaId ||
@@ -1137,6 +1176,7 @@ fun OfflineVideoPlayerScreen(
             }
         }
         onDispose {
+            offlineSponsor.clear()
             miniPlayerManager.setOfflinePlaybackEndHandler(player, null)
             player.removeListener(listener)
             episodeSwitchJob?.cancel()
@@ -1237,7 +1277,7 @@ fun OfflineVideoPlayerScreen(
                                 fullscreenEdgeExclusionPx = FULLSCREEN_PLAYER_EDGE_GESTURE_EXCLUSION_DP.dp.toPx(),
                                 fullscreenBottomExclusionPx = FULLSCREEN_PLAYER_BOTTOM_GESTURE_EXCLUSION_DP.dp.toPx(),
                             )
-                            zoomScale > 1.01f || isMultiTouchActive || shouldIgnoreVideoPlayerDragStart(
+                            shouldIgnoreVideoPlayerDragStart(
                                 offsetY = downOffset.y,
                                 containerHeightPx = size.height.toFloat(),
                                 topGestureExclusionPx = gestureExclusions.topPx,
@@ -1409,7 +1449,7 @@ fun OfflineVideoPlayerScreen(
                     try {
                         detectDragGesturesAfterLongPress(
                             onDragStart = { offset ->
-                                if (!shouldEnableLongPressSpeedGesture(false, zoomScale, isMultiTouchActive)) {
+                                if (isMultiTouchActive) {
                                     return@detectDragGesturesAfterLongPress
                                 }
                                 startX = offset.x
@@ -1510,10 +1550,6 @@ fun OfflineVideoPlayerScreen(
                         onTap = { showControls = !showControls },
                         onDoubleTap = { offset ->
                             if (isScreenLocked) return@detectPlayerTapGestures
-                            if (zoomScale > 1.01f) {
-                                restorePicture()
-                                return@detectPlayerTapGestures
-                            }
                             val action = resolveFullscreenDoubleTapAction(
                                 relativeX = offset.x / size.width,
                                 doubleTapSeekEnabled = playerInteractionSettings.doubleTapSeekEnabled,
@@ -1567,7 +1603,7 @@ fun OfflineVideoPlayerScreen(
                     val triggerDistancePx = 20.dp.toPx()
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
-                        if (showControls || showEpisodeSheet || zoomScale > 1.01f ||
+                        if (showControls || showEpisodeSheet ||
                             down.position.y < size.height - zoneHeightPx ||
                             abs(down.position.x - size.width / 2f) > halfWidthPx
                         ) return@awaitEachGesture
@@ -2078,12 +2114,27 @@ fun OfflineVideoPlayerScreen(
             }
 
             PlayerRestorePictureButton(
-                visible = zoomRestoreLabel != null && playbackFailure == null && !isScreenLocked,
-                label = zoomRestoreLabel ?: "还原画面",
+                visible = showControls && !isMultiTouchActive && playbackFailure == null && !isScreenLocked,
+                scaleProvider = { zoomScale },
+                showScaleBadge = pinchZoomSnapAndBadgeEnabled,
                 uiLayoutPolicy = uiLayoutPolicy,
                 onRestore = ::restorePicture,
                 modifier = Modifier.align(Alignment.BottomCenter)
                     .padding(bottom = uiLayoutPolicy.restoreButtonBottomOffsetDp.dp),
+            )
+
+            SponsorSkipButton(
+                segment = offlineSponsor.manualSegment,
+                visible = offlineSponsor.manualSegment != null && !isScreenLocked,
+                onSkip = { offlineSponsor.manualSegment?.UUID?.let(offlineSponsor::skip) },
+                onDismiss = offlineSponsor::dismissPrompt,
+                onVote = null,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(
+                    bottom = with(LocalDensity.current) {
+                        (if (showControls) bottomControlsHeightPx else 0).toDp()
+                    } + 12.dp,
+                    end = 8.dp,
+                ),
             )
 
             // 9. 底部控制栏
@@ -2104,6 +2155,7 @@ fun OfflineVideoPlayerScreen(
                     OfflineProgressBar(
                         progress = progressState,
                         viewPoints = task.viewPoints.orEmpty(),
+                        sponsorMarkers = offlineSponsor.markers,
                         scrubbingConfig = VideoProgressScrubbingConfig(
                             fineScrubbingEnabled = playerOverlaySettings.progressFineScrubbingEnabled,
                             snapAndOriginCancelEnabled = playerOverlaySettings.progressSnapAndOriginCancelEnabled,
@@ -2111,6 +2163,10 @@ fun OfflineVideoPlayerScreen(
                         ),
                         onSeek = ::seekToPosition,
                     )
+
+                    if (offlineSponsor.segmentInfo.isNotEmpty()) {
+                        AppTextButton(onClick = { showSponsorSegments = true }) { AppText("片段信息") }
+                    }
 
                     Spacer(modifier = Modifier.height(AppSpacingTokens.ExtraSmall))
 
@@ -2425,6 +2481,23 @@ fun OfflineVideoPlayerScreen(
         movableOfflinePlayerSurface()
     }
 
+    sponsorConfig?.let { config ->
+        if (showSponsorSegments && offlineSponsor.segmentInfo.isNotEmpty()) {
+            PlayerSponsorSegmentsPanel(
+                markers = offlineSponsor.segmentInfo,
+                behaviorForCategory = config::behaviorFor,
+                minimumSegmentDurationSeconds = config.minimumSegmentDurationSeconds,
+                categoryColors = config.categoryColorHex,
+                onSeek = ::seekToPosition,
+                onSkip = offlineSponsor::skip,
+                onVote = { _, _ -> },
+                onChangeCategory = { _, _ -> },
+                onDismiss = { showSponsorSegments = false },
+                allowVoting = false,
+            )
+        }
+    }
+
     if (showSubtitleSheet && !task.isAudioOnly) {
         OfflineSubtitleControlSheet(
             subtitleTools = subtitleTools,
@@ -2547,6 +2620,7 @@ private fun OfflineEpisodePickerSheet(
         onDismissRequest = onDismiss,
         useWindowPredictiveBack = true,
     ) {
+        StatusBarScrollableContent(listState, enabled = pendingDeleteEpisode == null, overlay = true)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2957,6 +3031,7 @@ private data class ProgressInfo(
 private fun OfflineProgressBar(
     progress: ProgressInfo,
     viewPoints: List<ViewPoint>,
+    sponsorMarkers: List<SponsorProgressMarker>,
     scrubbingConfig: VideoProgressScrubbingConfig,
     onSeek: (Long) -> Unit,
 ) {
@@ -2984,6 +3059,7 @@ private fun OfflineProgressBar(
                 isSeekScrubbing = isScrubbing,
                 layoutPolicy = layoutPolicy,
                 viewPoints = viewPoints,
+                sponsorMarkers = sponsorMarkers,
                 onSeek = commitSeek,
                 onSeekDragStart = { isScrubbing = true },
                 onSeekDragCancel = { isScrubbing = false },
@@ -2998,6 +3074,7 @@ private fun OfflineProgressBar(
                 isSeekScrubbing = isScrubbing,
                 layoutPolicy = layoutPolicy,
                 viewPoints = viewPoints,
+                sponsorMarkers = sponsorMarkers,
                 onSeek = commitSeek,
                 onSeekDragStart = { isScrubbing = true },
                 onSeekDragCancel = { isScrubbing = false },

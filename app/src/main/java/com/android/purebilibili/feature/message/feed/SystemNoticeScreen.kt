@@ -1,5 +1,7 @@
 package com.android.purebilibili.feature.message.feed
 
+import com.android.purebilibili.app.rememberStatusBarLazyListState
+
 import com.android.purebilibili.core.ui.AppContentColors
 
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +45,8 @@ import com.android.purebilibili.core.ui.AppTopBar
 import com.android.purebilibili.core.ui.AdaptivePullToRefreshBox
 import com.android.purebilibili.core.ui.rememberAppBackIcon
 import com.android.purebilibili.core.ui.components.AppIconButton
+import com.android.purebilibili.core.ui.components.LocalAppBulletinController
+import com.android.purebilibili.core.ui.components.showOrToast
 import com.android.purebilibili.data.model.response.SystemNoticeItem
 import com.android.purebilibili.data.repository.MessageRepository
 import kotlinx.collections.immutable.ImmutableList
@@ -221,12 +225,16 @@ fun SystemNoticeScreen(
     viewModel: SystemNoticeViewModel = viewModel(key = "message_SystemNotice_" + TokenManager.accountIdentity.collectAsStateWithLifecycle().value)
 ) {
     val context = LocalContext.current
+    val bulletinController = com.android.purebilibili.core.ui.components.LocalAppBulletinController.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var pendingDelete by remember(TokenManager.accountIdentity.collectAsStateWithLifecycle().value) { mutableStateOf<Int?>(null) }
     pendingDelete?.let { id -> MessageConfirmDialog("删除通知", "确定删除该通知？", onDismiss = { pendingDelete = null }) { pendingDelete = null; viewModel.remove(id) } }
-    LaunchedEffect(viewModel, context) {
+    LaunchedEffect(viewModel, context, bulletinController) {
         viewModel.events.collect { message ->
-            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            bulletinController.showOrToast(
+                context = context,
+                message = message,
+            )
         }
     }
 
@@ -257,6 +265,7 @@ fun SystemNoticeScreen(
                 modifier = Modifier.fillMaxSize()
             ) {
                 LazyColumn(
+                    state = rememberStatusBarLazyListState(),
                     modifier = Modifier.fillMaxSize().responsiveContentWidth(),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = paddingValues.calculateTopPadding() + 12.dp, bottom = paddingValues.calculateBottomPadding() + 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)

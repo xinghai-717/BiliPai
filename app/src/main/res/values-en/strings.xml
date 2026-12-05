@@ -556,6 +556,7 @@
     <string name="animation_title_foldable_unfold_diagnostics">Foldable unfold diagnostics</string>
     <string name="animation_title_drag_feedback">Global drag feedback</string>
     <string name="animation_title_haptic">Haptic feedback</string>
+    <string name="animation_title_haptic_texture">Haptic texture</string>
     <string name="animation_title_tap_copy">Tap text to copy</string>
     <string name="animation_title_card_entrance">Home card fade-in</string>
     <string name="animation_title_card_transition">One-take animation</string>
@@ -661,6 +662,7 @@
     <string name="settings_open_system_settings_failed">Could not open Settings</string>
     <string name="settings_feed_api_web">Web</string>
     <string name="settings_feed_api_mobile">Mobile</string>
+    <string name="settings_feed_api_desktop">Desktop / PC</string>
     <string name="settings_feed_api_merged">Merged</string>
     <string name="settings_feed_api_changed">Switched to %1$s. Pull to refresh to apply.</string>
     <string name="settings_donate_qr_description">Donation QR code</string>
@@ -877,9 +879,10 @@
     <string name="appearance_font_reset_toast">Default font restored.</string>
     <string name="appearance_font_import_failed">Could not import font. Choose a .ttf, .otf, or .ttc file.</string>
     <string name="appearance_ui_scale_summary">Scale lists, cards, and buttons up or down.</string>
+    <string name="appearance_ui_scale_fine_tuning_active">Fine-tuning is active. Choose a preset to switch.</string>
     <string name="appearance_display_scale_title">Fine-tune display size</string>
     <string name="appearance_display_scale_current">Current: %1$d%%</string>
-    <string name="appearance_display_scale_follow_system">Following system settings</string>
+    <string name="appearance_display_scale_use_preset">Using the interface scale preset</string>
     <string name="appearance_display_scale_summary">Affects BiliPai only; system display settings are unchanged.</string>
     <string name="appearance_display_metrics_system">System: %1$d dpi / smallest width %2$d dp, %3$s</string>
     <string name="appearance_display_metrics_applied">After applying: about %1$d dpi / %2$d dp%3$s%4$s</string>
@@ -1005,6 +1008,8 @@
     <string name="appearance_home_badges_off">Hide uploader badges on Home and related videos</string>
     <string name="appearance_home_refresh_tip_on">Show the previous refresh position when older recommendations are kept</string>
     <string name="appearance_home_refresh_tip_off">Hide the position notice without changing whether older recommendations are kept</string>
+    <string name="appearance_refresh_locator_button_title">Refresh locator button</string>
+    <string name="appearance_refresh_locator_button_description">Show the refresh locator button on Home and Dynamic. The in-feed divider can stay visible when the button is off.</string>
     <string name="appearance_home_refresh_undo">Show an undo button after refreshing recommendations to restore previous content</string>
     <string name="appearance_home_online_on">Show “xx watching” on video cards; video pages are controlled separately</string>
     <string name="appearance_home_online_off">Hide viewer counts on cards; video pages are controlled separately</string>

@@ -1,5 +1,8 @@
 package com.android.purebilibili.feature.home.subscription
 
+import com.android.purebilibili.app.rememberStatusBarLazyListState
+
+import com.android.purebilibili.app.StatusBarScrollToTopHandler
 import com.android.purebilibili.core.ui.components.PageAwareAsyncImage
 import com.android.purebilibili.feature.home.collectAsHomeFeedState
 import com.android.purebilibili.core.ui.motion.AppMotionEasing
@@ -424,6 +427,23 @@ fun SubscriptionFeedPage(
             listState.scrollToItem(0)
         }
     }
+    suspend fun mergeAndPublishFeedItems(
+        cached: List<ParsedFeedItem>,
+        fresh: List<ParsedFeedItem>,
+        enabledIds: Set<String>,
+    ): List<ParsedFeedItem> {
+        val previous = items
+        val (sorted, stabilized) = withContext(Dispatchers.Default) {
+            val merged = mergeCachedFeedItems(cached, fresh, enabledIds)
+            merged to stabilizeFeedOrder(previous, merged, preserveVisibleOrder = true)
+        }
+        // The reader can cross the top while the background merge is running.
+        val preserveOrder = listState.isScrollInProgress ||
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
+        items = if (preserveOrder) stabilized else sorted
+        return sorted
+    }
+
     LaunchedEffect(reloadToken, subscriptionRevision, pageActive) {
         if (!pageActive) return@LaunchedEffect
         loading = true
@@ -443,9 +463,7 @@ fun SubscriptionFeedPage(
             readKeys = cache.readKeys.toSet()
             cachedBodies = cache.fullBodies
             val enabledIds = loadedSources.map { it.id }.toSet()
-            items = withContext(Dispatchers.Default) {
-                mergeCachedFeedItems(cache.items, emptyList(), enabledIds)
-            }
+            mergeAndPublishFeedItems(cache.items, emptyList(), enabledIds)
             // 手动下拉始终联网；revision 触发（如设置里切换开关）在最小间隔内只重读本地缓存，
             // 避免每次开关订阅都全量请求所有源。
             val manualRefresh = reloadToken != lastFetchReloadToken
@@ -459,27 +477,14 @@ fun SubscriptionFeedPage(
             val snapshot = loadFeedSources(loadedSources, FeedConditionalStore.load(context)) { update ->
                 refreshProgress = update.completedSources to update.totalSources
                 if (!update.itemsChanged) return@loadFeedSources
-                val currentItems = items
-                val preserveOrder = listState.firstVisibleItemIndex > 0 ||
-                    listState.firstVisibleItemScrollOffset > 0
                 incrementalMergeJob?.cancel()
-                incrementalMergeJob = launch(Dispatchers.Default) {
-                    val merged = mergeCachedFeedItems(cache.items, update.items, enabledIds)
-                    val stabilized = stabilizeFeedOrder(currentItems, merged, preserveOrder)
-                    withContext(Dispatchers.Main.immediate) {
-                        items = stabilized
-                    }
+                incrementalMergeJob = launch {
+                    mergeAndPublishFeedItems(cache.items, update.items, enabledIds)
                 }
             }
             incrementalMergeJob?.cancel()
             refreshProgress = snapshot.completedSources to snapshot.totalSources
-            val currentItems = items
-            val preserveOrder = listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
-            val (merged, stabilized) = withContext(Dispatchers.Default) {
-                val m = mergeCachedFeedItems(cache.items, snapshot.items, enabledIds)
-                m to stabilizeFeedOrder(currentItems, m, preserveOrder)
-            }
-            items = stabilized
+            val merged = mergeAndPublishFeedItems(cache.items, snapshot.items, enabledIds)
             refreshErrors = snapshot.errors
             failedSourceErrors = snapshot.sourceErrors
             snapshot.errors.forEach { Logger.w("SubscriptionFeed", it) }
@@ -547,8 +552,7 @@ fun SubscriptionFeedPage(
                     val snapshot = loadFeedSources(targets, FeedConditionalStore.load(context)) { update ->
                         refreshProgress = update.completedSources to update.totalSources
                     }
-                    val merged = mergeCachedFeedItems(items, snapshot.items, enabledIds)
-                    items = stabilizeFeedOrder(items, merged, preserveVisibleOrder = false)
+                    val merged = mergeAndPublishFeedItems(items, snapshot.items, enabledIds)
                     refreshErrors = snapshot.errors
                     failedSourceErrors = snapshot.sourceErrors
                     runCatching { FeedReadingStore.saveItems(context, merged) }
@@ -722,6 +726,8 @@ fun SubscriptionFeedPage(
                 val nextArticle = if (articleIndex in 0 until visibleItems.lastIndex) visibleItems[articleIndex + 1] else null
                 SubscriptionArticleScreen(
                     item = article,
+                    statusBarScrollEnabled = pageActive && opened?.let(::feedItemKey) == articleKey &&
+                        webUrl == null && previewImages.isEmpty(),
                     onScrollInProgressChanged = onArticleScrollInProgressChanged,
                     scrollToTopRequestId = scrollToTopRequestId,
                     contentPadding = articleContentPadding,
@@ -867,6 +873,7 @@ fun SubscriptionFeedPage(
     if (webUrl != null) {
         com.android.purebilibili.feature.web.WebViewScreen(
             url = webUrl.orEmpty(),
+            statusBarOverlay = true,
             title = "原文",
             onBack = { webUrl = null },
         )
@@ -1949,6 +1956,7 @@ private fun FeedCoverImage(
 @Composable
 private fun SubscriptionArticleScreen(
     item: ParsedFeedItem,
+    statusBarScrollEnabled: Boolean,
     onScrollInProgressChanged: (Boolean) -> Unit,
     scrollToTopRequestId: Int,
     contentPadding: PaddingValues,
@@ -1978,6 +1986,9 @@ private fun SubscriptionArticleScreen(
     val context = LocalContext.current
     val articleScope = rememberCoroutineScope()
     val articleListState = rememberLazyListState()
+    StatusBarScrollToTopHandler(enabled = statusBarScrollEnabled, overlay = true) {
+        if (articleListState.canScrollBackward) articleScope.launch { articleListState.scrollToItem(0) }
+    }
     val latestOnScrollInProgressChanged by rememberUpdatedState(onScrollInProgressChanged)
     LaunchedEffect(articleListState) {
         snapshotFlow { articleListState.isScrollInProgress }.collect {
@@ -3190,6 +3201,7 @@ private fun SavedArticleNotesSheet(
                 )
             } else {
                 LazyColumn(
+                    state = rememberStatusBarLazyListState(overlay = true),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(bottom = 24.dp),
                 ) {

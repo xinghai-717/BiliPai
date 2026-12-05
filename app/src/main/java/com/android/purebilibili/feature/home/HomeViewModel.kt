@@ -36,6 +36,7 @@ import com.android.purebilibili.data.model.response.RecommendationFeedbackLocalA
 import com.android.purebilibili.data.model.response.RecommendationFeedbackReason
 import com.android.purebilibili.data.model.response.VideoItem
 import com.android.purebilibili.data.repository.ActionRepository
+import com.android.purebilibili.data.repository.HomeFeedSourceCursors
 import com.android.purebilibili.data.repository.HomeStartupFeedKey
 import com.android.purebilibili.data.repository.MessageImRepository
 import com.android.purebilibili.data.repository.MessageRepository
@@ -47,14 +48,17 @@ import com.android.purebilibili.feature.plugin.TodayWatchControls
 import com.android.purebilibili.feature.plugin.TodayWatchPluginConfig
 import com.android.purebilibili.feature.plugin.TodayWatchCandidatePoolMode
 import com.android.purebilibili.feature.plugin.TodayWatchPluginMode
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -83,7 +87,7 @@ internal fun isHomeStartupVideoCandidate(video: VideoItem): Boolean =
     video.episodeId <= 0L && video.bvid.startsWith("BV", ignoreCase = true)
 
 /** 本地列表上限，到顶后停止加载。与官方 pegasus.max_card_count 默认值一致。 */
-private const val HOME_FEED_MAX_CARDS = 500
+internal const val HOME_FEED_MAX_CARDS = 500
 
 private fun TodayWatchPluginMode.toUiMode(): TodayWatchMode {
     return when (this) {
@@ -137,7 +141,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     val uiState = _uiState.filteredHomeContent(viewModelScope)
     private val _pendingMemoryRecovery = MutableStateFlow<HomeFeedMemorySnapshot?>(null)
     internal val pendingMemoryRecovery = _pendingMemoryRecovery.asStateFlow()
-    private val pendingStartupRecommendations = MutableStateFlow<HomeFeedVideoResponse?>(null)
+    private val _foregroundAutoRefreshDeadlineElapsedMs = MutableStateFlow<Long?>(null)
+    internal val foregroundAutoRefreshDeadlineElapsedMs = _foregroundAutoRefreshDeadlineElapsedMs.asStateFlow()
     val currentCategory = homeStateFlow { it.currentCategory }
     val displayedTabIndex = homeStateFlow { it.displayedTabIndex }
     val displayedTabEntry = homeStateFlow { it.displayedTabEntry }
@@ -185,6 +190,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     private var refreshIdx = 0
     private var committedRecommendRefreshIdx = 0
+    private var recommendSourceCursors = HomeFeedSourceCursors()
+    private var committedRecommendSourceCursors = HomeFeedSourceCursors()
     private var committedRecommendFeedKey: HomeStartupFeedKey? = null
     private var committedFollowPagination: com.android.purebilibili.data.repository.DynamicPaginationState? = null
     private val feedRequests = HomeFeedRequestCoordinator()
@@ -196,9 +203,15 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     /** 当前网格列数，由 UI 同步过来，用来决定每次请求多少条。 */
     private var homeRefreshCount: Int = SettingsManager.getHomeRefreshCountSync(application)
     private var incrementalTimelineRefreshEnabled = false
+    @Volatile
+    private var showHomeUpAvatarsEnabled = false
+    private val avatarBackfillJobs = HashMap<Pair<HomeCategory, PopularSubCategory?>, Job>()
+    private val attemptedAvatarMids = java.util.Collections.synchronizedSet(HashSet<Long>())
 
     // 推荐保留与位置提示独立；动态流仍使用自己的增量刷新配置。
     private var keepRecommendOldContent = true
+    private var backgroundAutoRefreshMinutes: Int =
+        com.android.purebilibili.core.store.ContentDisplayPreferences.DEFAULT_HOME_BACKGROUND_AUTO_REFRESH_MINUTES
     
     //  [新增] 刷新撤销快照
     private var _undoSnapshot: HomeRefreshUndoSnapshot? = null
@@ -225,16 +238,19 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private var observedTodayWatchPlugin: TodayWatchControls? = null
     private var lastObservedTodayWatchConfig: TodayWatchPluginConfig? = null
     private var backgroundCategoryTrimJob: Job? = null
+    private var enteredBackgroundAtElapsedMs: Long? = null
+    internal var isHomeForegroundRefreshRoute: (() -> Boolean)? = null
     private val backgroundCategoryTrimListener =
         object : com.android.purebilibili.core.lifecycle.BackgroundManager.BackgroundStateListener {
             override fun onEnterBackground() {
+                enteredBackgroundAtElapsedMs = android.os.SystemClock.elapsedRealtime()
+                _foregroundAutoRefreshDeadlineElapsedMs.value = null
                 backgroundCategoryTrimJob?.cancel()
                 backgroundCategoryTrimJob = viewModelScope.launch {
                     delay(15_000L)
                     if (!com.android.purebilibili.core.lifecycle.BackgroundManager.isInBackground) return@launch
                     _undoSnapshot = null
                     expandedCandidateCache = null
-                    pendingStartupRecommendations.update { null }
                     _uiState.update(::trimInactiveHomeCategoryStatesForBackground)
                 }
             }
@@ -242,6 +258,21 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             override fun onEnterForeground() {
                 backgroundCategoryTrimJob?.cancel()
                 backgroundCategoryTrimJob = null
+                val nowElapsedMs = android.os.SystemClock.elapsedRealtime()
+                val shouldSchedule = shouldMarkPendingForegroundAutoRefresh(
+                    homeFeedActivated = homeFeedActivated,
+                    homeRouteActive = isHomeForegroundRefreshRoute?.invoke() == true,
+                    enteredBackgroundAtElapsedMs = enteredBackgroundAtElapsedMs,
+                    nowElapsedMs = nowElapsedMs,
+                    timeoutMs = com.android.purebilibili.core.store.resolveHomeBackgroundAutoRefreshTimeoutMs(
+                        backgroundAutoRefreshMinutes
+                    ),
+                )
+                enteredBackgroundAtElapsedMs = null
+                if (shouldSchedule) {
+                    _foregroundAutoRefreshDeadlineElapsedMs.value =
+                        nowElapsedMs + HOME_FOREGROUND_AUTO_REFRESH_WINDOW_MS
+                }
             }
         }
 
@@ -303,11 +334,14 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         todayWatchRebuildJob = null
         _isRefreshing.value = false
         _undoSnapshot = null
+        enteredBackgroundAtElapsedMs = null
+        _foregroundAutoRefreshDeadlineElapsedMs.value = null
         refreshIdx = 0
         committedRecommendRefreshIdx = 0
+        recommendSourceCursors = HomeFeedSourceCursors()
+        committedRecommendSourceCursors = HomeFeedSourceCursors()
         committedRecommendFeedKey = null
         committedFollowPagination = null
-        pendingStartupRecommendations.update { null }
         _pendingMemoryRecovery.value = null
         todayWatchHistory.clear()
         expandedCandidateCache = null
@@ -353,12 +387,33 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
+            SettingsManager.getHomeUpAvatarsVisible(getApplication()).collect { enabled ->
+                val becameEnabled = enabled && !showHomeUpAvatarsEnabled
+                showHomeUpAvatarsEnabled = enabled
+                if (becameEnabled) {
+                    val state = _uiState.value
+                    if (state.currentCategory == HomeCategory.POPULAR) {
+                        PopularSubCategory.entries.forEach { sub ->
+                            if (state.homeCategoryContent(HomeCategory.POPULAR, sub).videos.isNotEmpty()) {
+                                scheduleMissingAvatarsBackfill(HomeCategory.POPULAR, sub)
+                            }
+                        }
+                    } else {
+                        scheduleMissingAvatarsBackfill(state.currentCategory, state.popularSubCategory)
+                    }
+                } else if (!enabled) {
+                    avatarBackfillJobs.values.forEach { it.cancel() }
+                    avatarBackfillJobs.clear()
+                }
+            }
+        }
+        viewModelScope.launch {
             SettingsManager.getHomeFeedCardStyle(application)
                 .map(::usesWideMobileRecommendationCovers)
                 .distinctUntilChanged()
                 .drop(1)
                 .collect {
-                    if (SettingsManager.getFeedApiType(application).first() != SettingsManager.FeedApiType.WEB) {
+                    if (SettingsManager.FeedSource.MOBILE in SettingsManager.getFeedSources(application).first()) {
                         reloadRecommendationCoverSource()
                     }
                 }
@@ -367,6 +422,14 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             com.android.purebilibili.core.store.ContentDisplayPreferences.keepRecommend(getApplication()).collect { keep ->
                 keepRecommendOldContent = keep
             }
+        }
+        viewModelScope.launch {
+            com.android.purebilibili.core.store.ContentDisplayPreferences
+                .homeBackgroundAutoRefreshMinutes(getApplication())
+                .collect { minutes ->
+                    backgroundAutoRefreshMinutes = minutes
+                    if (minutes <= 0) _foregroundAutoRefreshDeadlineElapsedMs.value = null
+                }
         }
         // Monitor blocked list
         viewModelScope.launch {
@@ -435,6 +498,14 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             com.android.purebilibili.feature.message.ForegroundMessageSync.snapshot.collect { snapshot ->
                 if (snapshot != null && snapshot.identity == accountRequests.awaitCurrentIdentity()) {
                     applyForegroundMessageUnread(snapshot)
+                }
+            }
+        }
+        viewModelScope.launch {
+            com.android.purebilibili.core.store.MessageBadgeCleanState.cleanEvents.collect {
+                val mid = accountRequests.awaitCurrentIdentity().mid ?: 0L
+                if (com.android.purebilibili.core.store.MessageBadgeCleanState.isCleaned(mid)) {
+                    _uiState.update { it.copy(messageUnreadCount = 0) }
                 }
             }
         }
@@ -832,6 +903,13 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         if (!didSwitchCategory) return
         com.android.purebilibili.core.util.CardPositionManager.isSwitchingCategory = true
         startCategoryLoad(category, popularSubToLoad)
+        if (category == HomeCategory.POPULAR) {
+            PopularSubCategory.entries.forEach { sub ->
+                scheduleMissingAvatarsBackfill(HomeCategory.POPULAR, sub)
+            }
+        } else {
+            scheduleMissingAvatarsBackfill(category, popularSubToLoad)
+        }
     }
 
     /** 只在内存终止通知采样；分页标记始终对应已发布的列表。 */
@@ -861,6 +939,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             headerOffsetDp = headerOffsetDp,
             tabsCollapsed = tabsCollapsed,
             recommendationFeedKey = committedRecommendFeedKey.takeIf { category == HomeCategory.RECOMMEND },
+            recommendSourceCursors = committedRecommendSourceCursors.toStorageMap().takeIf { category == HomeCategory.RECOMMEND }.orEmpty(),
         )
     }
 
@@ -877,7 +956,6 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         ) return
         feedRequests.cancelAndJoinForMemoryRecovery()
         if (!accountRequests.isCurrent(identity)) return
-        pendingStartupRecommendations.update { null }
         var blocked: Set<Long>
         var videos: kotlinx.collections.immutable.ImmutableList<VideoItem>
         do {
@@ -908,7 +986,12 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
         refreshIdx = snapshot.recommendRequestIndex
         committedRecommendRefreshIdx = snapshot.recommendRequestIndex
-        if (category == HomeCategory.RECOMMEND) committedRecommendFeedKey = snapshot.recommendationFeedKey
+        if (category == HomeCategory.RECOMMEND) {
+            val restoredCursors = HomeFeedSourceCursors.fromStorageMap(snapshot.recommendSourceCursors)
+            recommendSourceCursors = restoredCursors
+            committedRecommendSourceCursors = restoredCursors
+            committedRecommendFeedKey = snapshot.recommendationFeedKey
+        }
         val content = CategoryContent(videos = videos, pageIndex = snapshot.pageIndex, hasMore = snapshot.hasMore)
         _uiState.update { current ->
             val updated = if (category == HomeCategory.POPULAR) {
@@ -1164,6 +1247,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         if (shouldLoad) {
             startCategoryLoad(HomeCategory.POPULAR, subCategory)
         }
+        scheduleMissingAvatarsBackfill(HomeCategory.POPULAR, subCategory)
     }
     
     //  [新增] 添加到稍后再看
@@ -1368,12 +1452,13 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         val category = HomeCategory.RECOMMEND
         val subCategory = _uiState.value.popularSubCategory
         feedRequests.cancelAndJoin(homeFeedRequestTarget(category, subCategory))
-        pendingStartupRecommendations.update { null }
         _pendingMemoryRecovery.update { snapshot -> snapshot?.takeUnless { it.category == category.name } }
         _undoSnapshot = null
         cancelUndoDismiss()
         refreshIdx = 0
         committedRecommendRefreshIdx = 0
+        recommendSourceCursors = HomeFeedSourceCursors()
+        committedRecommendSourceCursors = HomeFeedSourceCursors()
         committedRecommendFeedKey = null
         _uiState.update { state ->
             state.updateHomeCategoryContent(category) { CategoryContent() }.copy(
@@ -1391,6 +1476,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         category: HomeCategory,
         popularSubCategory: PopularSubCategory,
         force: Boolean = false,
+        preserveLoadedPages: Boolean = false,
     ) {
         if (!homeFeedActivated) return
         // 直播列表由独立页面持有；首页只同步导航，不重复请求、缓存直播数据。
@@ -1409,7 +1495,12 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             val needsLoad = force || (target.videos.isEmpty() && target.liveRooms.isEmpty() &&
                 !target.isLoading && target.error == null)
             if (needsLoad) {
-                fetchData(isLoadMore = false, category = category, popularSubCategory = popularSubCategory)
+                fetchData(
+                    isLoadMore = false,
+                    category = category,
+                    popularSubCategory = popularSubCategory,
+                    preserveLoadedPages = preserveLoadedPages,
+                )
             } else if (category == HomeCategory.RECOMMEND) {
                 val runtime = syncTodayWatchPluginState(clearWhenDisabled = true)
                 if (shouldAutoRebuildTodayWatchPlan(
@@ -1445,9 +1536,66 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    internal fun clearPendingForegroundAutoRefresh() {
+        _foregroundAutoRefreshDeadlineElapsedMs.value = null
+    }
+
+    internal fun consumePendingForegroundAutoRefresh(
+        nowElapsedMs: Long,
+        isTopLevelActive: Boolean,
+        pageOnScreen: Boolean,
+        homeFeedWorkAllowed: Boolean,
+        isReturningFromVideoDetail: Boolean,
+        videoCardReturnGestureInProgress: Boolean,
+        category: HomeCategory,
+        popularSubCategory: PopularSubCategory,
+    ) {
+        val deadline = _foregroundAutoRefreshDeadlineElapsedMs.value ?: return
+        if (nowElapsedMs > deadline || isReturningFromVideoDetail || videoCardReturnGestureInProgress) {
+            _foregroundAutoRefreshDeadlineElapsedMs.value = null
+            return
+        }
+        val categoryState = _uiState.value.homeCategoryContent(category, popularSubCategory)
+        if (!shouldConsumePendingForegroundAutoRefresh(
+                pendingDeadlineElapsedMs = deadline,
+                nowElapsedMs = nowElapsedMs,
+                homeFeedActivated = homeFeedActivated,
+                isTopLevelActive = isTopLevelActive,
+                pageOnScreen = pageOnScreen,
+                homeFeedWorkAllowed = homeFeedWorkAllowed,
+                isReturningFromVideoDetail = isReturningFromVideoDetail,
+                videoCardReturnGestureInProgress = videoCardReturnGestureInProgress,
+                category = category,
+                isLoading = categoryState.isLoading,
+                isRefreshing = _isRefreshing.value,
+            )
+        ) {
+            if (categoryState.isLoading || _isRefreshing.value) {
+                _foregroundAutoRefreshDeadlineElapsedMs.value = null
+            }
+            return
+        }
+        _foregroundAutoRefreshDeadlineElapsedMs.value = null
+        if (category == HomeCategory.RECOMMEND || category == HomeCategory.FOLLOW) {
+            refresh(
+                category = category,
+                popularSubCategory = popularSubCategory,
+                isAutomatic = true,
+            )
+        } else {
+            startCategoryLoad(
+                category = category,
+                popularSubCategory = popularSubCategory,
+                force = true,
+                preserveLoadedPages = shouldAdvancePagedFeedOnManualRefresh(category, popularSubCategory),
+            )
+        }
+    }
+
     fun refresh(
         category: HomeCategory = _uiState.value.currentCategory,
         popularSubCategory: PopularSubCategory = _uiState.value.popularSubCategory,
+        isAutomatic: Boolean = false,
         onNewCards: ((Set<String>) -> Unit)? = null,
     ) {
         if (!homeFeedActivated || shouldEmbedLivePageInHomeTopTab(category)) return
@@ -1499,8 +1647,12 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 }
             
                 //  数据加载完成后再更新 refreshKey，避免闪烁
-                //  刷新成功后显示趣味提示
-                val refreshMessage = com.android.purebilibili.core.util.EasterEggs.getRefreshMessage()
+                //  自动刷新不弹彩蛋提示；手动刷新成功后显示趣味提示
+                val refreshMessage = if (isAutomatic) {
+                    null
+                } else {
+                    com.android.purebilibili.core.util.EasterEggs.getRefreshMessage()
+                }
                 val undoAvailable = shouldExposeHomeRefreshUndo(
                     refreshingCategory = refreshingCategory,
                     snapshot = _undoSnapshot
@@ -1709,9 +1861,16 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             )
         ) {
             // 原始未读相同不会再次发布 StateFlow；本地清理状态仍须立即应用。
-            com.android.purebilibili.feature.message.ForegroundMessageSync.snapshot.value
+            val snapshot = com.android.purebilibili.feature.message.ForegroundMessageSync.snapshot.value
                 ?.takeIf { it.identity == accountRequests.identity }
-                ?.let(::applyForegroundMessageUnread)
+            if (snapshot != null) {
+                applyForegroundMessageUnread(snapshot)
+            } else if (com.android.purebilibili.core.store.MessageBadgeCleanState.isCleaned(
+                    accountRequests.identity.mid ?: 0L
+                )
+            ) {
+                _uiState.update { it.copy(messageUnreadCount = 0) }
+            }
             return
         }
         if (messageUnreadRefreshJob?.isActive == true) return
@@ -1752,7 +1911,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(messageUnreadCount = displayed) }
     }
 
-    private suspend fun restoreStartupRecommendFeed(identity: AccountSessionIdentity): Boolean {
+    private suspend fun restoreStartupRecommendFeedFallback(
+        identity: AccountSessionIdentity,
+        failureMessage: String,
+    ): Boolean {
         TokenManager.sessionRestored.first { it }
         ensureAccountCurrent(identity)
         val context = getApplication<Application>()
@@ -1775,7 +1937,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         videos, feedback.dislikedBvids, feedback.dislikedCreatorMids, feedback.dislikedKeywords,
                     )
                 },
-            ).filteredVideos.toImmutableList()
+                appContext = context,
+            ).filteredVideos.let { fillHomeRecommendationAvatars(it) }.toImmutableList()
         }
         if (visible.isEmpty() ||
             withContext(Dispatchers.IO) { VideoRepository.currentHomeStartupFeedKey() } != key
@@ -1784,7 +1947,14 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         val content = _uiState.value.homeCategoryContent(HomeCategory.RECOMMEND)
         if (content.videos.isNotEmpty() || !content.isLoading) return false
         committedRecommendFeedKey = key
-        updateCategoryState(HomeCategory.RECOMMEND) { it.copy(videos = visible) }
+        updateCategoryState(HomeCategory.RECOMMEND) { oldState ->
+            applyHomeFeedLoadFailure(
+                current = oldState.copy(videos = visible, hasMore = false),
+                isLoadMore = false,
+                message = failureMessage,
+            )
+        }
+        scheduleMissingAvatarsBackfill(HomeCategory.RECOMMEND)
         return true
     }
 
@@ -1793,6 +1963,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         isManualRefresh: Boolean = false,
         category: HomeCategory = _uiState.value.currentCategory,
         popularSubCategory: PopularSubCategory = _uiState.value.popularSubCategory,
+        preserveLoadedPages: Boolean = false,
     ): Int? {
         val identity = accountRequests.identity
         ensureAccountCurrent(identity)
@@ -1825,6 +1996,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             _uiState.value.categoryStates[currentCategory] ?: CategoryContent()
         }
+        val mergeWithLoadedPages = preserveLoadedPages && currentCategoryState.videos.isNotEmpty()
         val advanceOnManualRefresh = shouldAdvancePagedFeedOnManualRefresh(
             category = currentCategory,
             popularSubCategory = popularSubCategory
@@ -1841,33 +2013,22 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             isManualRefresh = isManualRefresh,
             currentRefreshIndex = refreshIdx
         )
-
-        val pending = pendingStartupRecommendations.value
-            .takeIf { currentCategory == HomeCategory.RECOMMEND && isManualRefresh }
-        val pendingResponse = if (pending != null) {
-            val currentKey = withContext(Dispatchers.IO) { VideoRepository.currentHomeStartupFeedKey() }
-            ensureAccountCurrent(identity)
-            val sameScope = pending.startupFeedKey == currentKey
-            if (!sameScope) pendingStartupRecommendations.update { null }
-            pending.takeIf { sameScope }
-        } else null
-        var restoredStartupFeed = false
-        val response = if (pendingResponse != null) Result.success(pendingResponse) else coroutineScope {
-            val startupRestore = if (currentCategory == HomeCategory.RECOMMEND &&
-                !isLoadMore && !isManualRefresh && currentCategoryState.videos.isEmpty()
-            ) launch { restoredStartupFeed = restoreStartupRecommendFeed(identity) } else null
-            val result = loadHomeFeedVideos(
-                category = currentCategory,
-                popularSubCategory = popularSubCategory,
-                pageToFetch = pageToFetch,
-                recommendRequestIndex = recommendRequestIndex,
-                refreshCount = homeRefreshCount,
-                isLoadMore = isLoadMore,
-                isManualRefresh = isManualRefresh,
-            )
-            if (result.isSuccess) startupRestore?.cancelAndJoin() else startupRestore?.join()
-            result
+        val requestSourceCursors = if (!isLoadMore && !isManualRefresh) {
+            HomeFeedSourceCursors()
+        } else {
+            recommendSourceCursors
         }
+
+        val response = loadHomeFeedVideos(
+            category = currentCategory,
+            popularSubCategory = popularSubCategory,
+            pageToFetch = pageToFetch,
+            recommendRequestIndex = recommendRequestIndex,
+            recommendSourceCursors = requestSourceCursors,
+            refreshCount = homeRefreshCount,
+            isLoadMore = isLoadMore,
+            isManualRefresh = isManualRefresh,
+        )
         val homeFeedNotice = response.getOrNull()?.notice
         val videoResult = response.map { it.videos }
         ensureAccountCurrent(identity)
@@ -1907,7 +2068,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 "响应 category=$currentCategory isLoadMore=$isLoadMore " +
                     "原始=${videos.size} 过滤后=${prepared.validVideoCount}",
             )
-            if (pendingResponse == null && shouldAdvanceRecommendFeedRequestIndex(
+            if (shouldAdvanceRecommendFeedRequestIndex(
                     category = currentCategory,
                     isLoadMore = isLoadMore,
                     isManualRefresh = isManualRefresh,
@@ -1916,26 +2077,22 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             ) {
                 refreshIdx = maxOf(refreshIdx, recommendRequestIndex)
             }
+            if (currentCategory == HomeCategory.RECOMMEND) {
+                val succeededSources = response.getOrNull()?.succeededSources.orEmpty()
+                if (succeededSources.isNotEmpty()) {
+                    recommendSourceCursors = requestSourceCursors.advance(succeededSources)
+                }
+            }
             
             // Filtering and de-duplication already ran on Dispatchers.Default above.
-            val validVideoCount = prepared.validVideoCount
             val filteredVideos = prepared.filteredVideos
-
-            val shownVideos = _uiState.value.homeCategoryContent(currentCategory, popularSubCategory).videos
-            if (restoredStartupFeed && shownVideos.isNotEmpty()) {
-                val shownBvids = shownVideos.mapTo(HashSet()) { it.bvid }
-                if (filteredVideos.any { it.bvid !in shownBvids }) {
-                    val freshPage = response.getOrThrow()
-                    pendingStartupRecommendations.update { freshPage }
-                }
-                // 快照已露出。等用户刷新再提交新批次，避免插入卡片导致正在浏览的列表跳动。
-                updateCategoryState(HomeCategory.RECOMMEND) { it.copy(isLoading = false) }
-                return@onSuccess
-            }
             
             val useIncrementalRecommendRefresh = !isLoadMore &&
                 currentCategory == HomeCategory.RECOMMEND &&
                 keepRecommendOldContent
+            val startupKey = response.getOrNull()?.startupFeedKey
+            val reuseRecommendationAvatars = currentCategory == HomeCategory.RECOMMEND &&
+                (currentCategoryState.videos.isEmpty() || committedRecommendFeedKey == startupKey)
 
             // The list may change while CPU work is suspended (dismiss/feedback/account).
             // Rebase on the latest immutable list before committing; never restore a removed card.
@@ -1955,6 +2112,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         responseVideos = filteredVideos,
                         isLoadMore = isLoadMore,
                         isIncrementalRefresh = useIncrementalRecommendRefresh,
+                        preserveLoadedPages = mergeWithLoadedPages,
+                        reuseRecommendationAvatars = reuseRecommendationAvatars,
                         keySelector = HomeFeedMergePolicy::keyOf,
                         requestVideos = currentCategoryState.videos,
                         filterRetainedVideos = { retained ->
@@ -1971,7 +2130,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             // No suspension from this identity check through the synchronous state update.
             val incomingVideos = merge.incomingVideos
             val addedCount = merge.addedCount
-            if (incomingVideos.isNotEmpty() || useIncrementalRecommendRefresh) {
+            if (incomingVideos.isNotEmpty() || useIncrementalRecommendRefresh || mergeWithLoadedPages) {
                 val updateContent: (CategoryContent) -> CategoryContent = { oldState ->
                     oldState.copy(
                         videos = merge.videos,
@@ -1985,12 +2144,13 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                             pageToFetch = pageToFetch,
                             incomingCount = incomingVideos.size,
                             previousPageIndex = oldState.pageIndex,
+                            preserveLoadedPages = mergeWithLoadedPages,
                         ),
-                        hasMore = if (currentCategory == HomeCategory.POPULAR) {
-                            supportsPopularLoadMore(popularSubCategory)
-                        } else {
-                            merge.videos.size < HOME_FEED_MAX_CARDS
-                        }
+                        hasMore = when {
+                            mergeWithLoadedPages -> oldState.hasMore && merge.videos.size < HOME_FEED_MAX_CARDS
+                            currentCategory == HomeCategory.POPULAR -> supportsPopularLoadMore(popularSubCategory)
+                            else -> merge.videos.size < HOME_FEED_MAX_CARDS
+                        },
                     )
                 }
                 if (currentCategory == HomeCategory.POPULAR) {
@@ -2002,9 +2162,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 if (useIncrementalRecommendRefresh && isManualRefresh) {
                     refreshNewItemsCount = addedCount
                 }
-                val startupKey = response.getOrNull()?.startupFeedKey
                 if (currentCategory == HomeCategory.RECOMMEND) {
                     committedRecommendRefreshIdx = refreshIdx
+                    committedRecommendSourceCursors = recommendSourceCursors
                     committedRecommendFeedKey = startupKey
                 }
                 if (!isLoadMore && startupKey != null && incomingVideos.isNotEmpty()) {
@@ -2014,10 +2174,12 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                             accountRequests.isCurrent(identity)
                     }
                 }
+                scheduleMissingAvatarsBackfill(currentCategory, popularSubCategory)
             } else {
                  //  全被过滤掉了 OR 空列表
                  val updateContent: (CategoryContent) -> CategoryContent = { oldState ->
                     oldState.copy(
+                        videos = if (reuseRecommendationAvatars) merge.videos else oldState.videos,
                         isLoading = false,
                         error = if (!isLoadMore && oldState.videos.isEmpty()) "没有更多内容了" else null,
                         hasMore = false,
@@ -2037,16 +2199,22 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                      updateCategoryState(currentCategory, updateContent)
                  }
             }
-            if (pendingResponse != null) pendingStartupRecommendations.update { null }
         }.onFailure { error ->
-            val updateContent: (CategoryContent) -> CategoryContent = { oldState ->
-                if (restoredStartupFeed && oldState.videos.isNotEmpty()) oldState.copy(isLoading = false)
-                else applyHomeFeedLoadFailure(oldState, isLoadMore, error.message ?: "网络错误")
-            }
-            if (currentCategory == HomeCategory.POPULAR) {
-                updatePopularCategoryState(popularSubCategory, updateContent)
-            } else {
-                updateCategoryState(currentCategory, updateContent)
+            val errorMessage = error.message ?: "网络错误"
+            val restoredFallback = currentCategory == HomeCategory.RECOMMEND &&
+                !isLoadMore &&
+                !isManualRefresh &&
+                _uiState.value.homeCategoryContent(HomeCategory.RECOMMEND).videos.isEmpty() &&
+                restoreStartupRecommendFeedFallback(identity, errorMessage)
+            if (!restoredFallback) {
+                val updateContent: (CategoryContent) -> CategoryContent = { oldState ->
+                    applyHomeFeedLoadFailure(oldState, isLoadMore, errorMessage)
+                }
+                if (currentCategory == HomeCategory.POPULAR) {
+                    updatePopularCategoryState(popularSubCategory, updateContent)
+                } else {
+                    updateCategoryState(currentCategory, updateContent)
+                }
             }
             if (currentCategory == HomeCategory.RECOMMEND) {
                 val runtime = syncTodayWatchPluginState(clearWhenDisabled = true)
@@ -2086,6 +2254,96 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun updateCategoryState(category: HomeCategory, update: (CategoryContent) -> CategoryContent) {
         _uiState.update { it.updateHomeCategoryContent(category, update) }
+    }
+
+    private fun scheduleMissingAvatarsBackfill(
+        category: HomeCategory = _uiState.value.currentCategory,
+        subCategory: PopularSubCategory = _uiState.value.popularSubCategory,
+    ) {
+        if (!showHomeUpAvatarsEnabled) return
+        val targetSubCategory = subCategory.takeIf { category == HomeCategory.POPULAR }
+        val currentVideos = _uiState.value.homeCategoryContent(category, subCategory).videos
+        if (currentVideos.isEmpty()) return
+
+        fun applyFacesToState(faces: Map<Long, String>) {
+            if (faces.isEmpty()) return
+            val updateBlock: (CategoryContent) -> CategoryContent = { oldState ->
+                val updated = applyResolvedHomeAvatars(oldState.videos, faces)
+                if (updated === oldState.videos) oldState else oldState.copy(videos = updated.toImmutableList())
+            }
+            if (category == HomeCategory.POPULAR) {
+                updatePopularCategoryState(subCategory, updateBlock)
+            } else {
+                updateCategoryState(category, updateBlock)
+            }
+        }
+
+        val cachedFaces = HashMap<Long, String>()
+        for (video in currentVideos) {
+            val mid = video.owner.mid
+            if (mid > 0L && video.owner.face.isBlank() && mid !in cachedFaces) {
+                val cachedFace = VideoRepository.getCachedCreatorCardStats(mid)?.face.orEmpty()
+                if (cachedFace.isNotBlank()) {
+                    cachedFaces[mid] = cachedFace
+                }
+            }
+        }
+        applyFacesToState(cachedFaces)
+
+        val afterMemoryVideos = _uiState.value.homeCategoryContent(category, subCategory).videos
+        val allMissingMids = collectMissingHomeAvatarMids(afterMemoryVideos, maxCount = Int.MAX_VALUE)
+        val hasKnownFacesToPersist = afterMemoryVideos.any { it.owner.mid > 0L && it.owner.face.isNotBlank() }
+        if (allMissingMids.isEmpty() && !hasKnownFacesToPersist) return
+
+        val jobKey = category to targetSubCategory
+        val identity = accountRequests.identity
+        val context = getApplication<Application>()
+        avatarBackfillJobs[jobKey]?.cancel()
+        avatarBackfillJobs[jobKey] = accountRequests.launch {
+            if (hasKnownFacesToPersist) {
+                HomeUpAvatarCacheStore.rememberFacesFromVideos(context, afterMemoryVideos)
+            }
+            if (allMissingMids.isEmpty()) return@launch
+
+            val persistedFaces = HomeUpAvatarCacheStore.readFaces(context, allMissingMids)
+            if (persistedFaces.isNotEmpty()) {
+                ensureAccountCurrent(identity)
+                applyFacesToState(persistedFaces)
+            }
+
+            val latestVideos = _uiState.value.homeCategoryContent(category, subCategory).videos
+            val snapshotAttempted = synchronized(attemptedAvatarMids) { attemptedAvatarMids.toHashSet() }
+            val networkMissingMids = collectMissingHomeAvatarMids(latestVideos, snapshotAttempted)
+            if (networkMissingMids.isEmpty()) return@launch
+
+            val semaphore = Semaphore(4)
+            val resolvedPairs = coroutineScope {
+                networkMissingMids.map { mid ->
+                    async(Dispatchers.IO) {
+                        semaphore.withPermit {
+                            val face = VideoRepository.getCreatorCardStats(mid)
+                                .getOrNull()
+                                ?.face
+                                .orEmpty()
+                            mid to face
+                        }
+                    }
+                }.awaitAll()
+            }
+            synchronized(attemptedAvatarMids) {
+                if (attemptedAvatarMids.size > 512) {
+                    attemptedAvatarMids.clear()
+                }
+                attemptedAvatarMids.addAll(networkMissingMids)
+            }
+            val resolvedFaces = resolvedPairs
+                .filter { (_, face) -> face.isNotBlank() }
+                .toMap()
+            if (resolvedFaces.isEmpty()) return@launch
+            HomeUpAvatarCacheStore.putFaces(context, resolvedFaces)
+            ensureAccountCurrent(identity)
+            applyFacesToState(resolvedFaces)
+        }
     }
 
     private suspend fun fetchFollowFeed(

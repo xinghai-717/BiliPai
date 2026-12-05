@@ -1,6 +1,8 @@
 // 私信收件箱页面
 package com.android.purebilibili.feature.message
 
+import com.android.purebilibili.app.rememberStatusBarLazyListState
+
 import com.android.purebilibili.navigation3.NavigationControlMotionGroup
 import com.android.purebilibili.navigation3.LocalNavigationControlMotionGroup
 import com.android.purebilibili.navigation3.rememberNavigationControlMotionGroup
@@ -115,10 +117,15 @@ fun InboxScreen(
             }
         }
     }
-    // 进消息中心本地清空角标，退出不还原（官方 cleanUnread）。
-    LaunchedEffect(accountIdentity) {
-        com.android.purebilibili.core.store.MessageBadgeCleanState
-            .clean(com.android.purebilibili.core.store.TokenManager.midCache ?: 0L)
+    // 进出消息中心本地清空角标，退出不还原（官方 cleanUnread）。
+    val cleanMid = accountIdentity.mid ?: com.android.purebilibili.core.store.TokenManager.midCache ?: 0L
+    LaunchedEffect(cleanMid) {
+        com.android.purebilibili.core.store.MessageBadgeCleanState.clean(cleanMid)
+    }
+    DisposableEffect(cleanMid) {
+        onDispose {
+            com.android.purebilibili.core.store.MessageBadgeCleanState.clean(cleanMid)
+        }
     }
     val outsideActionLimit = if (paneWidth < 360.dp) 0 else 2
     val webThemeQuery = if (AppSurfaceTokens.surface().luminance() < 0.5f) "native.theme=2&night=1" else "native.theme=1&night=0"
@@ -235,6 +242,7 @@ fun InboxScreen(
                 indicatorTopInset = paddingValues.calculateTopPadding()
             ) {
                 LazyColumn(
+                    state = rememberStatusBarLazyListState(),
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(top = paddingValues.calculateTopPadding() + 8.dp, bottom = paddingValues.calculateBottomPadding() + 8.dp)
                 ) {

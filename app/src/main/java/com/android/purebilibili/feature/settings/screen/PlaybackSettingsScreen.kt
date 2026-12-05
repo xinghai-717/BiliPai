@@ -1,6 +1,8 @@
 // 文件路径: feature/settings/PlaybackSettingsScreen.kt
 package com.android.purebilibili.feature.settings
 
+import com.android.purebilibili.app.StatusBarScrollableContent
+
 import com.android.purebilibili.core.ui.AppContentColors
 import com.android.purebilibili.core.ui.components.AppIcon
 import com.android.purebilibili.core.ui.components.AppSurface
@@ -87,6 +89,7 @@ import com.android.purebilibili.core.ui.components.*
 import com.android.purebilibili.core.ui.animation.EntranceGroup
 import com.android.purebilibili.core.ui.animation.entrance
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.android.purebilibili.core.store.navigation.NavigationSettingsStore
 import com.android.purebilibili.core.ui.AppShapes
 import com.android.purebilibili.core.ui.ContainerLevel
 
@@ -149,6 +152,7 @@ fun PlaybackSettingsContent(
     }
     val playerConfiguration = rememberSettingsPlayerConfiguration()
     val listState = rememberLazyListState()
+    StatusBarScrollableContent(listState)
     val focusRequest by SettingsSearchFocusController.request.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val warningTint = AppContentColors.warning()
@@ -541,7 +545,7 @@ SettingsItemAnchor("playback.video_second_codec_preference") {
                             AppSwitchPreference(
                                 icon = rememberSettingsSemanticIcon(SettingsIconRole.LONG_PRESS_SPEED_SLIDE),
                                 title = playbackSettingTitle("playback.two_finger_vertical_speed_enabled"),
-                                subtitle = "在视频画面中双指上下滑动，随时调节播放倍速",
+                                subtitle = "全屏未放大时双指上下滑动调速，放大后双指拖动画面",
                                 checked = twoFingerVerticalSpeedEnabled,
                                 onCheckedChange = { enabled ->
                                     scope.launch { SettingsManager.setTwoFingerVerticalSpeedEnabled(context, enabled) }
@@ -862,6 +866,24 @@ SettingsItemAnchor("playback.video_second_codec_preference") {
             }
 
             miniPlayerPreferenceGroup(PlaybackMiniPlayerGroup.NOW_PLAYING_BAR) {
+                val returnHomeFromVideoChain by remember(context) {
+                    NavigationSettingsStore.getReturnHomeFromVideoChain(context)
+                }.collectAsStateWithLifecycle(initialValue = false)
+                AppPreferenceDivider()
+                SettingsItemAnchor("playback.return_home_from_video_chain") {
+                    AppSwitchPreference(
+                        icon = rememberSettingsSemanticIcon(SettingsIconRole.HOME_FEED),
+                        title = playbackSettingTitle("playback.return_home_from_video_chain"),
+                        subtitle = "从视频详情打开另一条视频后，返回时直接回到首页",
+                        checked = returnHomeFromVideoChain,
+                        onCheckedChange = { enabled ->
+                            settingsScope.launch {
+                                NavigationSettingsStore.setReturnHomeFromVideoChain(context, enabled)
+                            }
+                        },
+                        iconTint = AppContentColors.secondaryText(),
+                    )
+                }
                 AppPreferenceDivider()
                 SettingsItemAnchor("playback.audio_now_playing_bar_enabled") {
                     AppSwitchPreference(
@@ -1499,7 +1521,6 @@ SettingsItemAnchor("playback.video_second_codec_preference") {
                     val mobileQuality = playbackPreferences.mobileQuality
                     val defaultAudioQuality = playbackPreferences.defaultAudioQuality
                     val autoHighestQualityEnabled = playbackPreferences.autoHighestQualityEnabled
-                    val directedTrafficEnabled = playbackPreferences.directedTrafficEnabled
                     val resilientVideoBuffer by remember(context) { SettingsManager.getResilientVideoBuffer(context) }
                         .collectAsStateWithLifecycle(
                             initialValue = remember(context) { SettingsManager.getResilientVideoBufferSync(context) }
@@ -1608,25 +1629,15 @@ SettingsItemAnchor("playback.video_second_codec_preference") {
                         }
                         AppPreferenceDivider()
 
-                                SettingsItemAnchor("playback.directed_traffic_enabled") {
-                                    AppSwitchPreference(
-                                        icon = rememberSettingsSemanticIcon(SettingsIconRole.DIRECTED_TRAFFIC),
+                        SettingsItemAnchor("playback.directed_traffic_enabled") {
+                            AppPreference(
+                                icon = rememberSettingsSemanticIcon(SettingsIconRole.DIRECTED_TRAFFIC),
                                 title = playbackSettingTitle("playback.directed_traffic_enabled"),
-                                subtitle = if (directedTrafficEnabled) {
-                                    "移动网络下尝试使用套餐内定向流量（实验性）"
-                                } else {
-                                    "若套餐含 B 站定向流量，建议开启"
-                                },
-                                checked = directedTrafficEnabled,
-                                onCheckedChange = {
-                                    scope.launch {
-                                        com.android.purebilibili.core.store.SettingsManager
-                                            .setBiliDirectedTrafficEnabled(context, it)
-                                    }
-                                },
-                                iconTint = AppContentColors.secondaryText()
+                                subtitle = "支持套餐定向流量，实际用量可在运营商流量记录中查看",
+                                value = "自动",
+                                showChevron = false,
                             )
-                                }
+                        }
 
                         AppPreferenceDivider()
 
@@ -1959,7 +1970,7 @@ private fun PlaybackInteractionSettingsSection(
     val subtitlePreferenceDescription = when (subtitleAutoPreference) {
         SubtitleAutoPreference.OFF -> "默认关闭字幕"
         SubtitleAutoPreference.ON -> "自动开启可用字幕"
-        SubtitleAutoPreference.WITHOUT_AI -> "仅自动启用非 AI 字幕"
+        SubtitleAutoPreference.WITHOUT_AI -> "自动启用一条非 AI 字幕"
         SubtitleAutoPreference.AUTO -> "静音时可自动启用 AI 字幕"
         SubtitleAutoPreference.CHINESE_ONLY -> "只开启中文字幕，含 AI 中文；没有中文字幕时不开启"
     }
@@ -2041,11 +2052,7 @@ private fun PlaybackInteractionSettingsSection(
             AppSwitchPreference(
                 icon = rememberSettingsSemanticIcon(SettingsIconRole.SPACE_PLAYED_VIDEO_LOCATE),
                 title = playbackSettingTitle("playback.space_played_video_locate_prompt_enabled"),
-                subtitle = if (spacePlayedVideoLocatePromptEnabled) {
-                    "从视频进入 UP 主页时，显示刚看过的视频入口"
-                } else {
-                    "关闭后不再显示“刚刚看过”的定位提示"
-                },
+                subtitle = "显示最近观看提示与快捷定位，播放记录内也可定位投稿",
                 checked = spacePlayedVideoLocatePromptEnabled,
                 onCheckedChange = {
                     scope.launch {
@@ -2753,6 +2760,7 @@ internal enum class PlaybackMiniPlayerGroup(
     ),
     NOW_PLAYING_BAR(
         AppPreferenceGroupSegment.MIDDLE,
+        "playback.return_home_from_video_chain",
         "playback.audio_now_playing_bar_enabled",
         "playback.audio_now_playing_bar_opens_audio_mode",
         "playback.audio_now_playing_bar_delete_button",
@@ -2809,7 +2817,6 @@ internal enum class PlaybackFullscreenGroup(private vararg val settingIds: Strin
         "playback.pause_on_player_collapse_enabled",
         "playback.portrait_swipe_to_fullscreen_enabled",
         "playback.direct_portrait_story_entry",
-        "playback.fullscreen_button_opens_portrait_feed",
         "playback.portrait_only_vertical_recommendations",
         "playback.launch_to_portrait_feed_on_startup",
         "playback.portrait_swipe_down_minimize_enabled",
@@ -2840,6 +2847,7 @@ internal enum class PlaybackFullscreenGroup(private vararg val settingIds: Strin
     LAYOUT(
         "playback.tablet_comment_panel_width_preset",
         "playback.tablet_secondary_default_tab",
+        "playback.tablet_secondary_danmaku_actions_enabled",
         "playback.fullscreen_mode",
         "playback.fullscreen_aspect_ratio",
         "playback.fullscreen_gesture_reverse",
@@ -3195,9 +3203,6 @@ SettingsItemAnchor("playback.seek_backward_seconds") {
         .collectAsStateWithLifecycle(initialValue = false)
         val portraitSwipeToFullscreenEnabled = playerConfiguration.portraitSwipeToFullscreenEnabled
         val directPortraitStoryEntry = playerConfiguration.directPortraitStoryEntry
-        val fullscreenButtonOpensPortraitFeed by remember(context) {
-            SettingsManager.getFullscreenButtonOpensPortraitFeed(context)
-        }.collectAsStateWithLifecycle(initialValue = true)
         val portraitOnlyVerticalRecommendations by remember(context) { com.android.purebilibili.core.store.SettingsManager.getPortraitOnlyVerticalRecommendations(context) }
         .collectAsStateWithLifecycle(initialValue = false)
         val launchToPortraitFeedOnStartup = playerConfiguration.launchToPortraitFeedOnStartup
@@ -3302,22 +3307,6 @@ SettingsItemAnchor("playback.portrait_player_collapse_mode") {
                     }
                 },
                 iconTint = AppContentColors.secondaryText()
-            )
-        }
-
-        AppPreferenceDivider()
-        SettingsItemAnchor("playback.fullscreen_button_opens_portrait_feed") {
-            AppSwitchPreference(
-                icon = rememberSettingsSemanticIcon(SettingsIconRole.FULLSCREEN_PORTRAIT_FEED),
-                title = playbackSettingTitle("playback.fullscreen_button_opens_portrait_feed"),
-                subtitle = "手机全屏方向为自动时，关闭后只全屏播放当前竖屏视频",
-                checked = fullscreenButtonOpensPortraitFeed,
-                onCheckedChange = { enabled ->
-                    scope.launch {
-                        SettingsManager.setFullscreenButtonOpensPortraitFeed(context, enabled)
-                    }
-                },
-                iconTint = AppContentColors.secondaryText(),
             )
         }
 
@@ -3688,6 +3677,9 @@ SettingsItemAnchor("playback.portrait_player_collapse_mode") {
         val tabletCommentPanelWidthPreset = playerConfiguration.tabletCommentPanelWidthPreset
         val tabletSecondaryDefaultTab by remember(context) { com.android.purebilibili.core.store.SettingsManager.getTabletSecondaryDefaultTab(context) }
             .collectAsStateWithLifecycle(initialValue = com.android.purebilibili.core.store.TabletSecondaryDefaultTab.RELATED)
+        val tabletSecondaryDanmakuActionsEnabled by remember(context) {
+            com.android.purebilibili.core.store.SettingsManager.getTabletSecondaryDanmakuActionsEnabled(context)
+        }.collectAsStateWithLifecycle(initialValue = true)
         val fullscreenMode by remember(context) { com.android.purebilibili.core.store.SettingsManager.getFullscreenMode(context) }
             .collectAsStateWithLifecycle(initialValue = com.android.purebilibili.core.store.FullscreenMode.AUTO)
         val fullscreenAspectRatio = playerConfiguration.fixedFullscreenAspectRatio
@@ -3737,6 +3729,26 @@ SettingsItemAnchor("playback.tablet_secondary_default_tab") {
                 scope.launch {
                     com.android.purebilibili.core.store.SettingsManager
                         .setTabletSecondaryDefaultTab(context, tab)
+                }
+            }
+        )
+}
+        AppPreferenceDivider()
+SettingsItemAnchor("playback.tablet_secondary_danmaku_actions_enabled") {
+        AppSwitchPreference(
+            icon = rememberSettingsSemanticIcon(SettingsIconRole.TABLET_SECONDARY_DANMAKU_ACTIONS),
+            title = settingItemTitle("playback.tablet_secondary_danmaku_actions_enabled"),
+            subtitle = if (horizontalAdaptationEnabled) {
+                "关闭后隐藏分栏右侧发弹幕与弹幕开关，腾出更多标签宽度"
+            } else {
+                "开启横屏适配后生效"
+            },
+            checked = tabletSecondaryDanmakuActionsEnabled,
+            enabled = horizontalAdaptationEnabled,
+            onCheckedChange = { enabled ->
+                scope.launch {
+                    com.android.purebilibili.core.store.SettingsManager
+                        .setTabletSecondaryDanmakuActionsEnabled(context, enabled)
                 }
             }
         )
@@ -4821,7 +4833,7 @@ private fun PortraitPlayerCollapseLivePreview(mode: com.android.purebilibili.cor
             AppText(
                 text = when (mode) {
                     com.android.purebilibili.core.store.PortraitPlayerCollapseMode.OFF ->
-                        "播放时视频区保持完整大小，不随评论滚动缩小"
+                        mode.description
                     com.android.purebilibili.core.store.PortraitPlayerCollapseMode.INTRO_ONLY ->
                         "看竖屏视频滑评论或简介时，上方画面自动缩小让出阅读空间"
                     com.android.purebilibili.core.store.PortraitPlayerCollapseMode.COMMENT_ONLY ->

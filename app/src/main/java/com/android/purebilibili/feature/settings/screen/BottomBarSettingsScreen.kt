@@ -1,6 +1,8 @@
 // 文件路径: feature/settings/BottomBarSettingsScreen.kt
 package com.android.purebilibili.feature.settings
 
+import com.android.purebilibili.app.StatusBarScrollableContent
+
 import com.android.purebilibili.core.store.navigation.NavigationSettingsStore
 import com.android.purebilibili.core.store.navigation.PhoneDockPlacement
 import com.android.purebilibili.core.store.navigation.SidebarPlacement
@@ -197,6 +199,7 @@ fun BottomBarSettingsContent(
         SettingsManager.getVideoCompanionEnabled(context)
     }.collectAsStateWithLifecycle(initialValue = true)
     val listState = rememberLazyListState()
+    StatusBarScrollableContent(listState)
     val focusRequest by SettingsSearchFocusController.request.collectAsStateWithLifecycle()
     val deviceUiProfile = remember(windowSizeClass.widthSizeClass) {
         resolveDeviceUiProfile(
@@ -249,6 +252,9 @@ fun BottomBarSettingsContent(
     val isBottomBarFloating = homeConfiguration.isBottomBarFloating
     val navigationIconCrossScaleEnabled = homeConfiguration.navigationIconCrossScaleEnabled
     val bottomBarSearchEnabled = homeConfiguration.isBottomBarSearchEnabled
+    val bottomBarSearchPanelEnabled by remember(context) {
+        SettingsManager.getBottomBarSearchPanelEnabled(context)
+    }.collectAsStateWithLifecycle(initialValue = false)
     val bottomBarSearchInsideDock = homeConfiguration.bottomBarSearchInsideDock
     val keepHomeTopSearch = homeConfiguration.keepHomeTopSearchWithBottomSearch
     val bottomBarScrollCompactEnabled = homeConfiguration.bottomBarScrollCompactEnabled
@@ -391,6 +397,36 @@ fun BottomBarSettingsContent(
                             )
                         }
                         AppPreferenceDivider()
+                        run {
+                            val visibleStartupIds = navigationConfiguration.orderedVisibleTabIds
+                            val startupOptions = buildList {
+                                add(AppSegmentOption("", "跟随底栏首位"))
+                                visibleStartupIds.forEach { tabId ->
+                                    val tab = allBottomBarTabs.firstOrNull { it.id == tabId }
+                                    if (tab != null) {
+                                        val label = itemLabels[tabId]?.takeIf { it.isNotBlank() } ?: tab.label
+                                        add(AppSegmentOption(tabId, label))
+                                    }
+                                }
+                            }
+                            val selectedStartupId = navigationConfiguration.startupBottomTabId
+                                .takeIf { id -> id.isNotBlank() && startupOptions.any { it.value == id } }
+                                .orEmpty()
+                            SettingsItemAnchor("navigation.startup_bottom_tab_id") {
+                                SettingsSingleChoicePreference(
+                                    icon = rememberSettingsSemanticIcon(SettingsIconRole.HOME_FEED),
+                                    title = "冷启动默认页",
+                                    subtitle = "冷启动后显示的底栏页面；打乱底栏排序后仍优先打开所选页面",
+                                    options = startupOptions,
+                                    selectedValue = selectedStartupId,
+                                    onSelectionChange = { tabId ->
+                                        scope.launch { NavigationSettingsStore.setStartupBottomTabId(context, tabId) }
+                                    },
+                                    iconTint = AppContentColors.secondaryText(),
+                                )
+                            }
+                        }
+                        AppPreferenceDivider()
                         SettingsItemAnchor("navigation.is_bottom_bar_floating") {
                             AppSwitchPreference(
                                 icon = rememberSettingsSemanticIcon(SettingsIconRole.FLOATING_BOTTOM_BAR),
@@ -474,6 +510,21 @@ fun BottomBarSettingsContent(
                                     checked = bottomBarSearchInsideDock,
                                     onCheckedChange = { enabled ->
                                         scope.launch { SettingsManager.setBottomBarSearchInsideDock(context, enabled) }
+                                    },
+                                    iconTint = AppContentColors.secondaryText(),
+                                )
+                            }
+                            AppPreferenceDivider()
+                            SettingsItemAnchor("navigation.bottom_bar_search_open_panel_enabled") {
+                                AppSwitchPreference(
+                                    icon = rememberSettingsSemanticIcon(SettingsIconRole.BOTTOM_BAR_SEARCH),
+                                    title = settingItemTitle("navigation.bottom_bar_search_open_panel_enabled"),
+                                    subtitle = "开启后，点击底栏搜索并输入内容后会弹出搜索联想框",
+                                    checked = bottomBarSearchPanelEnabled,
+                                    onCheckedChange = { enabled ->
+                                        scope.launch {
+                                            SettingsManager.setBottomBarSearchPanelEnabled(context, enabled)
+                                        }
                                     },
                                     iconTint = AppContentColors.secondaryText(),
                                 )

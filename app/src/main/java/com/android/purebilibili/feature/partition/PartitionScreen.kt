@@ -1,6 +1,7 @@
 // 文件路径: feature/partition/PartitionScreen.kt
 package com.android.purebilibili.feature.partition
 
+import com.android.purebilibili.app.StatusBarScrollToTopHandler
 import com.android.purebilibili.feature.home.collectAsHomeFeedState
 
 import com.android.purebilibili.core.ui.AppContentColors
@@ -499,6 +500,9 @@ fun PartitionScreen(
     onBangumiClick: (Int) -> Unit = {},
     onBangumiSeasonClick: (Long) -> Unit = {},
 ) {
+    var scrollToTopRequestId by remember { mutableIntStateOf(0) }
+    StatusBarScrollToTopHandler { scrollToTopRequestId += 1 }
+
     val headerBlurEnabled =
         com.android.purebilibili.core.ui.LocalAppThemeConfig.current.headerBlurEnabled
     val hazeState = if (
@@ -548,6 +552,7 @@ fun PartitionScreen(
             onVideoClick = { video -> onVideoClick(video.bvid, video.cid, video.pic) },
             onBangumiClick = onBangumiClick,
             onBangumiSeasonClick = onBangumiSeasonClick,
+            scrollToTopRequestId = scrollToTopRequestId,
         )
     }
 }
@@ -841,7 +846,7 @@ private fun CompactPartitionSelector(
 }
 
 @Composable
-private fun PartitionSideRail(
+internal fun PartitionSideRail(
     partitions: List<PartitionCategory>,
     selectedId: Int,
     labelMode: Int,
@@ -1107,7 +1112,8 @@ private fun PartitionSideRail(
     // This shared placement applies to glass and native MD3/Miuix; their styling stays separate.
     BoxWithConstraints(
         modifier = modifier
-            .fillMaxHeight(),
+            .fillMaxHeight()
+            .then(railGate.modifier),
     ) {
         // 在约束作用域内读取宽度，内层 Box 仅使用计算结果。
         val railDockWidth = maxWidth

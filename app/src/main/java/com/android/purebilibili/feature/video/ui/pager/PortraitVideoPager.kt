@@ -153,6 +153,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.PlaybackException
 import com.android.purebilibili.feature.video.ui.section.requiresHdrSurfaceOutput
+import com.android.purebilibili.feature.video.ui.section.isPlayerViewportZoomed
 import com.android.purebilibili.feature.video.ui.section.shouldKeepVideoPlaybackAwake
 import com.android.purebilibili.feature.video.ui.section.shouldShowLongPressSpeedFeedback
 import com.android.purebilibili.feature.video.ui.section.shouldShowLongPressSpeedHintCloseButton
@@ -295,6 +296,7 @@ private data class PortraitPlaybackFailure(
     val generation: Int,
     val snapshot: PortraitPlaybackRecoverySnapshot,
     val message: String,
+    val isPlayerError: Boolean = false,
 )
 
 /**
@@ -872,7 +874,6 @@ fun PortraitVideoPager(
             }
         }
     }
-    var currentPageScale by remember { mutableFloatStateOf(1f) }
 
     // [重构] 优先复用主播放器；仅在未传入 sharedPlayer 时才创建页内播放器
     val exoPlayer = sharedPlayer ?: remember(context) {
@@ -1179,11 +1180,29 @@ fun PortraitVideoPager(
                 playbackFailure = PortraitPlaybackFailure(
                     listenerGeneration,
                     PortraitPlaybackRecoverySnapshot(bvid, currentPlayingCid, exoPlayer.currentPosition.coerceAtLeast(0L), intent),
-                    "视频播放失败，请重试"
+                    "视频播放失败，请重试",
+                    isPlayerError = true,
                 )
                 pendingAutoPlayGeneration = -1
                 isLoading = false
             }
+
+            override fun onEvents(player: Player, events: Player.Events) {
+                val failure = playbackFailure ?: return
+                if (!failure.isPlayerError ||
+                    failure.generation != listenerGeneration || listenerGeneration != activeLoadGeneration ||
+                    player.playbackState != Player.STATE_READY || player.playerError != null
+                ) return
+
+                val (bvid, cid) = failure.snapshot
+                if (bvid != currentPlayingBvid || cid != currentPlayingCid) return
+                val mediaId = player.currentMediaItem?.mediaId
+                if (mediaId != resolvePortraitMediaId(bvid, cid) && !(useSharedPlayer && mediaId == bvid)) return
+
+                // 同一媒体恢复时可能沿用原视频输出，失败提示随播放器恢复状态清除。
+                playbackFailure = null
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
                     val bvid = latestCurrentPlayingBvid
@@ -1221,7 +1240,6 @@ fun PortraitVideoPager(
                     (useSharedPlayer && listenerGeneration == 0 && mediaId == bvid)
                 if (!matchingMedia) return
                 renderedFirstFrameGeneration = listenerGeneration
-                playbackFailure = null
                 isLoading = false
             }
         }
@@ -1506,12 +1524,15 @@ fun PortraitVideoPager(
                             )
                         ) return@fold
                         val selectionSpeed = exoPlayer.playbackParameters.speed
+                        val dolbyAudioSupported = com.android.purebilibili.core.util.MediaUtils.isDolbyAtmosAudioSupported()
                         val streamUrls = withContext(Dispatchers.Default) {
                             resolvePortraitPlaybackStreamUrls(
                                 playData = playData,
                                 targetQuality = targetQuality,
                                 isHevcSupported = com.android.purebilibili.core.util.MediaUtils.isHevcSupportedForPlayback(context),
                                 isAv1Supported = com.android.purebilibili.core.util.MediaUtils.isAv1SupportedForPlayback(context),
+                                isDolbyVisionSupported = com.android.purebilibili.core.util.MediaUtils.isDolbyVisionSupported(context),
+                                isDolbyAudioSupported = dolbyAudioSupported,
                                 requestedAudioQuality = targetAudioQuality,
                                 playbackSpeed = selectionSpeed,
                                 preferCodec = targetCodec,
@@ -1533,7 +1554,7 @@ fun PortraitVideoPager(
                             streamUrls = streamUrls,
                             cachedDashVideos = playData.dash?.video.orEmpty(),
                             cachedDashAudios = playData.dash
-                                ?.let(::collectAudioStreamCandidates)
+                                ?.let { collectAudioStreamCandidates(it, isDolbyAudioSupported = dolbyAudioSupported) }
                                 ?.map { it.track }
                                 .orEmpty(),
                             targetQuality = targetQuality,
@@ -1925,11 +1946,14 @@ fun PortraitVideoPager(
                                 aid = target.aid,
                                 targetQuality = targetQuality
                             ) ?: return@launch
+                            val dolbyAudioSupported = com.android.purebilibili.core.util.MediaUtils.isDolbyAtmosAudioSupported()
                             val streamUrls = resolvePortraitPlaybackStreamUrls(
                                 playData = playData,
                                 targetQuality = targetQuality,
                                 isHevcSupported = com.android.purebilibili.core.util.MediaUtils.isHevcSupportedForPlayback(context),
                                 isAv1Supported = com.android.purebilibili.core.util.MediaUtils.isAv1SupportedForPlayback(context),
+                                isDolbyVisionSupported = com.android.purebilibili.core.util.MediaUtils.isDolbyVisionSupported(context),
+                                isDolbyAudioSupported = dolbyAudioSupported,
                                 requestedAudioQuality = portraitRequestedAudioQuality,
                                 preferCodec = portraitPreferredCodec,
                                 secondPreferCodec = portraitSecondPreferredCodec,
@@ -1939,7 +1963,8 @@ fun PortraitVideoPager(
                                 streamUrls = streamUrls,
                                 cachedDashVideos = playData.dash?.video.orEmpty(),
                                 cachedDashAudios = playData.dash
-                                    ?.let(::collectAudioStreamCandidates)?.map { it.track }.orEmpty(),
+                                    ?.let { collectAudioStreamCandidates(it, isDolbyAudioSupported = dolbyAudioSupported) }
+                                    ?.map { it.track }.orEmpty(),
                                 targetQuality = targetQuality,
                                 cdnPlugin = portraitPlaybackCdnPlugin,
                                 preference = portraitCdnPreference,
@@ -2169,7 +2194,6 @@ fun PortraitVideoPager(
         state = pagerState,
         key = { index -> pageSlotIds.getOrNull(index) ?: (-index.toLong() - 1L) },
         userScrollEnabled = !entryTransitionInProgress && shouldEnablePortraitPagerUserScroll(
-            scale = currentPageScale,
             commentOverlayActive = portraitCommentOverlayActive,
             upPreviewActive = portraitUpPreviewActive
         ),
@@ -2300,11 +2324,6 @@ fun PortraitVideoPager(
                     isFirstPage = page == 0,
                     initialStartPositionMs = entryStartPositionMs
                 ),
-                onCurrentPageScaleChange = { scale ->
-                    if (page == pagerState.currentPage) {
-                        currentPageScale = scale
-                    }
-                },
                 onCommentOverlayActiveChange = { active ->
                     if (page == pagerState.currentPage) {
                         portraitCommentOverlayActive = active
@@ -2540,7 +2559,6 @@ private fun VideoPageItem(
     enhancement: com.android.purebilibili.feature.video.ui.components.PortraitVideoEnhancementSession,
     hasRenderedFirstFrame: Boolean,
     initialProgressPositionMs: Long,
-    onCurrentPageScaleChange: (Float) -> Unit,
     onCommentOverlayActiveChange: (Boolean) -> Unit = {},
     onUpPreviewActiveChange: (Boolean) -> Unit,
     portraitOverlayVisible: Boolean,
@@ -2556,6 +2574,7 @@ private fun VideoPageItem(
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val portraitSnackbarHostState = remember { androidx.compose.material3.SnackbarHostState() }
+    val favoriteSnackbarHostState = remember { androidx.compose.material3.SnackbarHostState() }
     val showPortraitFeedback: (String) -> Unit = { feedbackMessage ->
         if (feedbackMessage.isNotBlank()) {
             scope.launch {
@@ -2577,7 +2596,6 @@ private fun VideoPageItem(
             exoPlayer, selectedQualityId,
         )
     } else requiresHdrSurfaceOutput(selectedQualityId)
-    val portraitPageBackdrop = com.android.purebilibili.core.ui.blur.rememberChromeBackdropSource()
     val portraitGlassSupported = com.android.purebilibili.feature.video.ui.section.supportsPlayerPageGlass(
         liquidGlassEnabled = com.android.purebilibili.core.ui.LocalAppThemeConfig.current.liquidGlassEnabled,
         fullscreen = true,
@@ -2607,6 +2625,9 @@ private fun VideoPageItem(
     val capturePortraitPage = portraitGlassSupported && portraitCaptureActive &&
         com.android.purebilibili.core.ui.blur.LocalChromeBackdropRecordingAllowed.current &&
         (portraitOverlayVisible || portraitGlassCaptureVisible)
+    val portraitPageBackdrop = com.android.purebilibili.core.ui.blur.rememberChromeBackdropSource(
+        recordingEnabled = capturePortraitPage,
+    )
 
     val longPressSpeed = portraitPlayerSettings.longPressSpeed
     val longPressSpeedHintCloseEnabled = portraitPlayerSettings.longPressSpeedHintCloseEnabled
@@ -3155,7 +3176,7 @@ private fun VideoPageItem(
     var scale by remember(bvid) { mutableFloatStateOf(1f) }
     var panX by remember(bvid) { mutableFloatStateOf(0f) }
     var panY by remember(bvid) { mutableFloatStateOf(0f) }
-    val viewportZoomed by remember(bvid) { derivedStateOf { isPortraitViewportZoomed(scale) } }
+    val viewportZoomed by remember(bvid) { derivedStateOf { isPlayerViewportZoomed(scale) } }
 
     fun resetViewportTransform() {
         scale = 1f
@@ -3205,10 +3226,6 @@ private fun VideoPageItem(
                 exoPlayer.playbackParameters = latestLongPressOriginPlaybackParameters
             }
         }
-    }
-
-    LaunchedEffect(isCurrentPage, scale, onCurrentPageScaleChange) {
-        onCurrentPageScaleChange(if (isCurrentPage) scale else 1f)
     }
 
     // 横屏视频在竖屏页上下 letterbox 黑边：动态采样模糊（默认开，设置可关）
@@ -3272,7 +3289,6 @@ private fun VideoPageItem(
             setPanX = { panX = it },
             getPanY = { panY },
             setPanY = { panY = it },
-            resetViewportTransform = ::resetViewportTransform,
             isLongPressing = { isLongPressing },
             onCancelLongPress = {
                 applyPortraitTemporaryPlaybackParameters(longPressOriginPlaybackParameters)
@@ -3435,6 +3451,11 @@ private fun VideoPageItem(
         aid = activeAid,
         bvid = bvid
     )
+    val latestCanHandlePortraitInteraction by rememberUpdatedState(canHandlePortraitInteraction)
+    val latestPageEngagementSession by rememberUpdatedState(pageEngagementSession)
+    fun canShowFavoriteFeedback(): Boolean =
+        latestCanHandlePortraitInteraction && latestPageEngagementSession === pageEngagementSession
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -3486,7 +3507,7 @@ private fun VideoPageItem(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (capturePortraitPage) portraitPageBackdrop.modifier else Modifier)
+                .then(portraitPageBackdrop.modifier)
                 .portraitPageGestures(
                     context = context,
                     bvid = bvid,
@@ -3495,7 +3516,6 @@ private fun VideoPageItem(
                     danmakuTapCoordinates = danmakuTapCoordinates,
                     isCurrentPage = isCurrentPage,
                     playerGesturesEnabled = playerGesturesEnabled,
-                    viewportZoomed = viewportZoomed,
                     seekGestureHapticPolicy = seekGestureHapticPolicy,
                     overlayVisibleState = latestPortraitOverlayVisible,
                     cleanScreenState = latestPortraitCleanScreen,
@@ -4094,6 +4114,7 @@ private fun VideoPageItem(
                 danmakuSpeed = portraitDanmakuSettings.speed,
                 danmakuDisplayArea = portraitDanmakuSettings.displayArea,
                 danmakuStrokeWidth = portraitDanmakuSettings.strokeWidth,
+                danmakuTextColor = portraitDanmakuSettings.textColor,
                 danmakuLineHeight = portraitDanmakuSettings.lineHeight,
                 danmakuScrollDurationSeconds = portraitDanmakuSettings.scrollDurationSeconds,
                 danmakuStaticDurationSeconds = portraitDanmakuSettings.staticDurationSeconds,
@@ -4299,6 +4320,7 @@ private fun VideoPageItem(
                 onDanmakuSpeedChange = { scope.launch { SettingsManager.setDanmakuSpeed(context, it, portraitDanmakuScope) } },
                 onDanmakuDisplayAreaChange = { scope.launch { SettingsManager.setDanmakuArea(context, it, portraitDanmakuScope) } },
                 onDanmakuStrokeWidthChange = { scope.launch { SettingsManager.setDanmakuStrokeWidth(context, it, portraitDanmakuScope) } },
+                onDanmakuTextColorChange = { scope.launch { SettingsManager.setDanmakuTextColor(context, it, portraitDanmakuScope) } },
                 onDanmakuLineHeightChange = { scope.launch { SettingsManager.setDanmakuLineHeight(context, it, portraitDanmakuScope) } },
                 onDanmakuScrollDurationSecondsChange = {
                     scope.launch { SettingsManager.setDanmakuScrollDurationSeconds(context, it, portraitDanmakuScope) }
@@ -4485,7 +4507,25 @@ private fun VideoPageItem(
                 onToggleFavorite = {
                     if (canHandlePortraitInteraction) {
                         when (resolvePortraitFavoriteAction(false, favoriteQuickSaveDefaultFolder)) {
-                            PortraitFavoriteAction.ToggleFavorite -> pageEngagementSession.toggleFavorite()
+                            PortraitFavoriteAction.ToggleFavorite -> {
+                                pageEngagementSession.quickSaveFavorite { _, accountSession ->
+                                    scope.launch {
+                                        if (!canShowFavoriteFeedback()) return@launch
+                                        favoriteSnackbarHostState.currentSnackbarData?.dismiss()
+                                        val result = favoriteSnackbarHostState.showSnackbar(
+                                            message = "已收藏到默认收藏夹",
+                                            actionLabel = "更改",
+                                            duration = androidx.compose.material3.SnackbarDuration.Short,
+                                        )
+                                        if (result == androidx.compose.material3.SnackbarResult.ActionPerformed &&
+                                            canShowFavoriteFeedback() &&
+                                            com.android.purebilibili.feature.video.viewmodel.matchesVideoEngagementAccount(accountSession)
+                                        ) {
+                                            pageEngagementSession.openFavoriteFolders()
+                                        }
+                                    }
+                                }
+                            }
                             PortraitFavoriteAction.OpenFavoriteFolders -> pageEngagementSession.openFavoriteFolders()
                         }
                     }
@@ -4797,6 +4837,15 @@ private fun VideoPageItem(
                 onVisibilityProgressChange = { progress ->
                     upPreviewVisibilityProgress = progress
                 },
+            )
+        }
+        if (isCurrentPage) {
+            com.android.purebilibili.core.ui.components.AppSnackbarHost(
+                hostState = favoriteSnackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 24.dp),
             )
         }
         com.android.purebilibili.feature.video.ui.section.PlayerFeedbackSnackbarHost(

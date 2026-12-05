@@ -7,7 +7,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import com.android.purebilibili.data.model.response.SearchType
+import com.android.purebilibili.feature.home.components.LiquidGlassTuning
+import top.yukonga.miuix.kmp.blur.Backdrop as MiuixBackdrop
 
 /** 输入文字、联想和正文到达时，页面外壳只在其结构状态改变后重组。 */
 @Composable
@@ -42,12 +45,21 @@ internal fun SearchSuggestionsHost(
     source: State<SearchUiState>,
     onSuggestionClick: (String) -> Unit,
     modifier: Modifier = Modifier,
+    glassEnabled: Boolean = false,
+    backdrop: MiuixBackdrop? = null,
+    tuning: LiquidGlassTuning? = null,
+    darkTheme: Boolean = false,
+    anchorBounds: Rect? = null,
+    onDismiss: () -> Unit = {},
+    enabled: Boolean = true,
 ) {
+    if (!enabled) return
     val state by remember(source) {
         derivedStateOf(structuralEqualityPolicy()) {
             val current = source.value
             SearchSuggestionsState(
-                visible = current.query.isNotEmpty() && !current.showResults,
+                visible = current.query.isNotBlank() &&
+                    (!current.showResults || current.query.trim() != current.submittedQuery),
                 suggestions = current.suggestions,
             )
         }
@@ -57,6 +69,12 @@ internal fun SearchSuggestionsHost(
             suggestions = state.suggestions,
             onSuggestionClick = onSuggestionClick,
             modifier = modifier,
+            glassEnabled = glassEnabled,
+            backdrop = backdrop,
+            tuning = tuning,
+            darkTheme = darkTheme,
+            anchorBounds = anchorBounds,
+            onDismiss = onDismiss,
         )
     }
 }

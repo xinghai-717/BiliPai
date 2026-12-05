@@ -91,8 +91,10 @@ internal fun resolveSettingsSectionFocusIndex(
             "appearance.home_up_avatars_visible",
             "appearance.home_up_badges_visible" -> HOME_LIST_CARD_ITEMS
             ContentDisplaySetting.KEEP_RECOMMEND,
+            ContentDisplaySetting.HOME_BACKGROUND_AUTO_REFRESH,
             "appearance.home_refresh_count",
             "appearance.home_refresh_tip_visible",
+            "appearance.refresh_locator_button_visible",
             "appearance.refresh_locator_duration",
             "appearance.home_refresh_undo_visible",
             "appearance.show_online_count" -> HOME_LIST_REFRESH_ITEMS

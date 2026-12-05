@@ -559,6 +559,7 @@
     <string name="animation_title_foldable_unfold_diagnostics">折叠屏动效诊断</string>
     <string name="animation_title_drag_feedback">全局拖拽反馈</string>
     <string name="animation_title_haptic">触感反馈</string>
+    <string name="animation_title_haptic_texture">触感质感</string>
     <string name="animation_title_tap_copy">点按文字复制</string>
     <string name="animation_title_card_entrance">首页卡片淡入</string>
     <string name="animation_title_card_transition">一镜到底动画</string>
@@ -663,9 +664,10 @@
     <string name="settings_easter_egg_message">感谢你使用 BiliPai！这是一个用爱发电的开源项目。</string>
     <string name="settings_open_system_settings_failed">无法打开设置</string>
     <string name="settings_feed_api_web">网页端</string>
-    <string name="settings_feed_api_mobile">HD</string>
+    <string name="settings_feed_api_app">App 端</string>
+    <string name="settings_feed_api_mobile">手机端</string>
+    <string name="settings_feed_api_desktop">PC 端</string>
     <string name="settings_feed_api_merged">合并推荐</string>
-    <string name="settings_feed_api_app">App</string>
     <string name="settings_feed_api_changed">已切换为%1$s，下拉刷新后生效</string>
     <string name="settings_donate_qr_description">打赏二维码</string>
     <string name="settings_donate_thanks">感谢您的支持！</string>
@@ -881,9 +883,10 @@
     <string name="appearance_font_reset_toast">已恢复默认字体</string>
     <string name="appearance_font_import_failed">字体导入失败，请选择 .ttf / .otf / .ttc 文件</string>
     <string name="appearance_ui_scale_summary">整体放大或缩小列表、卡片和按钮</string>
+    <string name="appearance_ui_scale_fine_tuning_active">当前使用显示大小微调，选择档位即可切换</string>
     <string name="appearance_display_scale_title">显示大小微调</string>
     <string name="appearance_display_scale_current">当前 %1$d%%</string>
-    <string name="appearance_display_scale_follow_system">当前跟随系统</string>
+    <string name="appearance_display_scale_use_preset">当前使用界面缩放档位</string>
     <string name="appearance_display_scale_summary">只影响 BiliPai，不改变系统显示设置</string>
     <string name="appearance_display_metrics_system">系统 %1$d dpi / 最小宽度 %2$d dp，%3$s</string>
     <string name="appearance_display_metrics_applied">应用生效后约 %1$d dpi / %2$d dp%3$s%4$s</string>
@@ -1009,6 +1012,8 @@
     <string name="appearance_home_badges_off">首页和相关推荐隐藏 UP 标识</string>
     <string name="appearance_home_refresh_tip_on">保留旧推荐时显示上次刷新位置，内容是否保留由单独开关控制</string>
     <string name="appearance_home_refresh_tip_off">隐藏刷新位置提示，不改变推荐内容的保留方式</string>
+    <string name="appearance_refresh_locator_button_title">定位上次刷新按钮</string>
+    <string name="appearance_refresh_locator_button_description">在首页和动态显示刷新定位按钮，关闭后仍可保留列表分界提示</string>
     <string name="appearance_home_refresh_undo">刷新推荐流后显示撤销按钮，可恢复刷新前的内容</string>
     <string name="appearance_home_online_on">在视频卡片显示“xx 人正在看”，不影响视频页</string>
     <string name="appearance_home_online_off">关闭后隐藏卡片观看人数，不影响视频页</string>

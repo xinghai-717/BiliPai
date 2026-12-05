@@ -1,5 +1,6 @@
 package com.android.purebilibili.feature.bangumi
 
+import com.android.purebilibili.app.StatusBarScrollToTopHandler
 import com.android.purebilibili.core.ui.components.AppSnackbarHost
 import com.android.purebilibili.navigation.tabIndicatorPosition
 import android.os.Build
@@ -119,6 +120,7 @@ private fun BangumiHubScreen(
         onChannelSelected = viewModel::selectChannel,
     )
     val snackbarHostState = remember { SnackbarHostState() }
+    val bulletinController = com.android.purebilibili.core.ui.components.LocalAppBulletinController.current
     val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
     val focusRequester = remember { FocusRequester() }
@@ -126,6 +128,9 @@ private fun BangumiHubScreen(
     val selectionActive = state.page == BangumiHubPage.FOLLOW &&
         state.followStates[state.channel to state.followStatus]?.isSelecting == true
     var scrollToTopRequestId by rememberSaveable { mutableIntStateOf(0) }
+    StatusBarScrollToTopHandler(enabled = !selectionActive) {
+        if (state.page != BangumiHubPage.HOME || !channelPager.isScrollInProgress) scrollToTopRequestId++
+    }
     var homeScrollIndex by rememberSaveable { mutableIntStateOf(0) }
     var homeScrollOffset by rememberSaveable { mutableIntStateOf(0) }
     val shouldShowBackToTop by remember {
@@ -140,8 +145,14 @@ private fun BangumiHubScreen(
 
     LaunchedEffect(initialType) { viewModel.initialize(initialType) }
     LaunchedEffect(showPgcTimeline) { viewModel.setShowPgcTimeline(showPgcTimeline) }
-    LaunchedEffect(Unit) {
-        viewModel.messages.collect { snackbarHostState.showSnackbar(it) }
+    LaunchedEffect(viewModel, bulletinController) {
+        viewModel.messages.collect { message ->
+            if (bulletinController != null) {
+                bulletinController.show(message = message)
+            } else {
+                snackbarHostState.showSnackbar(message)
+            }
+        }
     }
     LaunchedEffect(state.page) {
         if (state.page == BangumiHubPage.SEARCH) focusRequester.requestFocus()
@@ -194,7 +205,11 @@ private fun BangumiHubScreen(
     AppScaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0.dp),
-        snackbarHost = { AppSnackbarHost(snackbarHostState) },
+        snackbarHost = {
+            if (bulletinController == null) {
+                AppSnackbarHost(snackbarHostState)
+            }
+        },
         topBar = {
             BiliPaiImmersiveTopBar(
                 backdrop = chromeBackdrop.takeIf { progressiveActive },

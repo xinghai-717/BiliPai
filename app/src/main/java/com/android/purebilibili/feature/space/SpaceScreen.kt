@@ -43,7 +43,6 @@ import com.android.purebilibili.core.ui.components.AnimatedVideoListItem
 import coil3.request.crossfade
 import com.android.purebilibili.core.ui.components.AppHorizontalDivider
 
-import androidx.compose.animation.AnimatedVisibility
 import com.android.purebilibili.core.ui.common.contentTabPagerGestures
 import com.android.purebilibili.core.ui.common.rememberContentTabPager
 import com.android.purebilibili.core.ui.common.stationaryPagerHeader
@@ -52,17 +51,9 @@ import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import com.android.purebilibili.core.ui.motion.AppMotionEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import com.android.purebilibili.feature.home.rememberFeedGridColumnPreference
@@ -377,6 +368,7 @@ fun SpaceScreen(
     var showReservations by remember(mid, fanIdentity) { mutableStateOf(false) }
     var refreshProfileOnResume by rememberSaveable(mid, fanIdentity) { mutableStateOf(false) }
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        viewModel.refreshSpaceWatchHistoryOnReturn()
         if (refreshProfileOnResume) {
             refreshProfileOnResume = false
             viewModel.refreshProfileHeader()
@@ -384,15 +376,20 @@ fun SpaceScreen(
     }
     LaunchedEffect(fanModel) { fanModel.load() }
     val spaceSnackbarHostState = remember { androidx.compose.material3.SnackbarHostState() }
+    val bulletinController = com.android.purebilibili.core.ui.components.LocalAppBulletinController.current
     val spaceFeedbackScope = rememberCoroutineScope()
     val showSpaceFeedback: (String) -> Unit = { feedbackMessage ->
         if (feedbackMessage.isNotBlank()) {
-            spaceFeedbackScope.launch {
-                spaceSnackbarHostState.currentSnackbarData?.dismiss()
-                spaceSnackbarHostState.showSnackbar(
-                    message = feedbackMessage,
-                    duration = androidx.compose.material3.SnackbarDuration.Short,
-                )
+            if (bulletinController != null) {
+                bulletinController.show(message = feedbackMessage)
+            } else {
+                spaceFeedbackScope.launch {
+                    spaceSnackbarHostState.currentSnackbarData?.dismiss()
+                    spaceSnackbarHostState.showSnackbar(
+                        message = feedbackMessage,
+                        duration = androidx.compose.material3.SnackbarDuration.Short,
+                    )
+                }
             }
         }
     }
@@ -533,20 +530,8 @@ fun SpaceScreen(
         state.tabShellState.selectedTab == SpaceMainTab.CONTRIBUTION &&
             state.selectedSubTab.supportsContributionVideoLayout
     } == true
-    val playedVideoBvid = targetBvid?.trim().orEmpty()
     val playedVideoLocatePromptEnabled by remember(context) { com.android.purebilibili.core.store.SettingsManager.getSpacePlayedVideoLocatePromptEnabled(context) }
         .collectAsStateWithLifecycle(initialValue = true)
-    // The prompt is deliberately scoped to this visit. Persisting the dismissal made a second
-    // visit to the same UP silently lose its locate entry.
-    var playedVideoLocatePromptHandled by remember(mid, playedVideoBvid) {
-        mutableStateOf(false)
-    }
-    val shouldPromptToLocatePlayedVideo = shouldPromptToLocatePlayedVideo(
-        targetBvid = playedVideoBvid,
-        hasLoadedSpace = currentSuccessState != null,
-        promptEnabled = playedVideoLocatePromptEnabled,
-        promptHandled = playedVideoLocatePromptHandled
-    )
     LaunchedEffect(viewModel) {
         viewModel.locateEvents.collect { message ->
             showSpaceFeedback(message)
@@ -623,7 +608,9 @@ fun SpaceScreen(
     AppScaffold(
         topBarIconBackdropSource = spaceChromeSource,
         snackbarHost = {
-            com.android.purebilibili.core.ui.components.AppSnackbarHost(hostState = spaceSnackbarHostState)
+            if (bulletinController == null) {
+                com.android.purebilibili.core.ui.components.AppSnackbarHost(hostState = spaceSnackbarHostState)
+            }
         },
         topBar = {
             BiliPaiImmersiveTopBar(
@@ -962,6 +949,10 @@ fun SpaceScreen(
                     }
 
                     is SpaceUiState.Success -> {
+                        val spaceState = remember(state, fanIdentity) {
+                            if (state.watchHistoryOwner == null || state.watchHistoryOwner == fanIdentity) state else
+                                state.copy(watchProgressByBvid = emptyMap(), lastWatchedVideo = null)
+                        }
                         val filteredDynamics = remember(
                             state.dynamics,
                             state.searchQuery,
@@ -994,7 +985,7 @@ fun SpaceScreen(
                                 .commentThreadNavigationBlur { spaceCommentBlurProgress },
                         ) {
                         SpaceContent(
-                            state = state,
+                            state = spaceState,
                             gridState = gridState,
                             pageGridStates = pageGridStates,
                             onVideoClick = onVideoClick,
@@ -1036,6 +1027,16 @@ fun SpaceScreen(
                             onSelectOpusFilter = viewModel::selectOpusFilter,
                             onSearchQueryChange = viewModel::updateSearchQuery,
                             onSearchEntryClick = { viewModel.setSearchMode(true) },
+                            watchLocateEntry = if (playedVideoLocatePromptEnabled &&
+                                state.contributionTabs.any { it.subTab == SpaceSubTab.VIDEO }
+                            ) {
+                                resolveSpaceWatchLocateEntry(
+                                    targetBvid,
+                                    spaceState.lastWatchedVideo,
+                                    spaceState.watchProgressByBvid,
+                                )
+                            } else null,
+                            onLocateWatchVideo = viewModel::locatePlayedVideoContribution,
                             onLocateTargetConsumed = viewModel::consumePendingLocateBvid,
                             onLocateTargetMissing = viewModel::reportPendingLocateBvidMissing,
                             onLocateTargetLoadFailed = viewModel::reportPendingLocateBvidLoadFailed,
@@ -1110,22 +1111,6 @@ fun SpaceScreen(
                     }
                 }
 
-            SpacePlayedVideoLocatePrompt(
-                visible = shouldPromptToLocatePlayedVideo,
-                onDismiss = { playedVideoLocatePromptHandled = true },
-                onConfirm = {
-                    playedVideoLocatePromptHandled = true
-                    viewModel.locatePlayedVideoContribution(playedVideoBvid)
-                },
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = 16.dp)
-            )
-
-            val animatedBackToTopBottomPadding by animateDpAsState(
-                targetValue = if (shouldPromptToLocatePlayedVideo) 76.dp else 24.dp,
-                label = "space_back_to_top_bottom_padding",
-            )
             // 听视频小横条悬浮时统一上浮避让（与首页/稍后再看一致）
             val spaceBackToTopAvoidance = if (com.android.purebilibili.core.ui.rememberNowPlayingBarOverlayVisible()) {
                 com.android.purebilibili.core.ui.NowPlayingBarOverlayAvoidancePadding
@@ -1137,16 +1122,18 @@ fun SpaceScreen(
                 visible = rememberBackToTopButtonEnabled() &&
                     uiState is SpaceUiState.Success &&
                     shouldShowBackToTop,
+                statusBarCanScroll = {
+                    uiState is SpaceUiState.Success && !showTopPhotoPreview && !showAvatarPreview &&
+                        !showBlockConfirmDialog && !followGroupDialogVisible && gridState.canScrollBackward
+                },
                 onClick = {
-                    coroutineScope.launch {
-                        gridState.animateScrollToTop()
-                    }
+                    coroutineScope.launch { gridState.animateScrollToTop() }
                 },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(
                         end = 24.dp,
-                        bottom = animatedBackToTopBottomPadding + spaceBackToTopAvoidance,
+                        bottom = 24.dp + spaceBackToTopAvoidance,
                     ),
                 backdrop = spaceChromeBackdrop,
             )
@@ -1366,57 +1353,153 @@ fun SpaceScreen(
     }
 }
 
-@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-private fun SpacePlayedVideoLocatePrompt(
-    visible: Boolean,
-    onDismiss: () -> Unit,
-    onConfirm: () -> Unit,
+private fun SpaceWatchHistoryRow(
+    entry: SpaceWatchLocateEntry?,
+    videoTitle: String?,
+    localPositionMs: Long,
+    isLocating: Boolean,
+    historyCount: Int,
+    onShowHistoryList: () -> Unit,
+    onLocateAction: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    AnimatedVisibility(
-        visible = visible,
-        modifier = modifier,
-        enter = fadeIn(animationSpec = tween(160)) + scaleIn(
-            initialScale = 0.92f,
-            animationSpec = tween(160)
-        ),
-        exit = fadeOut(animationSpec = tween(120)) + scaleOut(
-            targetScale = 0.92f,
-            animationSpec = tween(120)
-        )
+    val progressText = remember(entry?.history, localPositionMs) {
+        resolveSpaceWatchLocateProgressText(entry?.history, localPositionMs)
+    }
+    val label = when {
+        isLocating -> "正在定位"
+        entry == null -> "播放记录"
+        progressText != null -> "${entry.label} · $progressText"
+        else -> entry.label
+    }
+    AppSurface(
+        modifier = modifier.padding(horizontal = 16.dp),
+        shape = AppShapes.container(ContainerLevel.Card),
+        color = AppSurfaceTokens.cardContainer(),
     ) {
-        AppSurface(
-            shape = AppShapes.container(ContainerLevel.Card),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 6.dp,
-            shadowElevation = 8.dp
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 14.dp, top = 6.dp, end = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(
-                modifier = Modifier
-                    .widthIn(max = 248.dp)
-                    .padding(start = 16.dp, top = 12.dp, end = 8.dp, bottom = 6.dp)
+                modifier = Modifier.weight(1f).padding(end = 4.dp),
             ) {
                 AppText(
-                    text = "刚刚看过",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
-                )
-                AppText(
-                    text = "是否定位到视频投稿",
-                    modifier = Modifier.padding(top = 2.dp),
+                    text = label,
                     style = MaterialTheme.typography.bodySmall,
-                    color = AppContentColors.secondaryText()
+                    color = AppContentColors.secondaryText(),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    AppTextButton(onClick = onDismiss) {
-                        AppText("暂不")
+                videoTitle?.let { title ->
+                    AppText(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            if (historyCount > 0 && !isLocating) {
+                AppTextButton(onClick = onShowHistoryList) {
+                    AppText(if (entry == null) "查看($historyCount)" else "记录($historyCount)")
+                }
+            }
+            if (entry != null) {
+                AppTextButton(onClick = { onLocateAction(entry.bvid) }) {
+                    AppText(if (isLocating) "取消" else "定位")
+                }
+            }
+        }
+    }
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun SpaceWatchHistorySheet(
+    upName: String,
+    records: List<SpaceWatchProgress>,
+    onPlayRecord: (SpaceWatchProgress) -> Unit,
+    onLocateRecord: (SpaceWatchProgress) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    com.android.purebilibili.core.ui.AppModalBottomSheet(
+        onDismissRequest = onDismiss,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AppText(
+                    text = if (upName.isNotBlank()) "$upName 的播放记录 (${records.size})" else "播放记录 (${records.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                AppTextButton(onClick = onDismiss) {
+                    AppText("关闭")
+                }
+            }
+            AppHorizontalDivider()
+            com.android.purebilibili.core.ui.components.AppLazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp),
+            ) {
+                items(
+                    items = records,
+                    key = { it.bvid },
+                    contentType = { "space_watch_history_item" },
+                ) { record ->
+                    val progressText = remember(record) {
+                        resolveSpaceWatchLocateProgressText(record) ?: "曾观看"
                     }
-                    AppTextButton(onClick = onConfirm) {
-                        AppText("定位")
+                    val watchedAtText = remember(record.viewAt) {
+                        if (record.viewAt > 0L) FormatUtils.formatPublishTime(record.viewAt) else ""
                     }
+                    val subtitle = remember(progressText, watchedAtText) {
+                        listOf(progressText, watchedAtText).filter { it.isNotBlank() }.joinToString(" · ")
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .appActionClickable { onPlayRecord(record) }
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp),
+                        ) {
+                            AppText(
+                                text = record.title.ifBlank { record.bvid },
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (subtitle.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(2.dp))
+                                AppText(
+                                    text = subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = AppContentColors.secondaryText(),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        AppTextButton(onClick = { onLocateRecord(record) }) {
+                            AppText("定位")
+                        }
+                    }
+                    AppHorizontalDivider()
                 }
             }
         }
@@ -1468,6 +1551,8 @@ private fun SpaceContent(
     onSelectOpusFilter: (String) -> Unit = {},
     onSearchQueryChange: (String) -> Unit,
     onSearchEntryClick: () -> Unit,
+    watchLocateEntry: SpaceWatchLocateEntry?,
+    onLocateWatchVideo: (String) -> Unit,
     onLocateTargetConsumed: (String) -> Unit,
     onLocateTargetMissing: (String) -> Unit,
     onLocateTargetLoadFailed: (String) -> Unit,
@@ -1639,17 +1724,19 @@ private fun SpaceContent(
         selectedMainTab,
         selectedContributionTab,
         state.isLoadingMore,
-        state.hasMoreVideos
+        state.hasMoreVideos,
+        state.pendingLocateBvid,
     ) {
         derivedStateOf {
-            val lastVisible = gridState.layoutInfo.visibleItemsInfo.maxOfOrNull { it.index } ?: 0
-            val totalItems = gridState.layoutInfo.totalItemsCount
-            selectedMainTab == SpaceMainTab.CONTRIBUTION &&
-                selectedContributionTab.subTab in setOf(SpaceSubTab.VIDEO, SpaceSubTab.CHARGING_VIDEO) &&
-                state.hasMoreVideos &&
-                !state.isLoadingMore &&
-                totalItems > 0 &&
-                lastVisible >= totalItems - 6
+            val subTab = selectedContributionTab.subTab
+            if (selectedMainTab != SpaceMainTab.CONTRIBUTION ||
+                (subTab != SpaceSubTab.VIDEO && subTab != SpaceSubTab.CHARGING_VIDEO) ||
+                !state.hasMoreVideos || state.isLoadingMore || state.pendingLocateBvid != null
+            ) return@derivedStateOf false
+            val layoutInfo = gridState.layoutInfo
+            val totalItems = layoutInfo.totalItemsCount
+            val lastVisible = layoutInfo.visibleItemsInfo.maxOfOrNull { it.index } ?: 0
+            totalItems > 0 && lastVisible >= totalItems - 6
         }
     }
     val launchSpaceVideo: (String, List<SpaceVideoItem>?) -> Unit = { bvid, queueVideos ->
@@ -1679,8 +1766,17 @@ private fun SpaceContent(
     }
     val bangumiTabState = state.tabShellState.tabStates[SpaceMainTab.BANGUMI] ?: SpaceTabContentState()
     val cheeseTabState = state.tabShellState.tabStates[SpaceMainTab.CHEESE] ?: SpaceTabContentState()
-    var highlightedLocateBvid by remember { mutableStateOf<String?>(null) }
-    var isLocateHighlightVisible by remember { mutableStateOf(false) }
+    val watchHistoryRecords = remember(state.watchProgressByBvid) {
+        resolveSpaceWatchHistoryList(state.watchProgressByBvid)
+    }
+    var showWatchHistorySheet by remember(state.userInfo.mid) { mutableStateOf(false) }
+    var highlightedLocateBvid by remember(state.userInfo.mid) { mutableStateOf<String?>(null) }
+    LaunchedEffect(highlightedLocateBvid) {
+        if (highlightedLocateBvid != null) {
+            kotlinx.coroutines.delay(1_500L)
+            highlightedLocateBvid = null
+        }
+    }
 
     LaunchedEffect(selectedMainTab, state.hasLoadedDynamicsOnce, state.isLoadingDynamics, spaceContentActive) {
         if (
@@ -1711,28 +1807,6 @@ private fun SpaceContent(
             onLoadMoreVideos()
         }
     }
-
-    val contributionVideoItemStartIndex = remember(
-        selectedMainTab,
-        selectedContributionTab,
-        state.isSearchMode,
-        currentSearchScope,
-        pinContentTabs,
-        state.videos.isNotEmpty(),
-        state.totalVideos,
-    ) {
-        if (selectedMainTab != SpaceMainTab.CONTRIBUTION) {
-            0
-        } else if (pinContentTabs) {
-            2 + (if (state.isSearchMode) 1 else 0) +
-                (if (state.isSearchMode && (state.videos.isNotEmpty() || state.totalVideos > 0)) 1 else 0)
-        } else {
-            1 +
-                (if (shouldShowSpaceSearchEntry(currentSearchScope, state.isSearchMode)) 1 else 0) +
-                (if (state.isSearchMode && currentSearchScope == SpaceSearchScope.VIDEO) 1 else 0)
-        }
-    }
-
 
     // 遮挡铰链时整页内容落入最大安全区，软折痕允许跨越（与首页/动态/搜索一致）。
     com.android.purebilibili.core.ui.adaptive.AppHingeSafeContent(
@@ -1940,23 +2014,39 @@ private fun SpaceContent(
                 contributionVideoLayoutMode == SpaceContributionVideoLayoutMode.SINGLE_COLUMN &&
                 selectedContributionTab.subTab.supportsContributionVideoLayout
         val visibleColumns = if (showsSingleColumnContributionVideos) 1 else gridColumns
+        val isVideoContribution = selectedMainTab == SpaceMainTab.CONTRIBUTION &&
+            selectedContributionTab.subTab == SpaceSubTab.VIDEO
+        val showSearch = selectedMainTab == SpaceMainTab.DYNAMIC ||
+            (selectedMainTab == SpaceMainTab.CONTRIBUTION &&
+                (selectedContributionTab.subTab == SpaceSubTab.VIDEO ||
+                    selectedContributionTab.subTab == SpaceSubTab.CHARGING_VIDEO))
+        val canShowWatchHistory = !state.isSearchMode &&
+            (selectedMainTab == SpaceMainTab.HOME || selectedMainTab == SpaceMainTab.CONTRIBUTION)
+        val showWatchHistoryRow = canShowWatchHistory &&
+            (watchLocateEntry != null || watchHistoryRecords.isNotEmpty())
+        val showVideoSummary = (!pinContentTabs || state.isSearchMode) &&
+            (state.videos.isNotEmpty() || state.totalVideos > 0)
+        // 资料头、主标签，以及视频列表前实际插入的整行条目。
+        val contributionVideoItemStartIndex = 2 + (if (showSearch && state.isSearchMode) 1 else 0) +
+            (if (showWatchHistoryRow) 1 else 0) + (if (showVideoSummary) 1 else 0)
+        val canLocateOnPage = isPageActive && !isInitialLoading && isVideoContribution && pagerState.settledPage == page
+        val reduceMotion = com.android.purebilibili.core.ui.LocalSystemReduceMotion.current
         LaunchedEffect(
             state.pendingLocateBvid,
-            selectedMainTab,
-            selectedContributionTab,
+            canLocateOnPage,
             contributionVideoItemStartIndex,
             state.videos,
+            state.isLoadingMore,
             state.hasMoreVideos,
+            state.lastVideoPageLoadFailed,
             state.videoPageLoadCompletionVersion,
             gridColumns,
             contributionVideoLayoutMode,
             homeSettings.showFullVideoCardContent,
+            reduceMotion,
         ) {
             val targetBvid = state.pendingLocateBvid ?: return@LaunchedEffect
-            if (
-                selectedMainTab == SpaceMainTab.CONTRIBUTION &&
-                selectedContributionTab.subTab == SpaceSubTab.VIDEO
-            ) {
+            if (canLocateOnPage) {
                 val targetVideoIndex = when (
                     val action = resolveSpaceLocateTargetPageAction(
                         targetBvid = targetBvid,
@@ -1982,23 +2072,19 @@ private fun SpaceContent(
                     }
                 }
 
-                gridState.animateScrollToItem(
-                    contributionVideoItemStartIndex + if (
-                        contributionVideoLayoutMode == SpaceContributionVideoLayoutMode.GRID &&
-                        gridColumns > 1 && !homeSettings.showFullVideoCardContent
-                    ) targetVideoIndex / gridColumns else targetVideoIndex,
-                    scrollOffset = if (pinContentTabs) {
-                        -gridState.measureSpacePinnedTabsHeightPx()
-                    } else 0,
-                )
-                highlightedLocateBvid = targetBvid
-                repeat(3) {
-                    isLocateHighlightVisible = true
-                    kotlinx.coroutines.delay(220)
-                    isLocateHighlightVisible = false
-                    kotlinx.coroutines.delay(140)
+                val itemIndex = contributionVideoItemStartIndex + if (
+                    contributionVideoLayoutMode == SpaceContributionVideoLayoutMode.GRID &&
+                    gridColumns > 1 && !homeSettings.showFullVideoCardContent
+                ) targetVideoIndex / gridColumns else targetVideoIndex
+                val scrollOffset = if (pinContentTabs) {
+                    -(pinnedTabsHeights[primaryTab] ?: gridState.measureSpacePinnedTabsHeightPx())
+                } else 0
+                if (reduceMotion) {
+                    gridState.scrollToItem(itemIndex, scrollOffset)
+                } else {
+                    gridState.animateScrollToItem(itemIndex, scrollOffset)
                 }
-                highlightedLocateBvid = null
+                highlightedLocateBvid = targetBvid
                 onLocateTargetConsumed(targetBvid)
             }
         }
@@ -2086,80 +2172,17 @@ private fun SpaceContent(
             state.opusCollections.isNotEmpty()
         ) rememberNavigationControlMotionGroup() else null
         val opusCollectionMotionActive = LocalVisualWorkAllowed.current && isSelectedPage
-        val bannerPullOffset = remember(gridState) { androidx.compose.animation.core.Animatable(0f) }
+        val bannerPullEnabled = isPageActive && !isInitialLoading && selectedMainTab != SpaceMainTab.SHOP &&
+            com.android.purebilibili.core.ui.LocalComponentMotionEnabled.current &&
+            !com.android.purebilibili.core.ui.LocalSystemReduceMotion.current
         val bannerMaxPullPx = with(density) { SPACE_BANNER_MAX_PULL_OFFSET_DP.dp.toPx() }
-        val bannerPullConnection = remember(gridState, bannerPullOffset, coroutineScope, bannerMaxPullPx, selectedMainTab) {
-            object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
-                override fun onPreScroll(
-                    available: Offset,
-                    source: androidx.compose.ui.input.nestedscroll.NestedScrollSource,
-                ): Offset {
-                    if (selectedMainTab == SpaceMainTab.SHOP) return Offset.Zero
-                    if (source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput &&
-                        available.y < 0f &&
-                        bannerPullOffset.value > 0f
-                    ) {
-                        val current = bannerPullOffset.value
-                        val next = (current + available.y).coerceAtLeast(0f)
-                        val consumedY = next - current
-                        coroutineScope.launch { bannerPullOffset.snapTo(next) }
-                        return Offset(0f, consumedY)
-                    }
-                    return Offset.Zero
-                }
-
-                override fun onPostScroll(
-                    consumed: Offset,
-                    available: Offset,
-                    source: androidx.compose.ui.input.nestedscroll.NestedScrollSource,
-                ): Offset {
-                    if (selectedMainTab == SpaceMainTab.SHOP) return Offset.Zero
-                    if (source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput &&
-                        available.y > 0f &&
-                        !gridState.canScrollBackward
-                    ) {
-                        val current = bannerPullOffset.value
-                        val resistance = (1f - (current / bannerMaxPullPx).coerceIn(0f, 1f)).coerceAtLeast(0.18f)
-                        val next = (current + available.y * 0.55f * resistance).coerceIn(0f, bannerMaxPullPx)
-                        coroutineScope.launch { bannerPullOffset.snapTo(next) }
-                        return Offset(0f, available.y)
-                    }
-                    return Offset.Zero
-                }
-
-                override suspend fun onPreFling(available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity {
-                    if (bannerPullOffset.value > 0f) {
-                        coroutineScope.launch {
-                            bannerPullOffset.animateTo(
-                                0f,
-                                spring(
-                                    dampingRatio = Spring.DampingRatioNoBouncy,
-                                    stiffness = Spring.StiffnessMediumLow,
-                                ),
-                            )
-                        }
-                    }
-                    return androidx.compose.ui.unit.Velocity.Zero
-                }
-
-                override suspend fun onPostFling(
-                    consumed: androidx.compose.ui.unit.Velocity,
-                    available: androidx.compose.ui.unit.Velocity,
-                ): androidx.compose.ui.unit.Velocity {
-                    if (bannerPullOffset.value > 0f) {
-                        coroutineScope.launch {
-                            bannerPullOffset.animateTo(
-                                0f,
-                                spring(
-                                    dampingRatio = Spring.DampingRatioNoBouncy,
-                                    stiffness = Spring.StiffnessMediumLow,
-                                ),
-                            )
-                        }
-                    }
-                    return androidx.compose.ui.unit.Velocity.Zero
-                }
+        val bannerPull = remember(gridState, pagerState, bannerMaxPullPx, density.density, bannerPullEnabled) {
+            SpaceBannerPullConnection(coroutineScope, bannerMaxPullPx, density.density) {
+                !gridState.canScrollBackward && !pagerState.isScrollInProgress
             }
+        }
+        DisposableEffect(bannerPull) {
+            onDispose { bannerPull.cancel() }
         }
         Box(Modifier.fillMaxSize()) {
         LazyVerticalStaggeredGrid(
@@ -2172,7 +2195,7 @@ private fun SpaceContent(
             },
             modifier = Modifier
                 .fillMaxSize()
-                .nestedScroll(bannerPullConnection)
+                .then(if (bannerPullEnabled) Modifier.nestedScroll(bannerPull) else Modifier)
                 .homeFeedPinchZoom(
                     enabled = selectedMainTab != SpaceMainTab.DYNAMIC &&
                         homeSettings.gridColumnPinchEnabled && pinchColumnBounds.last > 1,
@@ -2238,7 +2261,7 @@ private fun SpaceContent(
                     collapseFractionProvider = { if (pinContentTabs) 0f else headerCollapseFraction.value },
                     collapseAsUnit = pinContentTabs,
                     bannerScrollOffsetPxProvider = { bannerScrollOffsetPx.value },
-                    bannerPullDownPxProvider = { bannerPullOffset.value },
+                    bannerPullDownPxProvider = { bannerPull.offsetPx },
                     bannerScrollState = gridState,
                     chargeGroup = state.chargeGroup,
                     guardGroup = state.guardGroup,
@@ -2294,9 +2317,6 @@ private fun SpaceContent(
                 }
             }
 
-            val showSearch = selectedMainTab == SpaceMainTab.DYNAMIC ||
-                (selectedMainTab == SpaceMainTab.CONTRIBUTION &&
-                    selectedContributionTab.subTab in setOf(SpaceSubTab.VIDEO, SpaceSubTab.CHARGING_VIDEO))
             if (showSearch && state.isSearchMode) {
                 item(key = "space_search", span = StaggeredGridItemSpan.FullLine) {
                     LaunchedEffect(state.isSearchMode, currentSearchScope) {
@@ -2316,6 +2336,32 @@ private fun SpaceContent(
                     SpaceSearchEntryChip(
                         label = resolveSpaceSearchEntryLabel(currentSearchScope),
                         onClick = onSearchEntryClick,
+                    )
+                }
+            }
+            if (showWatchHistoryRow) {
+                item(key = "space_watch_history", contentType = "space_watch_history", span = StaggeredGridItemSpan.FullLine) {
+                    val entry = watchLocateEntry
+                    val title = remember(entry, state.topVideo, state.homeVideos, state.videos) {
+                        entry?.let { watchEntry ->
+                            watchEntry.history?.title?.takeIf(String::isNotBlank)
+                                ?: state.topVideo?.takeIf { it.bvid == watchEntry.bvid }?.title
+                                ?: state.homeVideos.firstOrNull { it.bvid == watchEntry.bvid }?.title
+                                ?: state.videos.firstOrNull { it.bvid == watchEntry.bvid }?.title
+                        }
+                    }
+                    val isLocating = entry != null && state.pendingLocateBvid == entry.bvid
+                    SpaceWatchHistoryRow(
+                        entry = entry,
+                        videoTitle = title,
+                        localPositionMs = if (entry != null && entry.history == null) videoProgressLookup(entry.bvid) else 0L,
+                        isLocating = isLocating,
+                        historyCount = watchHistoryRecords.size,
+                        onShowHistoryList = { showWatchHistorySheet = true },
+                        onLocateAction = { bvid ->
+                            if (isLocating) onLocateTargetConsumed(bvid) else onLocateWatchVideo(bvid)
+                        },
+                        modifier = boundedListModifier,
                     )
                 }
             }
@@ -2362,6 +2408,7 @@ private fun SpaceContent(
                         SpaceHomeVideoCard(
                             video = video,
                             modifier = cardModifier,
+                            badgeLabel = watchLocateEntry?.takeIf { it.bvid == video.bvid }?.label,
                             progressState = resolveSpaceVideoProgressState(
                                 video = video,
                                 localPositionMs = localProgressMs,
@@ -2805,7 +2852,6 @@ private fun SpaceContent(
                                 ),
                             ),
                             presentation = DynamicCardPresentation(
-                                isDetail = true,
                                 isLiked = likedDynamics.contains(dynamic.id_str),
                                 likeOverride = likeOverrides[dynamic.id_str],
                                 forwardCountDelta = forwardCountDeltas[dynamic.id_str] ?: 0,
@@ -2835,7 +2881,7 @@ private fun SpaceContent(
                     SpaceSubTab.VIDEO, SpaceSubTab.CHARGING_VIDEO -> {
                         // 开启渐进模糊时，数量与排序只属于列表，滚出后不创建顶栏悬浮副本。
                         // 关闭时仍由吸顶标签区域承接，玻璃、MD3 与 Miuix 共用此边界。
-                        if ((!pinContentTabs || state.isSearchMode) && (state.videos.isNotEmpty() || state.totalVideos > 0)) {
+                        if (showVideoSummary) {
                             item(key = "space_video_summary_bar", span = StaggeredGridItemSpan.FullLine) {
                                 SpaceContributionVideoSummaryBar(
                                     totalCount = state.totalVideos.takeIf { it > 0 } ?: state.videos.size,
@@ -2874,8 +2920,8 @@ private fun SpaceContent(
                                                 syncedProgress = state.watchProgressByBvid[video.bvid]
                                             ),
                                             coverAspectRatio = spaceFeedCoverAspectRatio,
-                                            isLocateHighlight = highlightedLocateBvid == video.bvid &&
-                                                isLocateHighlightVisible,
+                                            badgeLabel = watchLocateEntry?.takeIf { it.bvid == video.bvid }?.label,
+                                            isLocateHighlight = highlightedLocateBvid == video.bvid,
                                             onClick = { playVideoFromSpace(video.bvid) },
                                             sharedTransitionKey = resolveSpaceArchiveSharedTransitionKey(video.bvid),
                                             sharedTransitionScope = lazyGridSharedTransitionScope,
@@ -2897,8 +2943,8 @@ private fun SpaceContent(
                                             ),
                                             statusLabels = video.statusLabels +
                                                 listOfNotNull(rememberSponsorFeedBadgeLabel(video.bvid)),
-                                            isLocateHighlight = highlightedLocateBvid == video.bvid &&
-                                                isLocateHighlightVisible,
+                                            badgeLabel = watchLocateEntry?.takeIf { it.bvid == video.bvid }?.label,
+                                            isLocateHighlight = highlightedLocateBvid == video.bvid,
                                             modifier = boundedListModifier,
                                             onClick = { playVideoFromSpace(video.bvid) },
                                             sharedTransitionKey = resolveSpaceArchiveSharedTransitionKey(video.bvid),
@@ -3659,6 +3705,21 @@ private fun SpaceContent(
 
     }
     }
+    if (showWatchHistorySheet && watchHistoryRecords.isNotEmpty()) {
+        SpaceWatchHistorySheet(
+            upName = state.userInfo.name,
+            records = watchHistoryRecords,
+            onPlayRecord = { record ->
+                showWatchHistorySheet = false
+                playVideoFromSpace(record.bvid)
+            },
+            onLocateRecord = { record ->
+                showWatchHistorySheet = false
+                onLocateWatchVideo(record.bvid)
+            },
+            onDismiss = { showWatchHistorySheet = false },
+        )
+    }
 }
 
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -3817,9 +3878,11 @@ private fun SpaceHeader(
                 )
                 .background(MaterialTheme.colorScheme.surface)
         ) {
-        val bannerMotionEnabled = com.android.purebilibili.core.ui.LocalComponentMotionEnabled.current &&
+        val bannerMotionEnabled = bannerPageActive &&
+            com.android.purebilibili.core.ui.LocalComponentMotionEnabled.current &&
             !com.android.purebilibili.core.ui.LocalSystemReduceMotion.current
-        val bannerBlurEnabled = bannerMotionEnabled && !isLowBlurBudgetForced()
+        val bannerBlurEnabled = bannerMotionEnabled && !isLowBlurBudgetForced() &&
+            com.android.purebilibili.core.ui.blur.LocalChromeBackdropRecordingAllowed.current
         val bannerBlurCache = remember { com.android.purebilibili.core.ui.transition.BlurRenderEffectCache() }
         DisposableEffect(bannerBlurCache) {
             onDispose { bannerBlurCache.clear() }

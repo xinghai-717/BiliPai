@@ -443,10 +443,8 @@ fun BottomControlBar(
 
     // Danmaku
     sponsorContributionAvailable: Boolean = false,
-    sponsorContributionMarking: Boolean = false,
-    onSponsorContributionMarkBoundary: () -> Unit = {},
+    onOpenSponsorContributionEditor: () -> Unit = {},
     onSponsorContributionMarkWholeVideo: () -> Unit = {},
-    onSponsorContributionCancel: () -> Unit = {},
     danmakuEnabled: Boolean = true,
     onDanmakuToggle: () -> Unit = {},
     onDanmakuSettingsClick: () -> Unit = {},
@@ -486,6 +484,7 @@ fun BottomControlBar(
     abLoopPointBMs: Long? = null,
     currentChapter: String? = null,
     onChapterClick: () -> Unit = {},
+    onChapterSeek: (Long) -> Unit = onSeek,
 
     // Portrait controls (kept for compatibility, though less used in new design)
     isVerticalVideo: Boolean = false,
@@ -862,9 +861,9 @@ fun BottomControlBar(
             progressBarContent()
             PlayerControlViewPointSegments(
                 progressProvider = progressProvider,
-                    positionProvider = displayedPositionProvider,
+                positionProvider = displayedPositionProvider,
                 viewPoints = visibleViewPoints,
-                onSeek = onSeek,
+                onSeek = onChapterSeek,
                 spacing = layoutPolicy.progressSpacingDp.dp,
                 modifier = Modifier
                     .padding(horizontal = if (isFullscreen) layoutPolicy.horizontalPaddingDp.dp else 0.dp)
@@ -1335,24 +1334,17 @@ fun BottomControlBar(
                                             ) else null,
                                             if (sponsorContributionAvailable) {
                                                 AppWindowAction(
-                                                    label = if (sponsorContributionMarking) "结束标记片段" else "标记片段起点",
-                                                    selected = sponsorContributionMarking,
+                                                    label = "编辑空降片段",
                                                     onClick = {
                                                         showMoreActionsPanel = false
-                                                        onSponsorContributionMarkBoundary()
+                                                        onOpenSponsorContributionEditor()
                                                     },
                                                 )
                                             } else null,
-                                            if (sponsorContributionAvailable && !sponsorContributionMarking) {
+                                            if (sponsorContributionAvailable) {
                                                 AppWindowAction(label = "标记整段恰饭", onClick = {
                                                     showMoreActionsPanel = false
                                                     onSponsorContributionMarkWholeVideo()
-                                                })
-                                            } else null,
-                                            if (sponsorContributionAvailable && sponsorContributionMarking) {
-                                                AppWindowAction(label = "取消片段标记", onClick = {
-                                                    showMoreActionsPanel = false
-                                                    onSponsorContributionCancel()
                                                 })
                                             } else null,
                                             if (showEpisodeInMoreActions || (liquidGlassEnabled && hasEpisodeEntry)) {
@@ -1837,24 +1829,17 @@ fun BottomControlBar(
                                                 ) else null,
                                                 if (sponsorContributionAvailable) {
                                                     AppWindowAction(
-                                                        label = if (sponsorContributionMarking) "结束标记片段" else "标记片段起点",
-                                                        selected = sponsorContributionMarking,
+                                                        label = "编辑空降片段",
                                                         onClick = {
                                                             showMoreActionsPanel = false
-                                                            onSponsorContributionMarkBoundary()
+                                                            onOpenSponsorContributionEditor()
                                                         },
                                                     )
                                                 } else null,
-                                                if (sponsorContributionAvailable && !sponsorContributionMarking) {
+                                                if (sponsorContributionAvailable) {
                                                     AppWindowAction(label = "标记整段恰饭", onClick = {
                                                         showMoreActionsPanel = false
                                                         onSponsorContributionMarkWholeVideo()
-                                                    })
-                                                } else null,
-                                                if (sponsorContributionAvailable && sponsorContributionMarking) {
-                                                    AppWindowAction(label = "取消片段标记", onClick = {
-                                                        showMoreActionsPanel = false
-                                                        onSponsorContributionCancel()
                                                     })
                                                 } else null,
                                                 if (showEpisodeInMoreActions || (compactInlineGlassControls && hasEpisodeEntry)) {
