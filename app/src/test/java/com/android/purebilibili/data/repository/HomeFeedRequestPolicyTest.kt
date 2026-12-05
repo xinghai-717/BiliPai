@@ -1,6 +1,7 @@
 package com.android.purebilibili.data.repository
 
 import com.android.purebilibili.core.network.AppSignUtils
+import com.android.purebilibili.core.store.HomeFeedCardStyle
 import com.android.purebilibili.core.store.TokenManager
 import com.android.purebilibili.data.model.response.VideoItem
 import kotlinx.coroutines.CancellationException
@@ -14,9 +15,9 @@ import kotlin.test.assertTrue
 
 class HomeFeedRequestPolicyTest {
     @Test
-    fun legacyLoginRetainsPhoneIdentityAndReportsCurrentLayout() {
-        val initial = buildSignedHomePhoneFeedParams(idx = 0, accessToken = "test-token", platform = TokenManager.ACCESS_TOKEN_PLATFORM_TV, columns = 2, timestampSec = 123L)
-        val next = buildSignedHomePhoneFeedParams(idx = 3, accessToken = "test-token", platform = TokenManager.ACCESS_TOKEN_PLATFORM_TV, columns = 4, flush = HOME_FEED_FLUSH_PULL_UP, timestampSec = 124L)
+    fun legacyLoginRetainsPhoneIdentityAndRequestsWideCovers() {
+        val initial = buildSignedHomePhoneFeedParams(idx = 0, accessToken = "test-token", platform = TokenManager.ACCESS_TOKEN_PLATFORM_TV, timestampSec = 123L)
+        val next = buildSignedHomePhoneFeedParams(idx = 3, accessToken = "test-token", platform = TokenManager.ACCESS_TOKEN_PLATFORM_TV, flush = HOME_FEED_FLUSH_PULL_UP, timestampSec = 124L)
         assertEquals(AppSignUtils.TV_APP_KEY, initial["appkey"])
         assertEquals("android", initial["mobi_app"])
         assertEquals("android", initial["device"])
@@ -27,8 +28,8 @@ class HomeFeedRequestPolicyTest {
         assertEquals("3", next["idx"])
         assertNull(initial["ps"])
         assertNull(next["ps"])
-        assertEquals("2", initial["column"])
-        assertEquals("4", next["column"])
+        assertEquals("1", initial["column"])
+        assertEquals("1", next["column"])
         assertEquals("5", initial["flush"])
         assertEquals("8", next["flush"])
         assertEquals("124", next["ts"])
@@ -48,7 +49,7 @@ class HomeFeedRequestPolicyTest {
     @Test
     fun androidCredentialUsesItsOwnAppKeyAndSignature() {
         val android = buildSignedHomePhoneFeedParams(idx = 0, accessToken = "test-token", platform = TokenManager.ACCESS_TOKEN_PLATFORM_ANDROID, timestampSec = 123L)
-        val tv = buildSignedHomePhoneFeedParams(idx = 0, accessToken = "test-token", platform = TokenManager.ACCESS_TOKEN_PLATFORM_TV, columns = 2, timestampSec = 123L)
+        val tv = buildSignedHomePhoneFeedParams(idx = 0, accessToken = "test-token", platform = TokenManager.ACCESS_TOKEN_PLATFORM_TV, timestampSec = 123L)
         assertEquals(AppSignUtils.ANDROID_APP_KEY, android["appkey"])
         assertNotEquals(tv["sign"], android["sign"])
         assertEquals(AppSignUtils.signForAndroidApi(android - "sign")["sign"], android["sign"])
@@ -74,7 +75,7 @@ class HomeFeedRequestPolicyTest {
         assertEquals("android_i", initial["mobi_app"])
         assertEquals("phone", initial["device"])
         assertEquals("8430300", initial["build"])
-        assertEquals("2", initial["column"])
+        assertEquals("1", initial["column"])
         assertEquals("8", initial["flush"])
         assertEquals("0", initial["idx"])
         assertEquals("true", initial["pull"])
@@ -85,6 +86,29 @@ class HomeFeedRequestPolicyTest {
         assertEquals("false", next["pull"])
         assertEquals("test-token", next["access_key"])
         assertNotEquals(initial["sign"], next["sign"])
+    }
+
+    @Test
+    fun fourByThreeRequestsDoubleColumnCoversOnBothMobileRoutes() {
+        val wideMobileCovers = usesWideMobileRecommendationCovers(HomeFeedCardStyle.OFFICIAL)
+        val phone = buildSignedHomePhoneFeedParams(
+            idx = 3,
+            accessToken = "test-token",
+            platform = TokenManager.ACCESS_TOKEN_PLATFORM_ANDROID,
+            flush = HOME_FEED_FLUSH_PULL_UP,
+            timestampSec = 123L,
+            wideMobileCovers = wideMobileCovers,
+        )
+        val hd = buildSignedHomeHdCredentialFeedParams(
+            pageIndex = 0,
+            accessToken = null,
+            timestampSec = 123L,
+            wideMobileCovers = wideMobileCovers,
+        )
+        assertEquals("2", phone["column"])
+        assertEquals("2", hd["column"])
+        assertTrue(usesWideMobileRecommendationCovers(HomeFeedCardStyle.CURRENT))
+        assertTrue(usesWideMobileRecommendationCovers(HomeFeedCardStyle.BILIPAI))
     }
 
     @Test
@@ -124,5 +148,52 @@ class HomeFeedRequestPolicyTest {
         val videos = Result.success(listOf(VideoItem(bvid = "web")))
         assertFailsWith<CancellationException> { mergeHomeFeedResults(videos, cancelled) }
         assertFailsWith<CancellationException> { mergeHomeFeedResults(cancelled, videos) }
+    }
+
+    @Test
+    fun desktopFeedParamsMatchOfficialWindowsFeedContract() {
+        val initial = buildHomeDesktopFeedParams(idx = 0)
+        val next = buildHomeDesktopFeedParams(idx = 2)
+
+        assertEquals("1", initial["plat"])
+        assertEquals("V1", initial["feed_version"])
+        assertEquals("30", initial["ps"])
+        assertEquals("0", initial["fresh_idx"])
+        assertEquals("0", initial["fresh_type"])
+        assertEquals("3", initial["x_num"])
+        assertEquals("4", initial["y_num"])
+        assertEquals("2", next["fresh_idx"])
+        assertEquals("4", next["fresh_type"])
+    }
+
+    @Test
+    fun sourceCursorsAdvanceOnlySucceededSources() {
+        val initial = HomeFeedSourceCursors()
+        assertEquals(0, initial.indexFor(HomeFeedSource.WEB))
+        assertEquals(0, initial.indexFor(HomeFeedSource.DESKTOP))
+
+        val afterPartial = initial.advance(setOf(HomeFeedSource.WEB, HomeFeedSource.DESKTOP))
+        assertEquals(1, afterPartial.indexFor(HomeFeedSource.WEB))
+        assertEquals(1, afterPartial.indexFor(HomeFeedSource.DESKTOP))
+        assertEquals(0, afterPartial.indexFor(HomeFeedSource.MOBILE))
+
+        val restored = HomeFeedSourceCursors.fromStorageMap(afterPartial.toStorageMap())
+        assertEquals(afterPartial, restored)
+    }
+
+    @Test
+    fun orderedMergeHonorsUserOrderAndProducesMultiSourceFallbackNotice() {
+        val merged = mergeOrderedHomeFeedResults(
+            listOf(
+                HomeFeedSource.DESKTOP to Result.success(listOf(VideoItem(bvid = "D1"))),
+                HomeFeedSource.MOBILE to Result.failure(IllegalStateException("mobile down")),
+                HomeFeedSource.WEB to Result.success(listOf(VideoItem(bvid = "W1"))),
+            )
+        ).getOrThrow()
+
+        assertEquals(listOf("D1", "W1"), merged.videos.map { it.bvid })
+        assertEquals(setOf(HomeFeedSource.DESKTOP, HomeFeedSource.WEB), merged.sources)
+        assertEquals(setOf(HomeFeedSource.DESKTOP, HomeFeedSource.WEB), merged.succeededSources)
+        assertTrue(merged.notice.orEmpty().contains("手机端推荐不可用"))
     }
 }

@@ -26,6 +26,7 @@ import androidx.compose.material3.*
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,10 +48,12 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
+import kotlin.math.roundToInt
 import com.android.purebilibili.core.theme.AppUiStyle
 import com.android.purebilibili.core.theme.LocalAppUiStyle
 import com.android.purebilibili.core.theme.LocalDynamicColorActive
@@ -98,10 +101,39 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  * Shared by every AdaptivePreferenceContent renderer (MD3 / Miuix / fallback).
  */
 internal const val APP_PREFERENCE_VALUE_MAX_WIDTH_DP = 200
+internal const val APP_PREFERENCE_VALUE_MAX_WIDTH_FRACTION = 0.42f
+private val PreferenceShortValueWidth = 48.sp
 internal const val APP_PREFERENCE_VALUE_MAX_LINES = 2
 
-internal fun Modifier.appPreferenceValueTextModifier(): Modifier =
-    this.widthIn(max = APP_PREFERENCE_VALUE_MAX_WIDTH_DP.dp)
+internal fun resolveAdaptivePreferenceValueMaxWidthPx(
+    availableWidthPx: Int,
+    defaultMaxWidthPx: Int,
+    shortValueWidthPx: Int,
+): Int {
+    val proportionalMaxPx = (availableWidthPx * APP_PREFERENCE_VALUE_MAX_WIDTH_FRACTION).roundToInt()
+    // 给百分比、数量等短值保留一行空间，长值按比例限制。
+    return minOf(availableWidthPx, defaultMaxWidthPx, maxOf(shortValueWidthPx, proportionalMaxPx))
+}
+
+internal fun Modifier.appPreferenceValueTextModifier(): Modifier = layout { measurable, constraints ->
+    val cappedMaxWidth = if (constraints.hasBoundedWidth) {
+        resolveAdaptivePreferenceValueMaxWidthPx(
+            availableWidthPx = constraints.maxWidth,
+            defaultMaxWidthPx = APP_PREFERENCE_VALUE_MAX_WIDTH_DP.dp.roundToPx(),
+            shortValueWidthPx = PreferenceShortValueWidth.roundToPx(),
+        )
+    } else {
+        APP_PREFERENCE_VALUE_MAX_WIDTH_DP.dp.roundToPx()
+    }
+    val adjustedConstraints = constraints.copy(
+        minWidth = constraints.minWidth.coerceAtMost(cappedMaxWidth),
+        maxWidth = cappedMaxWidth,
+    )
+    val placeable = measurable.measure(adjustedConstraints)
+    layout(placeable.width, placeable.height) {
+        placeable.placeRelative(0, 0)
+    }
+}
 
 // ═══════════════════════════════════════════════════
 //  Common iOS List Components (Reused across Settings, Profile, etc.)
@@ -665,34 +697,6 @@ internal fun AdaptiveSwitchPreferenceContent(
     subtitleColor: Color = AppContentColors.secondaryText(),
     titleTrailingContent: (@Composable () -> Unit)? = null,
 ) {
-    val intent = remember { LiquidSwitchIntent() }
-    androidx.compose.runtime.CompositionLocalProvider(LocalLiquidSwitchIntent provides intent) {
-        AdaptiveSwitchPreferenceBody(
-            icon = icon, title = title, subtitle = subtitle, checked = checked,
-            onCheckedChange = { next ->
-                intent.requested = next
-                onCheckedChange(next)
-            },
-            enabled = enabled, iconTint = iconTint, textColor = textColor,
-            subtitleColor = subtitleColor,
-            titleTrailingContent = titleTrailingContent,
-        )
-    }
-}
-
-@Composable
-private fun AdaptiveSwitchPreferenceBody(
-    icon: ImageVector? = null,
-    title: String,
-    subtitle: String? = null,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    enabled: Boolean = true,
-    iconTint: Color = AppContentColors.secondaryText(),
-    textColor: Color = AppContentColors.primaryText(),
-    subtitleColor: Color = AppContentColors.secondaryText(),
-    titleTrailingContent: (@Composable () -> Unit)? = null,
-) {
     val uiStyle = LocalAppUiStyle.current
     val visualSpec = rememberAdaptiveListComponentVisualSpec()
     val rowSpec = rememberAdaptiveListRowVisualSpec()
@@ -712,11 +716,29 @@ private fun AdaptiveSwitchPreferenceBody(
         iconStyle,
     )
     val listItemStyle = rememberResolvedAppListItemStyle()
-    val rowCheckedChange = appValueChangeWithFeedback<Boolean>(
-        scene = com.android.purebilibili.core.ui.AppHapticScene.CONTROLS,
-        feedbackType = { if (it) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff },
-        onValueChange = onCheckedChange,
-    )
+    val liquidActivation = if (useAppLiquidValueControls()) {
+        remember { LiquidSwitchActivation() }
+    } else null
+    val rowCheckedChange: (Boolean) -> Unit = if (liquidActivation == null) {
+        appValueChangeWithFeedback(
+            scene = com.android.purebilibili.core.ui.AppHapticScene.CONTROLS,
+            feedbackType = { if (it) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff },
+            onValueChange = onCheckedChange,
+        )
+    } else {
+        { liquidActivation.activate?.invoke() }
+    }
+    val trailingSwitch: @Composable () -> Unit = {
+        CompositionLocalProvider(LocalLiquidSwitchActivation provides liquidActivation) {
+            AppAdaptiveSwitch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                enabled = enabled,
+                // 整行提供名称与状态；开关仍处理自己的触摸和滑动。
+                modifier = Modifier.clearAndSetSemantics { },
+            )
+        }
+    }
     if (listItemStyle == AppListItemStyle.NATIVE && uiStyle == AppUiStyle.MATERIAL3) {
         // MD3 原生:ListItem + M3 Switch
         // 与 AppSingleChoicePreference 的禁用态保持一致：整行 alpha 0.6。
@@ -770,14 +792,7 @@ private fun AdaptiveSwitchPreferenceBody(
             } else {
                 null
             },
-            trailingContent = {
-                AppAdaptiveSwitch(
-                    checked = checked,
-                    onCheckedChange = onCheckedChange,
-                    enabled = enabled,
-                    modifier = Modifier.clearAndSetSemantics { },
-                )
-            },
+            trailingContent = trailingSwitch,
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
             modifier = Modifier
                 .fillMaxWidth()
@@ -838,13 +853,7 @@ private fun AdaptiveSwitchPreferenceBody(
             }
         }
         Spacer(modifier = Modifier.width(rowSpec.trailingSpacingDp.dp))
-        AppAdaptiveSwitch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            enabled = enabled,
-            // 整行提供名称与状态；内部开关保留触摸和滑动操作。
-            modifier = Modifier.clearAndSetSemantics { },
-        )
+        trailingSwitch()
     }
 }
 
@@ -964,6 +973,7 @@ private fun Md3NativeListItemContent(
     iconGlyphSize: Dp,
     iconCornerRadius: Dp,
     contentModifier: Modifier,
+    leadingContent: (@Composable () -> Unit)? = null,
 ) {
     val feedbackClick = appActionWithFeedback { onClick?.invoke() }
     androidx.compose.material3.ListItem(
@@ -983,7 +993,7 @@ private fun Md3NativeListItemContent(
                 )
             }
         },
-        leadingContent = if (icon != null || iconPainter != null) {
+        leadingContent = leadingContent ?: if (icon != null || iconPainter != null) {
             {
                 Box(
                     modifier = Modifier
@@ -1067,6 +1077,7 @@ internal fun AdaptivePreferenceContent(
     onCopyRequest: ((text: String, label: String?) -> Unit)? = null,
     showChevron: Boolean = true,
     contentModifier: Modifier = Modifier,
+    leadingContent: (@Composable () -> Unit)? = null,
     trailingContent: @Composable (() -> Unit)? = null,
 ) {
     val uiStyle = LocalAppUiStyle.current
@@ -1117,6 +1128,7 @@ internal fun AdaptivePreferenceContent(
             iconGlyphSize = visualSpec.iconGlyphSizeDp.dp,
             iconCornerRadius = iconCornerRadius,
             contentModifier = contentModifier,
+            leadingContent = leadingContent,
         )
         return
     }
@@ -1139,6 +1151,7 @@ internal fun AdaptivePreferenceContent(
             ),
             startAction = {
                 when {
+                    leadingContent != null -> leadingContent()
                     icon != null -> {
                         Box(
                             modifier = Modifier
@@ -1195,7 +1208,8 @@ internal fun AdaptivePreferenceContent(
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         textAlign = androidx.compose.ui.text.style.TextAlign.End,
                         modifier = Modifier
-                            .appPreferenceValueTextModifier()
+                            // Miuix 已在整行测量中给 endActions 分配宽度。
+                            .widthIn(max = APP_PREFERENCE_VALUE_MAX_WIDTH_DP.dp)
                             .onLongPressAction(
                                 enabled = enableCopy && onCopyRequest != null,
                                 onLongPress = { onCopyRequest?.invoke(copyValue ?: value, title) },
@@ -1220,7 +1234,10 @@ internal fun AdaptivePreferenceContent(
                 ),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (icon != null || iconPainter != null) {
+            if (leadingContent != null) {
+                leadingContent()
+                Spacer(modifier = Modifier.width(12.dp))
+            } else if (icon != null || iconPainter != null) {
                 Box(
                     modifier = Modifier
                         .size(visualSpec.iconContainerSizeDp.dp)
@@ -1317,6 +1334,7 @@ internal fun AdaptivePreferenceContent(
             ),
             startAction = {
                 when {
+                    leadingContent != null -> leadingContent()
                     icon != null -> {
                         Box(
                             modifier = Modifier
@@ -1372,7 +1390,7 @@ internal fun AdaptivePreferenceContent(
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         textAlign = androidx.compose.ui.text.style.TextAlign.End,
                         modifier = Modifier
-                            .appPreferenceValueTextModifier()
+                            .widthIn(max = APP_PREFERENCE_VALUE_MAX_WIDTH_DP.dp)
                             .onLongPressAction(
                                 enabled = enableCopy && onCopyRequest != null,
                                 onLongPress = { onCopyRequest?.invoke(copyValue ?: value, title) },
@@ -1403,7 +1421,10 @@ internal fun AdaptivePreferenceContent(
         horizontalArrangement = if (centered) Arrangement.Center else Arrangement.Start
     ) {
         if (!centered) {
-            if (icon != null || iconPainter != null) {
+            if (leadingContent != null) {
+                leadingContent()
+                Spacer(modifier = Modifier.width(12.dp))
+            } else if (icon != null || iconPainter != null) {
                 if (effectiveIconTint != Color.Unspecified) {
                     Box(
                         modifier = Modifier

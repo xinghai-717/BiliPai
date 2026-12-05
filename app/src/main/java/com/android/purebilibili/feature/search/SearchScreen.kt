@@ -1,6 +1,7 @@
 // 文件路径: feature/search/SearchScreen.kt
 package com.android.purebilibili.feature.search
 
+import com.android.purebilibili.core.ui.components.PageAwareAsyncImage
 import com.android.purebilibili.navigation.isTabSelectionInProgress
 import com.android.purebilibili.navigation.tabSelectedPage
 import com.android.purebilibili.navigation.tabIndicatorPosition
@@ -32,7 +33,7 @@ import com.android.purebilibili.core.ui.components.AppSurface
 import com.android.purebilibili.core.ui.components.AppText
 import com.android.purebilibili.core.ui.components.AppTextButton
 import com.android.purebilibili.core.ui.components.KeepScrollableTabSelectionVisible
-import com.android.purebilibili.core.ui.components.liquidDockViewport
+import com.android.purebilibili.core.ui.components.liquidDockScrollViewport
 import com.android.purebilibili.navigation.animatePagerSelection
 import com.android.purebilibili.core.util.BilibiliNavigationTarget
 import com.android.purebilibili.data.model.response.MatchContestInfo
@@ -193,6 +194,12 @@ import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.android.purebilibili.core.ui.AdaptiveLoadingIndicator
 
+private val SearchVideoCardBottomScrimBrush = Brush.verticalGradient(
+    colors = listOf(
+        Color.Transparent,
+        Color.Black.copy(alpha = 0.6f),
+    )
+)
 
 internal fun shouldShowSearchHotSection(
     hotItemCount: Int,
@@ -220,6 +227,9 @@ internal const val SEARCH_INPUT_LINE_HEIGHT_SP = 20
 
 /** Total vertical padding around the search controls. */
 internal const val SEARCH_TOP_BAR_VERTICAL_PADDING_DP = 4
+
+internal fun resolveSearchTopBarVerticalPaddingDp(liquidGlassEnabled: Boolean, showResults: Boolean): Int =
+    if (liquidGlassEnabled && showResults) 0 else SEARCH_TOP_BAR_VERTICAL_PADDING_DP
 
 internal fun resolveSearchTopBarRowMinHeightDp(
     inputHeightDp: Int,
@@ -669,6 +679,8 @@ fun SearchScreen(
     val windowSizeClass = LocalWindowSizeClass.current
     val startupSettled by com.android.purebilibili.core.ui.animation.LocalAppNavigationEntranceReady.current
     var searchFieldFocused by remember { mutableStateOf(false) }
+    // 搜索输入框的窗口坐标：联想框以它为锚点走同窗玻璃菜单宿主。
+    var searchInputBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     var retainSearchImeAfterClear by remember { mutableStateOf(false) }
     var searchQueryClearedAtElapsedMs by remember { mutableLongStateOf(-1L) }
     // Startup autofocus is one-shot; returning from results owns its explicit edit-context restore.
@@ -728,8 +740,6 @@ fun SearchScreen(
     val density = LocalDensity.current
     val statusBarHeight = WindowInsets.statusBars.getTop(density).let { with(density) { it.toDp() } }
     val inputHeightDp = rememberSearchInputHeightDp(searchChromeSpec.inputHeightDp)
-    val topBarHeight = resolveSearchTopBarRowMinHeightDp(inputHeightDp).dp
-    val contentTopPadding = statusBarHeight + topBarHeight
 
     //  读取动画设置开关
     val context = LocalContext.current
@@ -773,6 +783,9 @@ fun SearchScreen(
     val effectiveLiquidGlassEnabled = rememberAppChromeLiquidGlassEnabled(
         androidNativeEnabled = androidNativeLiquidGlassEnabled,
     )
+    val topBarVerticalPaddingDp = resolveSearchTopBarVerticalPaddingDp(effectiveLiquidGlassEnabled, state.showResults)
+    val topBarHeight = resolveSearchTopBarRowMinHeightDp(inputHeightDp, topBarVerticalPaddingDp).dp
+    val contentTopPadding = statusBarHeight + topBarHeight
     val headerBlurEnabled = appThemeConfig.headerBlurEnabled
     val progressiveTopBlurEnabled = appThemeConfig.progressiveTopBlurEnabled
     val bottomBarBlurEnabled = appThemeConfig.bottomBarBlurEnabled
@@ -813,7 +826,7 @@ fun SearchScreen(
     val homeFeedCardStyle by remember(context) { SettingsManager.getHomeFeedCardStyle(context) }
         .collectAsStateWithLifecycle(initialValue = HomeFeedCardStyle.CURRENT)
     val homeSettings by remember(context) { SettingsManager.getHomeSettings(context) }
-        .collectAsStateWithLifecycle(initialValue = HomeSettings())
+        .collectAsStateWithLifecycle(initialValue = SettingsManager.getInitialHomeSettings())
     val searchContentWidth = resolveSearchContentWidth(
         isExpandedScreen = windowSizeClass.isExpandedScreen,
         widthDp = windowSizeClass.widthDp
@@ -1085,10 +1098,6 @@ fun SearchScreen(
             retainSearchImeAfterClear = true
             searchQueryClearedAtElapsedMs = android.os.SystemClock.elapsedRealtime()
         }
-        if (viewModel.uiState.value.showResults && query != viewModel.uiState.value.query) {
-            pendingLandingFocusRestore = searchFieldFocused
-            viewModel.exitResultsToLanding()
-        }
         viewModel.onQueryChange(query)
     }
     val latestUpdateSearchQuery by rememberUpdatedState(updateSearchQuery)
@@ -1099,9 +1108,8 @@ fun SearchScreen(
     }
     // Clear is an edit action, including when invoked from an unfocused result field.
     val clearSearchQuery = {
-        pendingLandingFocusRestore = true
+        retainSearchImeAfterClear = true
         searchQueryClearedAtElapsedMs = android.os.SystemClock.elapsedRealtime()
-        if (state.showResults) viewModel.exitResultsToLanding()
         searchInputState.setTextAndPlaceCursorAtEnd("")
         updateSearchQuery("")
     }
@@ -1261,18 +1269,20 @@ fun SearchScreen(
 
     LaunchedEffect(initialKeyword) {
         val normalizedKeyword = initialKeyword.trim()
-        if (normalizedKeyword.isNotBlank()) {
-            if (consumedInitialKeyword != normalizedKeyword) {
-                consumedInitialKeyword = normalizedKeyword
-                val currentSearch = viewModel.uiState.value
-                if (shouldApplyInitialSearchKeyword(normalizedKeyword, currentSearch.query, currentSearch.showResults)) {
-                    searchInputState.setTextAndPlaceCursorAtEnd(normalizedKeyword)
-                    viewModel.onQueryChange(normalizedKeyword)
-                    submitSearch(normalizedKeyword)
-                }
-            }
-            onInitialKeywordConsumed(normalizedKeyword)
+        if (normalizedKeyword.isEmpty()) {
+            consumedInitialKeyword = null
+            return@LaunchedEffect
         }
+        if (consumedInitialKeyword != normalizedKeyword) {
+            consumedInitialKeyword = normalizedKeyword
+            val currentSearch = viewModel.uiState.value
+            if (shouldApplyInitialSearchKeyword(normalizedKeyword, currentSearch.query, currentSearch.showResults)) {
+                searchInputState.setTextAndPlaceCursorAtEnd(normalizedKeyword)
+                viewModel.onQueryChange(normalizedKeyword)
+                submitSearch(normalizedKeyword)
+            }
+        }
+        onInitialKeywordConsumed(normalizedKeyword)
     }
 
     val searchTopBarCallbacks = SearchTopBarCallbacks(
@@ -1290,6 +1300,7 @@ fun SearchScreen(
             }
         },
         isScrollInProgressProvider = { isSearchResultsScrolling },
+        onInputBoundsChanged = { bounds -> searchInputBounds = bounds },
     )
     // One BasicTextField moves between the results scaffold and the landing overlay.
     // Call sites pass the same edit state, placement, trailing actions, and callbacks so
@@ -1322,7 +1333,9 @@ fun SearchScreen(
                 liquidGlassEnabled = placement.liquidGlassEnabled,
                 miuixBackdrop = placement.miuixBackdrop,
                 includeStatusBarPadding = placement.includeStatusBarPadding,
+                verticalPaddingDp = placement.verticalPaddingDp,
                 trailingActions = trailingActions,
+                onInputBoundsChanged = callbacks.onInputBoundsChanged,
                 modifier = placement.modifier,
             )
         }
@@ -1342,16 +1355,26 @@ fun SearchScreen(
     }
 
     val searchSnackbarHostState = remember { androidx.compose.material3.SnackbarHostState() }
-    LaunchedEffect(viewModel) {
+    val bulletinController = com.android.purebilibili.core.ui.components.LocalAppBulletinController.current
+    LaunchedEffect(viewModel, bulletinController) {
         viewModel.watchLaterAddedEvents.collect {
-            searchSnackbarHostState.currentSnackbarData?.dismiss()
-            val result = searchSnackbarHostState.showSnackbar(
-                message = "已添加到稍后再看",
-                actionLabel = "去查看".takeIf { onWatchLaterClick != null },
-                duration = androidx.compose.material3.SnackbarDuration.Short,
-            )
-            if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) {
-                onWatchLaterClick?.invoke()
+            if (bulletinController != null) {
+                bulletinController.show(
+                    message = "已添加到稍后再看",
+                    tone = com.android.purebilibili.core.ui.components.AppBulletinTone.Success,
+                    actionLabel = "去查看".takeIf { onWatchLaterClick != null },
+                    onAction = onWatchLaterClick,
+                )
+            } else {
+                searchSnackbarHostState.currentSnackbarData?.dismiss()
+                val result = searchSnackbarHostState.showSnackbar(
+                    message = "已添加到稍后再看",
+                    actionLabel = "去查看".takeIf { onWatchLaterClick != null },
+                    duration = androidx.compose.material3.SnackbarDuration.Short,
+                )
+                if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                    onWatchLaterClick?.invoke()
+                }
             }
         }
     }
@@ -1360,10 +1383,12 @@ fun SearchScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         containerColor = Color.Transparent,
         snackbarHost = {
-            com.android.purebilibili.core.ui.components.AppSnackbarHost(
-                hostState = searchSnackbarHostState,
-                modifier = Modifier.padding(bottom = resultBottomPadding),
-            )
+            if (bulletinController == null) {
+                com.android.purebilibili.core.ui.components.AppSnackbarHost(
+                    hostState = searchSnackbarHostState,
+                    modifier = Modifier.padding(bottom = resultBottomPadding),
+                )
+            }
         },
         //  移除 bottomBar，搜索栏现在位于顶部 Box 中
     ) { padding ->
@@ -1492,6 +1517,7 @@ fun SearchScreen(
                                                     liquidGlassEnabled = effectiveLiquidGlassEnabled,
                                                     miuixBackdrop = topControlBackdrop,
                                                     includeStatusBarPadding = false,
+                                                    verticalPaddingDp = topBarVerticalPaddingDp,
                                                     // 返回、输入框和筛选共用前景层，拖拽越过行高时绘制在分类 dock 上方。
                                                     // 只调整兄弟节点绘制顺序，玻璃、MD3 与 Miuix 均保留原有布局和触摸区域。
                                                     modifier = Modifier.zIndex(1f),
@@ -1699,7 +1725,6 @@ fun SearchScreen(
                                     targetSearchType = targetSearchType,
                                     activeSearchType = state.searchType,
                                     searchSessionId = state.searchSessionId,
-                                    isPageVisible = { searchPagerState.currentPage == page },
                                     resultGridState = resultGridState,
                                     resultListState = resultListState,
                                     scrollToTopSearchType = scrollToTopSearchType,
@@ -1838,6 +1863,7 @@ fun SearchScreen(
                     liquidGlassEnabled = effectiveLiquidGlassEnabled,
                     miuixBackdrop = searchChromeBackdrop,
                     includeStatusBarPadding = true,
+                    verticalPaddingDp = topBarVerticalPaddingDp,
                     modifier = Modifier
                         .then(
                             if (!immersiveSearchChrome && shouldUseSearchTopBarBlur) {
@@ -1868,6 +1894,14 @@ fun SearchScreen(
 
             AppLiquidGlassBackToTopButton(
                 visible = backToTopButtonEnabled && shouldShowBackToTop,
+                statusBarCanScroll = {
+                    state.showResults && !searchPagerState.isScrollInProgress &&
+                        if (state.searchType == SearchType.VIDEO || state.searchType == SearchType.ALL) {
+                            resultGridState.canScrollBackward
+                        } else {
+                            resultListState.canScrollBackward
+                        }
+                },
                 onClick = {
                     scope.launch {
                         animateSearchHeaderOffsetTo(0f)
@@ -1889,6 +1923,7 @@ fun SearchScreen(
 
             SearchSuggestionsHost(
                 source = searchState,
+                enabled = searchFieldFocused,
                 onSuggestionClick = submitSearch,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1896,6 +1931,13 @@ fun SearchScreen(
                     .padding(horizontal = searchLayoutPolicy.resultHorizontalPaddingDp.dp)
                     .align(Alignment.TopCenter)
                     .responsiveContentWidth(),
+                // 联想框跟随搜索页的 OTHER_COMPONENTS 场景；backdrop 未就绪时自动回退实色。
+                glassEnabled = effectiveLiquidGlassEnabled,
+                backdrop = searchChromeBackdrop,
+                tuning = com.android.purebilibili.feature.home.components.LocalLiquidGlassRenderConfig.current.tuning,
+                darkTheme = com.android.purebilibili.core.ui.isAppInDarkTheme(),
+                anchorBounds = searchInputBounds,
+                onDismiss = { viewModel.dismissSuggestions() },
             )
         }
     }
@@ -1914,6 +1956,7 @@ private class SearchTopBarPlacement(
     val liquidGlassEnabled: Boolean,
     val miuixBackdrop: MiuixBackdrop?,
     val includeStatusBarPadding: Boolean,
+    val verticalPaddingDp: Int,
     val modifier: Modifier,
 )
 
@@ -1925,6 +1968,7 @@ private class SearchTopBarCallbacks(
     val onEntryMotionFinished: (Int) -> Unit,
     val onExitMotionFinished: (Int) -> Unit,
     val isScrollInProgressProvider: () -> Boolean,
+    val onInputBoundsChanged: (androidx.compose.ui.geometry.Rect) -> Unit,
 )
 
 // 气泡化历史记录：中性 InputChip（AppInputChip），视觉跟随主题层。
@@ -2140,7 +2184,7 @@ fun SearchHotSection(
                                     // 排名序号
                                     AppText(
                                         text = "${globalIndex + 1}",
-                                        style = MaterialTheme.typography.labelLarge,
+                                        style = com.android.purebilibili.core.ui.appCompactChipBaseTextStyle(),
                                         fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
                                         color = if (isTop3) AppContentColors.accent() else AppContentColors.secondaryText().copy(alpha = 0.5f),
                                         modifier = Modifier.width(24.dp)
@@ -2292,8 +2336,17 @@ private fun SearchResultTypeTabRow(
                 }
             },
             modifier = if (useScrollableRail) {
-                Modifier.liquidDockViewport(
+                val horizontalBloom = com.android.purebilibili.feature.home.components
+                    .resolveFloatingDockCaptureInsets(
+                        shellHeightDp = AppChromeSizeTokens.BottomBarMatchedSegmentedControlHeightDp.toFloat(),
+                        requestedIndicatorHeightDp = AppChromeSizeTokens.BottomBarMatchedSegmentedIndicatorHeightDp.toFloat(),
+                        indicatorWidthDp = itemWidth.value,
+                        geometryMode = com.android.purebilibili.feature.home.components.FloatingBottomBarGeometryMode.Segmented,
+                    ).horizontalDp.dp
+                Modifier.liquidDockScrollViewport(
+                    scrollState = scrollState,
                     verticalOverflow = AppChromeSizeTokens.MinimumTouchTarget,
+                    horizontalBloomOverflow = horizontalBloom,
                     allowNativeOverflow = true,
                 )
             } else {
@@ -2868,6 +2921,14 @@ fun SearchResultCard(
             .padding(bottom = if (useMiuixPresentation) AppSpacingTokens.Small else 8.dp)
     ) {
         // 封面
+        val cardContext = LocalContext.current
+        val coverRequest = remember(cardContext, coverUrl) {
+            ImageRequest.Builder(cardContext)
+                .data(coverUrl)
+                .crossfade(150)
+                .size(480, 300)
+                .build()
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2875,12 +2936,9 @@ fun SearchResultCard(
                 .clip(AppShapes.mediaCover())
                 .background(MaterialTheme.colorScheme.surfaceVariant)
         ) {
-            AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current)
-                    .data(coverUrl)
-                    .crossfade(150)
-                    .size(480, 300)
-                    .build(),
+            PageAwareAsyncImage(
+                dimInDarkTheme = true,
+                model = coverRequest,
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop
@@ -2892,14 +2950,7 @@ fun SearchResultCard(
                     .fillMaxWidth()
                     .height(60.dp)
                     .align(Alignment.BottomCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                Color.Black.copy(alpha = 0.6f)
-                            )
-                        )
-                    )
+                    .background(SearchVideoCardBottomScrimBrush)
             )
 
             VideoCardCoverDurationText(
@@ -2968,11 +3019,15 @@ fun SearchResultCard(
                     video.owner.face.isNotBlank()
                 ) {
                     {
-                        AsyncImage(
-                            model = ImageRequest.Builder(LocalContext.current)
+                        val ownerFaceRequest = remember(cardContext, video.owner.face) {
+                            ImageRequest.Builder(cardContext)
                                 .data(FormatUtils.fixImageUrl(video.owner.face))
+                                .size(72, 72)
                                 .crossfade(true)
-                                .build(),
+                                .build()
+                        }
+                        AsyncImage(
+                            model = ownerFaceRequest,
                             contentDescription = null,
                             modifier = Modifier
                                 .size(12.dp)
@@ -3039,11 +3094,16 @@ internal fun UpSearchResultCard(
                 resolveOfficialVerifyBadge(type = verify.type, desc = verify.desc)
             }
             Box(modifier = avatarModifier.size(42.dp)) {
-                AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
+                val upAvatarContext = LocalContext.current
+                val upAvatarRequest = remember(upAvatarContext, cleanedItem.upic) {
+                    ImageRequest.Builder(upAvatarContext)
                         .data(cleanedItem.upic)
+                        .size(168, 168)
                         .crossfade(true)
-                        .build(),
+                        .build()
+                }
+                AsyncImage(
+                    model = upAvatarRequest,
                     contentDescription = cleanedItem.uname,
                     modifier = Modifier
                         .matchParentSize()
@@ -3206,11 +3266,17 @@ internal fun BangumiSearchResultCard(
             verticalAlignment = Alignment.Top
         ) {
             // 封面
-            AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current)
+            val bangumiContext = LocalContext.current
+            val bangumiCoverRequest = remember(bangumiContext, item.cover) {
+                ImageRequest.Builder(bangumiContext)
                     .data(item.cover)
+                    .size(240, 330)
                     .crossfade(true)
-                    .build(),
+                    .build()
+            }
+            PageAwareAsyncImage(
+                dimInDarkTheme = true,
+                model = bangumiCoverRequest,
                 contentDescription = item.title,
                 modifier = Modifier
                     .width(80.dp)
@@ -3437,11 +3503,18 @@ internal fun LiveSearchResultCard(
         ) {
             // 封面
             Box {
-                AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
-                        .data(item.cover.ifBlank { item.uface })
+                val liveCoverContext = LocalContext.current
+                val liveCoverUrl = item.cover.ifBlank { item.uface }
+                val liveCoverRequest = remember(liveCoverContext, liveCoverUrl) {
+                    ImageRequest.Builder(liveCoverContext)
+                        .data(liveCoverUrl)
+                        .size(360, 204)
                         .crossfade(true)
-                        .build(),
+                        .build()
+                }
+                PageAwareAsyncImage(
+                    dimInDarkTheme = item.cover.isNotBlank(),
+                    model = liveCoverRequest,
                     contentDescription = item.title,
                     modifier = Modifier
                         .width(120.dp)
@@ -3567,27 +3640,11 @@ internal fun SearchNativeMessageState(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
-    animation: com.android.purebilibili.core.ui.MaidAnimation? = null,
-    isVisible: Boolean = true
+    primaryAction: Boolean = false
 ) {
-    com.android.purebilibili.core.ui.MaidStateViewport(
+    com.android.purebilibili.core.ui.ContentStateViewport(
         modifier = modifier.padding(24.dp)
     ) {
-        if (animation != null) {
-            var replayKey by remember(animation, title, message) { mutableIntStateOf(0) }
-            com.android.purebilibili.core.ui.BlueSnowMaidAnimation(
-                animation = animation,
-                isVisible = isVisible,
-                replayKey = replayKey,
-                modifier = Modifier
-                    .size(com.android.purebilibili.core.ui.maidStateIllustrationSize())
-                    .appActionClickable(
-                        role = androidx.compose.ui.semantics.Role.Button,
-                        onClickLabel = "重播蓝雪女仆动画"
-                    ) { replayKey++ }
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-        }
         AppText(
             text = title,
             style = MaterialTheme.typography.titleMedium,
@@ -3603,7 +3660,7 @@ internal fun SearchNativeMessageState(
         }
         if (actionLabel != null && onAction != null) {
             Spacer(modifier = Modifier.height(16.dp))
-            if (animation == com.android.purebilibili.core.ui.MaidAnimation.RETRY) {
+            if (primaryAction) {
                 com.android.purebilibili.core.ui.components.AppButton(onClick = onAction) {
                     AppText(actionLabel)
                 }
@@ -3644,11 +3701,16 @@ internal fun LiveUserSearchResultCard(
                 ),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current)
+            val liveUserContext = LocalContext.current
+            val liveUserAvatarRequest = remember(liveUserContext, cleaned.uface) {
+                ImageRequest.Builder(liveUserContext)
                     .data(cleaned.uface)
+                    .size(216, 216)
                     .crossfade(true)
-                    .build(),
+                    .build()
+            }
+            AsyncImage(
+                model = liveUserAvatarRequest,
                 contentDescription = cleaned.uname,
                 modifier = Modifier
                     .size(54.dp)
@@ -3718,11 +3780,17 @@ internal fun TopicSearchResultCard(
                 ),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current)
+            val topicContext = LocalContext.current
+            val topicCoverRequest = remember(topicContext, cleaned.cover) {
+                ImageRequest.Builder(topicContext)
                     .data(cleaned.cover)
+                    .size(256, 256)
                     .crossfade(true)
-                    .build(),
+                    .build()
+            }
+            PageAwareAsyncImage(
+                dimInDarkTheme = true,
+                model = topicCoverRequest,
                 contentDescription = cleaned.title,
                 modifier = Modifier
                     .size(64.dp)
@@ -3782,11 +3850,17 @@ internal fun PhotoSearchResultCard(
                 ),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current)
+            val photoContext = LocalContext.current
+            val photoCoverRequest = remember(photoContext, cleaned.cover) {
+                ImageRequest.Builder(photoContext)
                     .data(cleaned.cover)
+                    .size(320, 224)
                     .crossfade(true)
-                    .build(),
+                    .build()
+            }
+            PageAwareAsyncImage(
+                dimInDarkTheme = true,
+                model = photoCoverRequest,
                 contentDescription = cleaned.title,
                 modifier = Modifier
                     .size(width = 104.dp, height = 72.dp)
@@ -3900,11 +3974,18 @@ internal fun ArticleSearchResultCard(
                 horizontalCoverMaxWidthDp = com.android.purebilibili.feature.home.components.cards.WIDE_LIST_COVER_MAX_WIDTH_DP,
                 modifier = Modifier.fillMaxWidth(),
                 coverContent = {
-                    AsyncImage(
-                        model = ImageRequest.Builder(LocalContext.current)
-                            .data(FormatUtils.buildSizedImageUrl(item.imageUrls.first(), width = 480, height = 320))
+                    val articleContext = LocalContext.current
+                    val articleCoverUrl = item.imageUrls.first()
+                    val articleCoverRequest = remember(articleContext, articleCoverUrl) {
+                        ImageRequest.Builder(articleContext)
+                            .data(FormatUtils.buildSizedImageUrl(articleCoverUrl, width = 480, height = 320))
+                            .size(480, 320)
                             .crossfade(true)
-                            .build(),
+                            .build()
+                    }
+                    PageAwareAsyncImage(
+                        dimInDarkTheme = true,
+                        model = articleCoverRequest,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),

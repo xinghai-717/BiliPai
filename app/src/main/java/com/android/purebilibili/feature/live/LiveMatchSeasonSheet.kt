@@ -1,8 +1,11 @@
 package com.android.purebilibili.feature.live
 
+import com.android.purebilibili.app.rememberStatusBarLazyListState
+
 import com.android.purebilibili.core.ui.components.appHorizontalScroll as horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.*
@@ -130,11 +133,23 @@ private fun LiveMatchSeasonContent(
                             }
                         }
                     }
-                    LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val standing = active?.point
+                    val groups = remember(standing) { standing?.let(::liveMatchStandingGroups).orEmpty() }
+                    val bracket = active?.knockout?.groups.orEmpty()
+                    val bracketKeys = remember(bracket) {
+                        com.android.purebilibili.feature.list.resolveCommonListRenderKeys(bracket.map { node ->
+                            val contestId = node.contestId.takeIf { it > 0 } ?: node.contest?.id
+                            contestId?.takeIf { it > 0 }?.let { "contest:$it" }
+                                ?: "pair:${node.stage}:${node.homeId}:${node.awayId}:${node.homeName}:${node.awayName}"
+                        })
+                    }
+                    LazyColumn(
+                        Modifier.fillMaxWidth(),
+                        state = rememberStatusBarLazyListState(overlay = true),
+                        contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
                         active?.series?.description?.takeIf { it.isNotBlank() }?.let { description -> item { AppText(description) } }
-                        val standing = active?.point
-                        val groups = standing?.let(::liveMatchStandingGroups).orEmpty()
-                        val bracket = active?.knockout?.groups.orEmpty()
+
                         if (bracket.any { it.children.isNotEmpty() }) {
                             item {
                                 AppText("对阵与晋级 · 横向查看完整轮次", color = AppContentColors.secondaryText())
@@ -142,7 +157,11 @@ private fun LiveMatchSeasonContent(
                             }
                         } else if (bracket.isNotEmpty()) {
                             item { AppText("阶段对阵", fontWeight = FontWeight.SemiBold) }
-                            items(bracket) { node ->
+                            itemsIndexed(
+                                bracket,
+                                key = { index, _ -> "bracket:${bracketKeys[index]}" },
+                                contentType = { _, node -> if (node.contest != null) "match_card" else "match_placeholder" },
+                            ) { _, node ->
                                 val contest = node.contest
                                 if (contest != null) LiveMatchCard(
                                     contest = contest, onLiveClick = onLiveClick, onVideoClick = onVideoClick,
@@ -162,8 +181,12 @@ private fun LiveMatchSeasonContent(
                 }
             }
         } else {
-            LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(state.contests, key = { it.id }) { contest ->
+            LazyColumn(
+                Modifier.fillMaxWidth(),
+                state = rememberStatusBarLazyListState(overlay = true),
+                contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                items(state.contests, key = { it.id }, contentType = { "match_card" }) { contest ->
                     LiveMatchCard(contest = contest, onLiveClick = onLiveClick, onVideoClick = onVideoClick,
                         onGradesClick = { selectedGradeContest = it }, modifier = Modifier.fillMaxWidth())
                 }

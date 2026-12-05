@@ -1,5 +1,6 @@
 package com.android.purebilibili.core.ui.popup
 
+import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.WindowInsets
@@ -150,7 +151,7 @@ import top.yukonga.miuix.kmp.blur.drawBackdrop
 private val PopupScreenMargin = 16.dp
 
 /** 锚定菜单向上覆盖源控件的距离。 */
-private val PopupAnchorOverlap = 8.dp
+internal val PopupAnchorOverlap = 8.dp
 
 /** 玻璃弹窗的基础背景模糊，供同类浮层共用。 */
 internal val AppGlassPopupBackdropBlur = 12.dp
@@ -223,6 +224,63 @@ internal class PopupMorphState {
     var anchor by mutableStateOf(Rect.Zero)
     var card by mutableStateOf(Rect.Zero)
     var safeBounds by mutableStateOf(Rect.Zero)
+    var settledFromRect: Rect? = null
+        private set
+    var settledTargetRect: Rect? = null
+        private set
+    var settledProgress by mutableFloatStateOf(1f)
+        private set
+    var settledGeneration by mutableIntStateOf(0)
+        private set
+
+    fun updateCardBounds(next: Rect, animateSettled: Boolean) {
+        if (next.isEmpty) return
+        val previous = card
+        if (previous.isEmpty || !opening || seconds < openDuration || !animateSettled) {
+            card = next
+            if (!opening || seconds < openDuration || !animateSettled) {
+                completeSettledMorph()
+            }
+            return
+        }
+        if (popupRectApproximatelyEquals(previous, next)) return
+        val currentVisual = settledRenderedRect() ?: previous
+        settledFromRect = currentVisual
+        settledTargetRect = next
+        settledProgress = 0f
+        card = next
+        settledGeneration++
+    }
+
+    fun updateSettledProgress(progress: Float, expectedGeneration: Int): Boolean {
+        if (expectedGeneration != settledGeneration || !opening) return false
+        settledProgress = progress.coerceIn(0f, 1f)
+        if (settledProgress >= 1f) {
+            settledFromRect = null
+            settledTargetRect = null
+        }
+        return true
+    }
+
+    fun completeSettledMorph() {
+        settledProgress = 1f
+        settledFromRect = null
+        settledTargetRect = null
+    }
+
+    fun settledRenderedRect(): Rect? {
+        val from = settledFromRect ?: return null
+        val target = settledTargetRect ?: return null
+        if (settledProgress >= 1f) return target
+        return lerpPopupRect(from, target, settledProgress)
+    }
+
+    fun envelopeCard(): Rect {
+        val from = settledFromRect
+        val target = settledTargetRect
+        if (settledProgress >= 1f || from == null || target == null || card.isEmpty) return card
+        return popupUnionBounds(card, popupUnionBounds(from, target))
+    }
 
     private class FrameCache(
         val session: Int,
@@ -263,6 +321,8 @@ internal class PopupMorphState {
         interruptedClose = false
         card = Rect.Zero
         anchor = Rect.Zero
+        completeSettledMorph()
+        settledGeneration = 0
         opening = true
         seconds = 0f
         session++
@@ -272,6 +332,7 @@ internal class PopupMorphState {
 
     fun closeWithParent(frame: AppGlassPopupFrame, previous: AppGlassPopupFrame) {
         predictiveBack.reset()
+        completeSettledMorph()
         hasSourceControl = false
         closeStartFrame = frame
         previousFrame = previous
@@ -285,6 +346,7 @@ internal class PopupMorphState {
 
     fun reopen(frame: AppGlassPopupFrame, previous: AppGlassPopupFrame) {
         predictiveBack.reset()
+        completeSettledMorph()
         openStartFrame = frame
         previousFrame = previous
         sampleSeconds = seconds.coerceIn(0.0001f, 1f / 120f)
@@ -297,6 +359,7 @@ internal class PopupMorphState {
     fun beginClose(frame: AppGlassPopupFrame, previous: AppGlassPopupFrame) {
         if (opening) {
             predictiveBack.reset()
+            completeSettledMorph()
             closeStartFrame = frame
             previousFrame = previous
             sampleSeconds = seconds.coerceIn(0.0001f, 1f / 120f)
@@ -723,6 +786,29 @@ internal class AppGlassChoicePopupController(
         lastElasticTarget = null
     }
 
+    fun requestBackNavigation() {
+        val active = request ?: return
+        if (!morph.opening) return
+        val menu = latestMenu ?: active.menu
+        if (menu?.canNavigateBack?.invoke() == true) {
+            morph.predictiveBack.reset()
+            menu.onNavigateBack()
+            return
+        }
+        requestUserDismiss()
+    }
+
+    fun requestUserDismiss() {
+        val active = request ?: return
+        if (!morph.opening) return
+        val menu = latestMenu ?: active.menu
+        if (menu?.allowUserDismiss?.invoke() == false) {
+            morph.predictiveBack.reset()
+        } else {
+            requestDismiss()
+        }
+    }
+
     fun requestDismiss() {
         if (request == null || !morph.opening) return
         val frame = morph.frame(radius, density)
@@ -804,18 +890,38 @@ private fun AppGlassChoicePopupOverlay(
     }
 
     // Menus share the host window; bind above the route's nested comment back stack.
+    val activeMenu = request.menu
     com.android.purebilibili.core.ui.CommentWindowNavigation {
         AppGlassPopupPredictiveBackHandler(
             state = morph.predictiveBack,
             gesturesEnabled = morph.opening,
+            predictiveShrinkEnabled = activeMenu?.canNavigateBack?.invoke() != true,
             onGestureStarted = controller::cancelPress,
-            onBackCompleted = controller::requestDismiss,
+            onBackCompleted = controller::requestBackNavigation,
         )
     }
     val reduceMotion = com.android.purebilibili.core.ui.LocalSystemReduceMotion.current ||
         !com.android.purebilibili.core.ui.LocalComponentMotionEnabled.current
     val latestBackdropReady by rememberUpdatedState(backdropReady)
     val latestMotionReduced by rememberUpdatedState(reduceMotion)
+    LaunchedEffect(controller, request, morph.settledGeneration) {
+        val generation = morph.settledGeneration
+        if (generation <= 0 || !morph.opening) return@LaunchedEffect
+        if (latestMotionReduced) {
+            morph.completeSettledMorph()
+            return@LaunchedEffect
+        }
+        androidx.compose.animation.core.animate(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = androidx.compose.animation.core.tween(
+                durationMillis = 220,
+                easing = com.android.purebilibili.core.ui.motion.AppMotionEasing.Continuity,
+            ),
+        ) { value, _ ->
+            morph.updateSettledProgress(value, generation)
+        }
+    }
     LaunchedEffect(controller, request, morph.session) {
         val session = morph.session
         snapshotFlow { latestBackdropReady }.first { it }
@@ -850,7 +956,7 @@ private fun AppGlassChoicePopupOverlay(
             .focusGroup()
             .onPreviewKeyEvent {
                 if (it.key == Key.Escape && it.type == KeyEventType.KeyUp) {
-                    controller.requestDismiss()
+                    controller.requestBackNavigation()
                     true
                 } else false
             }
@@ -859,7 +965,7 @@ private fun AppGlassChoicePopupOverlay(
             // 关闭动画期间立即放行底层页面手势，避免点选菜单项后列表短暂无法滑动。
             .then(
                 if (morph.opening) {
-                    Modifier.pointerInput(Unit) { detectTapGestures { controller.requestDismiss() } }
+                    Modifier.pointerInput(Unit) { detectTapGestures { controller.requestUserDismiss() } }
                 } else {
                     Modifier
                 }
@@ -1003,7 +1109,16 @@ private fun AppGlassChoicePopupPlacement(
 private fun PopupMorphState.frameAt(time: Float, radius: Float, density: Float): AppGlassPopupFrame {
     val start = openStartFrame?.takeUnless { it.rect.isEmpty }
     val close = closeStartFrame?.takeUnless { it.rect.isEmpty }
+    val settledRect = if (opening && time >= openDuration && settledProgress < 1f) settledRenderedRect() else null
     val base = when {
+        settledRect != null -> AppGlassPopupFrame(
+            rect = settledRect,
+            radius = radius.coerceIn(0f, maxOf(0f, settledRect.minDimension / 2f)),
+            contentScale = 1f,
+            contentAlpha = 1f,
+            contentBlur = 0f,
+            isSettledMorph = true,
+        )
         motionStyle == GlassMotionStyle.ELASTIC && !card.isEmpty ->
             ElasticPopupMotion.frame(this, time, radius, density)
         opening && start != null -> AppGlassPopupMotion.retarget(time, openDuration, start,
@@ -1033,6 +1148,15 @@ private fun GraphicsLayerScope.applyPopupContentFrame(morph: PopupMorphState, ra
         return
     }
     val frame = morph.frame(radius, density)
+    if (frame.isSettledMorph) {
+        scaleX = frame.contentStretchX
+        scaleY = frame.contentStretchY
+        translationX = 0f
+        translationY = 0f
+        transformOrigin = TransformOrigin.Center
+        alpha = frame.contentAlpha
+        return
+    }
     val scale = frame.contentScale
     scaleX = scale * frame.contentStretchX
     scaleY = scale * frame.contentStretchY
@@ -1044,8 +1168,9 @@ private fun GraphicsLayerScope.applyPopupContentFrame(morph: PopupMorphState, ra
 
 private fun Modifier.popupSurfaceEnvelope(morph: PopupMorphState, density: Float): Modifier = layout { measurable, constraints ->
     val card = morph.card
+    val envelope = morph.envelopeCard()
     val bounds = if (card.isEmpty) Rect(Offset.Zero, Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat()))
-        else glassPopupSurfaceBounds(card, morph.anchor, density)
+        else glassPopupSurfaceBounds(envelope, morph.anchor, density)
     val child = measurable.measure(Constraints.fixed(
         kotlin.math.ceil(bounds.width).toInt().coerceAtLeast(1),
         kotlin.math.ceil(bounds.height).toInt().coerceAtLeast(1),
@@ -1164,6 +1289,7 @@ private fun AppGlassChoicePopupCard(
         }
     }
     val touchSlop = androidx.compose.ui.platform.LocalViewConfiguration.current.touchSlop
+    val longPressDragSelection = request.menu?.longPressDragSelection == true
     val dragEnabled = com.android.purebilibili.core.ui.LocalAppThemeConfig.current.globalDragFeedbackEnabled
     SideEffect { controller.configure(densityScale, cornerRadiusPx, touchSlop, dragEnabled) }
     val scrollDrag = remember(request, controller, touchSlop) {
@@ -1245,7 +1371,7 @@ private fun AppGlassChoicePopupCard(
                 saturation = if (interactivePanel && !themeFrosted) 1f else if (isDark) 1.75f else 2f)
             if (shouldDrawLens && !morph.card.isEmpty) popupSurfaceLens(
                 frame = frame,
-                origin = glassPopupSurfaceBounds(morph.card, morph.anchor, densityScale).topLeft,
+                origin = glassPopupSurfaceBounds(morph.envelopeCard(), morph.anchor, densityScale).topLeft,
                 height = refractionHeightPx,
                 amount = lensAmount,
                 cache = lensCache,
@@ -1263,7 +1389,7 @@ private fun AppGlassChoicePopupCard(
     val onDrawRim = remember(morph, cornerRadiusPx, isDark, densityScale, sourceSnapshotAvailable) {
         val block: DrawScope.() -> Unit = {
             val frame = morph.frame(cornerRadiusPx, densityScale)
-            val origin = glassPopupSurfaceBounds(morph.card, morph.anchor, densityScale).topLeft
+            val origin = glassPopupSurfaceBounds(morph.envelopeCard(), morph.anchor, densityScale).topLeft
             val outline = outlineCache.outline(frame, origin, densityScale)
             val ownership = popupMaterialOwnership(frame, sourceSnapshotAvailable())
             drawOutline(outline, (if (isDark) Color.White else Color.Black)
@@ -1272,6 +1398,8 @@ private fun AppGlassChoicePopupCard(
         }
         block
     }
+    val settleReducedMotion = com.android.purebilibili.core.ui.LocalSystemReduceMotion.current ||
+        !com.android.purebilibili.core.ui.LocalComponentMotionEnabled.current
 
     Box(
         modifier = modifier
@@ -1288,7 +1416,10 @@ private fun AppGlassChoicePopupCard(
             .onGloballyPositioned { coordinates ->
                 // 本层不挂动画矩阵，不能将缩放后的包围盒重新写回动画终点。
                 val origin = coordinates.positionInWindow()
-                morph.card = Rect(origin, Size(coordinates.size.width.toFloat(), coordinates.size.height.toFloat()))
+                morph.updateCardBounds(
+                    Rect(origin, Size(coordinates.size.width.toFloat(), coordinates.size.height.toFloat())),
+                    animateSettled = !settleReducedMotion,
+                )
             }
             .then(
                 if (morph.opening) {
@@ -1320,7 +1451,7 @@ private fun AppGlassChoicePopupCard(
             )
             .then(
                 if (morph.opening) {
-                    Modifier.pointerInput(controller, interactivePanel, scrollDrag) {
+                    Modifier.pointerInput(controller, interactivePanel, scrollDrag, longPressDragSelection) {
                 if (interactivePanel) {
                     // 子列表与控件优先消费事件；仅通过嵌套滚动接收真正未消费的纵向位移。
                     awaitEachGesture {
@@ -1363,6 +1494,9 @@ private fun AppGlassChoicePopupCard(
                         )) return@awaitEachGesture
                     var released = false
                     val scrollable = scrollState.maxValue > 0
+                    var waitingForHold = scrollable && longPressDragSelection
+                    var selecting = !scrollable
+                    val holdDeadline = down.uptimeMillis + viewConfiguration.longPressTimeoutMillis
                     if (scrollable) {
                         scrollDrag.begin(
                             position = morph.card.topLeft + down.position,
@@ -1373,11 +1507,26 @@ private fun AppGlassChoicePopupCard(
                     }
                     try {
                         while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val event = if (waitingForHold) {
+                                val remaining = holdDeadline - SystemClock.uptimeMillis()
+                                if (remaining > 0L) withTimeoutOrNull(remaining) {
+                                    awaitPointerEvent(PointerEventPass.Initial)
+                                } else null
+                            } else awaitPointerEvent(PointerEventPass.Initial)
+                            if (event == null) {
+                                waitingForHold = false
+                                // 长列表未开始滚动时，静止长按可接管本轮手势的后续位移。
+                                if (scrollDrag.canSelect) {
+                                    scrollDrag.end(cancelled = true)
+                                    selecting = true
+                                }
+                                continue
+                            }
                             val change = event.changes.firstOrNull { it.id == down.id }
                             if (change == null) break
                             if (event.changes.any { it.id != down.id && it.pressed }) {
                                 event.changes.forEach { it.consume() }
+                                waitingForHold = false
                                 scrollDrag.end(cancelled = true)
                                 controller.cancelPress()
                                 continue
@@ -1389,17 +1538,15 @@ private fun AppGlassChoicePopupCard(
                                 controller.releasePress(position)
                                 break
                             }
-                            // 无需滚动的短菜单由宿主接管滑选，避免子条目接走移动后取消跨项反馈。
-                            if (scrollState.maxValue <= 0) change.consume()
-                            // 长菜单仍由列表优先滚动，滚动后本轮松手不提交选项。
+                            if (waitingForHold && (change.position - down.position).getDistance() > touchSlop) {
+                                waitingForHold = false
+                            }
+                            if (selecting) change.consume()
                             val finalEvent = awaitPointerEvent(PointerEventPass.Final)
                             val finalChange = finalEvent.changes.firstOrNull { it.id == down.id }
                             if (finalChange == null) break
-                            if (scrollable) {
-                                scrollDrag.move(morph.card.topLeft + finalChange.position)
-                            } else {
-                                controller.movePress(position)
-                            }
+                            if (selecting) controller.movePress(position)
+                            else scrollDrag.move(morph.card.topLeft + finalChange.position)
                         }
                     } finally {
                         scrollDrag.end(cancelled = !released)
@@ -1422,7 +1569,7 @@ private fun AppGlassChoicePopupCard(
                         popupMaterialOwnership(frame, sourceSnapshotAvailable())
                     clip = false
                     shape = PopupSurfaceShape(outlineCache.outline(frame,
-                        glassPopupSurfaceBounds(morph.card, morph.anchor, densityScale).topLeft, densityScale))
+                        glassPopupSurfaceBounds(morph.envelopeCard(), morph.anchor, densityScale).topLeft, densityScale))
                     shadowElevation = 12.dp.toPx()
                     ambientShadowColor = Color.Black.copy(alpha = if (isDark) 0.28f else 0.14f)
                     spotShadowColor = ambientShadowColor
@@ -1435,7 +1582,7 @@ private fun AppGlassChoicePopupCard(
                         clip = true
                         shape = PopupSurfaceShape(outlineCache.outline(
                             morph.frame(cornerRadiusPx, densityScale),
-                            glassPopupSurfaceBounds(morph.card, morph.anchor, densityScale).topLeft,
+                            glassPopupSurfaceBounds(morph.envelopeCard(), morph.anchor, densityScale).topLeft,
                             densityScale,
                         ))
                     }
@@ -1443,7 +1590,7 @@ private fun AppGlassChoicePopupCard(
                     .drawBackdrop(
                         backdrop = backdrop,
                         shape = { PopupSurfaceShape(outlineCache.outline(morph.frame(cornerRadiusPx, densityScale),
-                            glassPopupSurfaceBounds(morph.card, morph.anchor, densityScale).topLeft, densityScale)) },
+                            glassPopupSurfaceBounds(morph.envelopeCard(), morph.anchor, densityScale).topLeft, densityScale)) },
                         effects = effects,
                         onDrawFront = onDrawRim,
                         layerBlock = materialLayer,
@@ -1507,7 +1654,13 @@ private fun AppGlassChoicePopupCard(
                 ) {
                 Column(
                     modifier = Modifier
-                        .then(if (request.menu?.interactiveContent == true) Modifier.fillMaxWidth() else Modifier.width(IntrinsicSize.Max))
+                        .then(
+                            if (interactivePanel || request.menu?.fillContentWidth == true) {
+                                Modifier.fillMaxWidth()
+                            } else {
+                                Modifier.width(IntrinsicSize.Max)
+                            }
+                        )
                         .selectableGroup()
                         .padding(PopupItemInset)
                         .then(if (!interactivePanel && request.menu?.showScrollbar == true) Modifier.padding(end = 12.dp) else Modifier),
@@ -1592,8 +1745,8 @@ private fun AppGlassChoicePopupCard(
                             modifier = Modifier.align(Alignment.CenterEnd),
                         )
                     }
-                } else {
-                    // 提示按卡片宽度定位；正文使用 intrinsic width 时会比卡片窄，不能挂在内层。
+                } else if (request.menu?.showScrollHint != false) {
+                    // 提示按正文宽度定位；正文使用 intrinsic width 时会比卡片窄，不能挂在内层。
                     Box(
                         Modifier.matchParentSize().popupScrollHint(
                             scrollState = scrollState,
@@ -1606,3 +1759,16 @@ private fun AppGlassChoicePopupCard(
         }
     }
 }
+
+private fun popupRectApproximatelyEquals(a: Rect, b: Rect, tolerancePx: Float = 1f): Boolean =
+    kotlin.math.abs(a.left - b.left) <= tolerancePx &&
+        kotlin.math.abs(a.top - b.top) <= tolerancePx &&
+        kotlin.math.abs(a.right - b.right) <= tolerancePx &&
+        kotlin.math.abs(a.bottom - b.bottom) <= tolerancePx
+
+private fun lerpPopupRect(from: Rect, to: Rect, fraction: Float): Rect = Rect(
+    left = from.left + (to.left - from.left) * fraction,
+    top = from.top + (to.top - from.top) * fraction,
+    right = from.right + (to.right - from.right) * fraction,
+    bottom = from.bottom + (to.bottom - from.bottom) * fraction,
+)

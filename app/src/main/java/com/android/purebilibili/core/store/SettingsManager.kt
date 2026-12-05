@@ -30,9 +30,11 @@ import com.android.purebilibili.core.store.home.dynamicCommentPreviewVisiblePref
 import com.android.purebilibili.core.store.home.glassPopupPalettePreferencesKey
 import com.android.purebilibili.core.store.home.liquidGlassReadabilityModePreferencesKey
 import com.android.purebilibili.core.store.navigation.NavigationSettingsStore
+import com.android.purebilibili.core.store.navigation.PhoneDockPlacement
 import com.android.purebilibili.core.store.navigation.bottomBarItemLabelsPreferencesKey
 import com.android.purebilibili.core.store.navigation.miuixPredictiveBackMaxProgressPercentPreferencesKey
 import com.android.purebilibili.core.store.navigation.parseBottomBarItemLabels
+import com.android.purebilibili.core.store.navigation.phoneDockPlacementPreferencesKey
 import com.android.purebilibili.core.store.player.PlayerSettingsStore
 import com.android.purebilibili.core.store.player.defaultAudioQualityPreferenceKey
 import com.android.purebilibili.core.store.player.longPressSpeedPreferenceKey
@@ -84,6 +86,7 @@ import com.android.purebilibili.core.theme.SeedPaletteStyle
 import com.materialkolor.Contrast
 import com.materialkolor.PaletteStyle
 import com.materialkolor.dynamiccolor.ColorSpec
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -93,7 +96,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onEach
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -426,7 +428,7 @@ enum class PlaybackCompletionBehavior(val value: Int, val label: String) {
 }
 
 enum class PortraitPlayerCollapseMode(val value: Int, val label: String, val description: String) {
-    OFF(0, "关闭", "关闭播放时滚动缩小；暂停后仍可上滑简介或评论收起画面"),
+    OFF(0, "关闭", "浏览简介或评论时保持播放器大小"),
     INTRO_ONLY(1, "竖屏", "竖屏视频评论区或简介上滑时缩小播放器"),
     COMMENT_ONLY(2, "横屏", "仅横屏视频详情页滚动时缩小播放器"),
     BOTH(3, "全部", "横屏和竖屏视频均可随浏览缩小"),
@@ -578,15 +580,15 @@ enum class HomeFeedCardWidthPreset(
 }
 
 /**
- * 双列视频卡封面框三档（全局一份设置，均居中 Crop）：
- * - [CURRENT] 16:9：与 CDN 投稿源同比例，标准封面几乎不裁
- * - [OFFICIAL] 4:3：更高列表框，左右会裁
- * - [BILIPAI] 16:10：默认信息流封面比例
+ * 视频卡封面框三档：
+ * - [CURRENT] 16:9：完整容纳封面
+ * - [OFFICIAL] 4:3：较高的框，等比铺满
+ * - [BILIPAI] 16:10：介于两者之间，居中铺满
  */
 enum class HomeFeedCardStyle(val value: Int, val label: String, val subtitle: String) {
-    CURRENT(0, "16:9", "完整显示，接近投稿源图"),
-    OFFICIAL(1, "4:3", "更高列表框，左右居中裁切"),
-    BILIPAI(2, "16:10", "介于完整封面与高封面之间");
+    CURRENT(0, "16:9", "等比完整显示，比例不同时留边"),
+    OFFICIAL(1, "4:3", "等比铺满封面框，比例不同时居中裁切"),
+    BILIPAI(2, "16:10", "封面比例介于 16:9 与 4:3 之间，居中铺满");
 
     companion object {
         fun fromValue(value: Int): HomeFeedCardStyle =
@@ -751,6 +753,7 @@ data class HomeSettings(
     val homeHeroCarouselAutoplayEnabled: Boolean = false,
     val homeRefreshTipVisible: Boolean = true, // 推荐流刷新后在旧内容分界处显示提示
     val homeRefreshCount: Int = DEFAULT_HOME_REFRESH_COUNT,
+    val refreshLocatorButtonVisible: Boolean = true,
     val refreshLocatorDurationSeconds: Int = 3, // 0 表示不自动收起
     val refreshLocatorPositionX: Float = 1f,
     val refreshLocatorPositionY: Float = 1f,
@@ -782,6 +785,7 @@ data class HomeSettings(
     val showHomePublishTime: Boolean = true, // 首页视频卡片发布时间（默认显示，可关闭）
     val showFullVideoCardContent: Boolean = false, // 视频卡片标题完整展示(默认关闭,设置后全局生效)
     val videoCardLongPressActionEnabled: Boolean = false, // 长按视频卡片快捷操作与预览（默认关闭）
+    val videoCardOpenUpSpace: Boolean = true,
     val homeCardDynamicTintEnabled: Boolean = false, // 卡片动态取色
     val homeCardFixedBlurEnabled: Boolean = false,
     val homeCardFrostedGlassEnabled: Boolean = false, // 卡片毛玻璃
@@ -1131,6 +1135,7 @@ data class DanmakuSettings(
     val displayArea: Float = com.android.purebilibili.feature.video.danmaku.DANMAKU_DEFAULT_DISPLAY_AREA,
     val fontWeight: Int = com.android.purebilibili.feature.video.danmaku.DANMAKU_DEFAULT_FONT_WEIGHT,
     val strokeWidth: Float = com.android.purebilibili.feature.video.danmaku.DANMAKU_DEFAULT_STROKE_WIDTH,
+    val textColor: Int = 0, // 0=保持原色；非 0=统一覆盖弹幕颜色并关闭渐变
     val lineHeight: Float = com.android.purebilibili.feature.video.danmaku.DANMAKU_DEFAULT_LINE_HEIGHT,
     val scrollDurationSeconds: Float = com.android.purebilibili.feature.video.danmaku.DANMAKU_DEFAULT_SCROLL_DURATION_SECONDS,
     val staticDurationSeconds: Float = com.android.purebilibili.feature.video.danmaku.DANMAKU_DEFAULT_STATIC_DURATION_SECONDS,
@@ -1177,6 +1182,11 @@ data class AppNavigationSettings(
     val bottomBarOrder: List<String> = listOf("HOME", "DYNAMIC", "HISTORY", "LISTEN_VIDEO", "PROFILE"),
     val bottomBarVisibleTabs: Set<String> = setOf("HOME", "DYNAMIC", "HISTORY", "LISTEN_VIDEO", "PROFILE"),
     val savedBottomBarVisibilityMode: SettingsManager.BottomBarVisibilityMode = bottomBarVisibilityMode,
+    val phoneDockPlacement: com.android.purebilibili.core.store.navigation.PhoneDockPlacement =
+        com.android.purebilibili.core.store.navigation.PhoneDockPlacement.Horizontal,
+    val sidebarPlacement: com.android.purebilibili.core.store.navigation.SidebarPlacement =
+        com.android.purebilibili.core.store.navigation.SidebarPlacement.Left,
+    val startupBottomTabId: String = "",
 )
 
 internal data class BottomTabMigrationResult(
@@ -1291,6 +1301,7 @@ data class PlayerInteractionSettings(
     val subtitleAutoPreference: SubtitleAutoPreference = SubtitleAutoPreference.OFF,
     val longPressSpeed: Float = 2.0f,
     val longPressSpeedLockEnabled: Boolean = false,
+    val longPressSpeedLockFeedbackEnabled: Boolean = true,
     val longPressSpeedLockHintShown: Boolean = false,
     /**
      * 长按倍速浮层是否显示关闭（×）按钮。默认 false（始终隐藏），
@@ -1315,8 +1326,10 @@ data class PlayerInteractionSettings(
     val doubleTapJumpAheadEnabled: Boolean = true,
     val progressFineScrubbingEnabled: Boolean = true,
     val progressSnapAndOriginCancelEnabled: Boolean = true,
+    val progressRelativeDragEnabled: Boolean = false,
     val fullscreenSwipeUpMoreEnabled: Boolean = true,
     val endScreenNextCountdownEnabled: Boolean = true,
+    val endScreenNextPromptMode: EndScreenNextPromptMode = EndScreenNextPromptMode.BOTTOM_RIGHT_COUNTDOWN,
     val pinchZoomSnapAndBadgeEnabled: Boolean = true,
     val twoFingerChapterSkipEnabled: Boolean = true,
     val portraitSwipeDownMinimizeEnabled: Boolean = true
@@ -1581,6 +1594,9 @@ object SettingsManager {
     // 键定义
     private val KEY_SHOW_DETAIL_RELATED_VIDEOS = booleanPreferencesKey("show_detail_related_videos")
     private val KEY_NEXT_WATCH_HINT_ENABLED = booleanPreferencesKey("next_watch_hint_enabled")
+    private val KEY_END_SCREEN_NEXT_PROMPT_MODE = intPreferencesKey("end_screen_next_prompt_mode")
+    private val KEY_COMPLETION_KEEPSAKE_PROMPT_ENABLED =
+        booleanPreferencesKey("completion_keepsake_prompt_enabled")
     private val KEY_AUTO_PLAY = booleanPreferencesKey("auto_play")
     private val KEY_PLAYBACK_COMPLETION_BEHAVIOR = intPreferencesKey("playback_completion_behavior")
     private val KEY_HW_DECODE = booleanPreferencesKey("hw_decode")
@@ -1618,6 +1634,7 @@ object SettingsManager {
     private val KEY_LIQUID_GLASS_SCENES_DISABLED = intPreferencesKey("liquid_glass_scenes_disabled")
     private val KEY_HAPTIC_SCENES_DISABLED = intPreferencesKey("haptic_scenes_disabled")
     private val KEY_HAPTIC_FEEDBACK_ENABLED = booleanPreferencesKey("haptic_feedback_enabled")
+    private val KEY_HAPTIC_TEXTURE = stringPreferencesKey("haptic_texture")
     private val KEY_GLOBAL_TEXT_TAP_COPY_ENABLED =
         booleanPreferencesKey("global_text_tap_copy_enabled")
     // 「上次看到第 N P」提示开关（默认开启）
@@ -1652,6 +1669,8 @@ object SettingsManager {
         booleanPreferencesKey("long_press_speed_hint_hidden")
     private val KEY_LONG_PRESS_SPEED_LOCK_ENABLED =
         booleanPreferencesKey("long_press_speed_lock_enabled")
+    private val KEY_LONG_PRESS_SPEED_LOCK_FEEDBACK_ENABLED =
+        booleanPreferencesKey("long_press_speed_lock_feedback_enabled")
     private val KEY_LONG_PRESS_SPEED_LOCK_HINT_SHOWN =
         booleanPreferencesKey("long_press_speed_lock_hint_shown")
     private val KEY_LONG_PRESS_SPEED_HINT_SCALE =
@@ -1730,7 +1749,6 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     private val KEY_SPLASH_RANDOM_POOL_URIS = stringPreferencesKey("splash_random_pool_uris")
     private val KEY_SPLASH_ENABLED = booleanPreferencesKey("splash_enabled")
     private val KEY_SPLASH_RANDOM_ENABLED = booleanPreferencesKey("splash_random_enabled")
-    private val KEY_STARTUP_ANIMATION_STYLE = stringPreferencesKey("startup_animation_style")
     private val KEY_SPLASH_ICON_ANIMATION_ENABLED = booleanPreferencesKey("splash_icon_animation_enabled")
     private val KEY_SPLASH_ALIGNMENT_MOBILE = floatPreferencesKey("splash_alignment_mobile")
     private val KEY_SPLASH_ALIGNMENT_TABLET = floatPreferencesKey("splash_alignment_tablet")
@@ -1742,7 +1760,6 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     private const val SPLASH_PREFS_KEY_RANDOM_POOL_URIS = "random_pool_uris"
     private const val SPLASH_PREFS_KEY_ENABLED = "enabled"
     private const val SPLASH_PREFS_KEY_RANDOM_ENABLED = "random_enabled"
-    private const val SPLASH_PREFS_KEY_ANIMATION_STYLE = "animation_style"
     private const val SPLASH_PREFS_KEY_ICON_ANIMATION_ENABLED = "icon_animation_enabled"
     private const val SPLASH_PREFS_KEY_ALIGNMENT_MOBILE = "alignment_mobile"
     private const val SPLASH_PREFS_KEY_ALIGNMENT_TABLET = "alignment_tablet"
@@ -1771,8 +1788,6 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     private const val LEGACY_DEFAULT_SEARCH_FILTER_TAB_ORDER =
         "video,media_bangumi,media_ft,live_room,live_user,bili_user,article,topic,photo"
     private const val DEFAULT_TOP_TAB_VISIBLE = "RECOMMEND,FOLLOW,POPULAR,LIVE,GAME"
-    /** 首页顶部 dock 标签数量上限。 */
-    const val MAX_TOP_TABS = 5
     private const val DEFAULT_DYNAMIC_TAB_VISIBLE = "all,video,pgc,article"
     private const val DEFAULT_DYNAMIC_TAB_ORDER = "all,video,pgc,article"
     //  [新增] 模糊效果开关
@@ -1791,6 +1806,9 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
         booleanPreferencesKey("home_search_liquid_glass_enabled")
     private val KEY_BOTTOM_BAR_LIQUID_GLASS_ENABLED = booleanPreferencesKey("bottom_bar_liquid_glass_enabled")
     private val KEY_BOTTOM_BAR_SEARCH_ENABLED = booleanPreferencesKey("bottom_bar_search_enabled")
+    // internal 供纯单测校验偏好键的默认值与读写映射，不对外暴露 UI。
+    internal val KEY_BOTTOM_BAR_SEARCH_PANEL_ENABLED =
+        booleanPreferencesKey("bottom_bar_search_panel_enabled")
     private val KEY_BOTTOM_BAR_SEARCH_INSIDE_DOCK = booleanPreferencesKey("bottom_bar_search_inside_dock")
     private val KEY_KEEP_HOME_TOP_SEARCH = booleanPreferencesKey("keep_home_top_search_with_bottom_search")
     private val KEY_BOTTOM_BAR_SCROLL_COMPACT_ENABLED = booleanPreferencesKey("bottom_bar_scroll_compact_enabled")
@@ -1841,8 +1859,6 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
         booleanPreferencesKey("home_hero_carousel_autoplay_enabled")
     //  [新增] 卡片动画开关
     private val KEY_CARD_ANIMATION_ENABLED = booleanPreferencesKey("card_animation_enabled")
-    private val KEY_MAID_LOTTIE_ANIMATION_ENABLED =
-        booleanPreferencesKey("maid_lottie_animation_enabled")
     //  [新增] 卡片过渡动画开关
     private val KEY_CARD_TRANSITION_ENABLED = booleanPreferencesKey("card_transition_enabled")
     private val KEY_CARD_TRANSITION_METHOD = stringPreferencesKey("card_transition_method")
@@ -1876,8 +1892,25 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
         intPreferencesKey("video_shared_transition_custom_duration_millis")
     //  [新增] 界面入场动画 master 开关(全 App 统一入场动效),默认开启
     private val KEY_GLOBAL_DRAG_FEEDBACK_ENABLED = booleanPreferencesKey("global_drag_feedback_enabled")
+    private val KEY_EXTERNAL_DRAG_SHARE_ENABLED = booleanPreferencesKey("external_drag_share_enabled")
     private val KEY_UI_ENTRANCE_ANIMATION_ENABLED =
         booleanPreferencesKey("ui_entrance_animation_enabled")
+    private val KEY_FOLDABLE_UNFOLD_EFFECT_ENABLED =
+        booleanPreferencesKey("foldable_unfold_effect_enabled")
+    private val KEY_FOLDABLE_UNFOLD_EFFECT_INTENSITY =
+        stringPreferencesKey("foldable_unfold_effect_intensity")
+    private val KEY_FOLDABLE_UNFOLD_EFFECT_MODE =
+        stringPreferencesKey("foldable_unfold_effect_mode")
+    private val KEY_FOLDABLE_LEARNED_SWAP_DEGREES =
+        floatPreferencesKey("foldable_learned_swap_degrees")
+    private val KEY_FOLDABLE_LEARNED_SWAP_SAMPLES =
+        intPreferencesKey("foldable_learned_swap_samples")
+    private val KEY_FOLDABLE_SPLITS_LONG =
+        booleanPreferencesKey("foldable_splits_long")
+    private val KEY_FOLDABLE_FORM_FACTOR =
+        stringPreferencesKey("foldable_form_factor")
+    private val KEY_FOLDABLE_IMU_PHYSICAL_SIDE =
+        intPreferencesKey("foldable_imu_physical_side")
     // [New] 运行时视觉降级守卫开关
     private val KEY_SMART_VISUAL_GUARD_ENABLED = booleanPreferencesKey("smart_visual_guard_enabled")
     // 新 key：旧 key 的 false 是「已下线」的产物，不应被迁移成「用户主动关闭」。
@@ -1902,6 +1935,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     private val KEY_HOME_WALLPAPER_EFFECT_SCOPE = intPreferencesKey("home_wallpaper_effect_scope")
     private val KEY_HOME_UP_BADGES_VISIBLE = booleanPreferencesKey("home_up_badges_visible")
     private val KEY_HOME_REFRESH_TIP_VISIBLE = booleanPreferencesKey("home_refresh_tip_visible")
+    private val KEY_REFRESH_LOCATOR_BUTTON_VISIBLE = booleanPreferencesKey("refresh_locator_button_visible")
     private val KEY_REFRESH_LOCATOR_DURATION = intPreferencesKey("refresh_locator_duration_seconds")
     private val KEY_REFRESH_LOCATOR_POSITION_X = floatPreferencesKey("refresh_locator_position_x")
     private val KEY_REFRESH_LOCATOR_POSITION_Y = floatPreferencesKey("refresh_locator_position_y")
@@ -1912,6 +1946,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
         booleanPreferencesKey("full_video_card_content_visible")
     private val KEY_VIDEO_CARD_LONG_PRESS_ACTION_ENABLED =
         booleanPreferencesKey("video_card_long_press_action_enabled")
+    private val KEY_VIDEO_CARD_OPEN_UP_SPACE = booleanPreferencesKey("video_card_open_up_space")
     private val KEY_HOME_CARD_DYNAMIC_TINT_ENABLED =
         booleanPreferencesKey("home_card_dynamic_tint_enabled")
     private val KEY_HOME_CARD_FIXED_BLUR_ENABLED =
@@ -1977,7 +2012,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
         booleanPreferencesKey("comment_hide_search_keywords")
 
     /** 偏好的调用方作用域之外落盘专用；进程存续期即作用域生命期。 */
-    private val commentPreferenceWriteScope =
+    private val preferenceWriteScope =
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
     private val KEY_SUB_REPLY_THREADED_ENABLED = booleanPreferencesKey("sub_reply_threaded_enabled")
     private val KEY_SUB_REPLY_LOADED_COUNT_ENABLED =
@@ -1989,6 +2024,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     //  [新增] 离开播放页后停止播放（优先于小窗/画中画模式）
     private val KEY_STOP_PLAYBACK_ON_EXIT = booleanPreferencesKey("stop_playback_on_exit")
     private val KEY_BACKGROUND_PLAYBACK_ENABLED = booleanPreferencesKey("background_playback_enabled")
+    private val KEY_SUPER_ISLAND_MEDIA_SHARE_ENABLED = booleanPreferencesKey("super_island_media_share_enabled")
     private val KEY_AUDIO_FOCUS_ENABLED = booleanPreferencesKey("audio_focus_enabled")
     private val KEY_AUDIO_MODE_AUTO_PIP_ENABLED = booleanPreferencesKey("audio_mode_auto_pip_enabled")
     private val KEY_AUDIO_NOW_PLAYING_BAR_ENABLED = booleanPreferencesKey("audio_now_playing_bar_enabled")
@@ -1998,6 +2034,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     private val KEY_AUDIO_NOW_PLAYING_BAR_OPENS_AUDIO_MODE =
         booleanPreferencesKey("audio_now_playing_bar_opens_audio_mode")
     private val KEY_MUSIC_LYRICS_UI_STYLE = intPreferencesKey("music_lyrics_ui_style")
+    private val KEY_MUSIC_PLAYER_UI_STYLE = intPreferencesKey("music_player_ui_style")
     private val KEY_VIDEO_AI_SUMMARY_ENTRY_ENABLED = booleanPreferencesKey("video_ai_summary_entry_enabled")
     private val KEY_VIDEO_NOTE_ENABLED = booleanPreferencesKey("video_note_enabled")
     private val KEY_VIDEO_NOTE_DEFAULT_COLLAPSED = booleanPreferencesKey("video_note_default_collapsed")
@@ -2083,9 +2120,9 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
                 preferences[KEY_HOME_SEARCH_LIQUID_GLASS_ENABLED]
                     ?: (preferences[KEY_TOP_BAR_LIQUID_GLASS_ENABLED] ?: false),
             isBottomBarLiquidGlassEnabled = preferences[KEY_BOTTOM_BAR_LIQUID_GLASS_ENABLED] ?: legacyLiquidGlassEnabled,
-            isBottomBarSearchEnabled = preferences[KEY_BOTTOM_BAR_SEARCH_ENABLED] ?: false,
+            isBottomBarSearchEnabled = preferences[KEY_BOTTOM_BAR_SEARCH_ENABLED] ?: preferences.usesSideDockSearchDefaults(),
             bottomBarSearchInsideDock = preferences[KEY_BOTTOM_BAR_SEARCH_INSIDE_DOCK] ?: false,
-            keepHomeTopSearchWithBottomSearch = preferences[KEY_KEEP_HOME_TOP_SEARCH] ?: false,
+            keepHomeTopSearchWithBottomSearch = preferences[KEY_KEEP_HOME_TOP_SEARCH] ?: preferences.usesSideDockSearchDefaults(),
             linkedDockMergeOnScrollEnabled = preferences[KEY_LINKED_DOCK_MERGE_ON_SCROLL_ENABLED] ?: true,
             bottomBarScrollCompactEnabled = preferences[KEY_BOTTOM_BAR_SCROLL_COMPACT_ENABLED] ?: true,
             listScopedSearchEnabled = preferences[KEY_LIST_SCOPED_SEARCH_ENABLED] ?: false,
@@ -2139,6 +2176,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
             homeRefreshCount = normalizeHomeRefreshCount(
                 preferences[KEY_HOME_REFRESH_COUNT] ?: DEFAULT_HOME_REFRESH_COUNT
             ),
+            refreshLocatorButtonVisible = preferences[KEY_REFRESH_LOCATOR_BUTTON_VISIBLE] ?: true,
             refreshLocatorDurationSeconds = preferences[KEY_REFRESH_LOCATOR_DURATION] ?: 3,
             refreshLocatorPositionX = preferences[KEY_REFRESH_LOCATOR_POSITION_X] ?: 1f,
             refreshLocatorPositionY = preferences[KEY_REFRESH_LOCATOR_POSITION_Y] ?: 1f,
@@ -2178,6 +2216,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
             showHomePublishTime = preferences[KEY_HOME_PUBLISH_TIME_VISIBLE] ?: true,
             showFullVideoCardContent = preferences[KEY_FULL_VIDEO_CARD_CONTENT_VISIBLE] ?: false,
             videoCardLongPressActionEnabled = preferences[KEY_VIDEO_CARD_LONG_PRESS_ACTION_ENABLED] ?: false,
+            videoCardOpenUpSpace = preferences[KEY_VIDEO_CARD_OPEN_UP_SPACE] ?: true,
             homeCardDynamicTintEnabled = preferences[KEY_HOME_CARD_DYNAMIC_TINT_ENABLED] ?: false,
             homeCardFixedBlurEnabled = preferences[KEY_HOME_CARD_FIXED_BLUR_ENABLED] ?: false,
             homeCardFrostedGlassEnabled = resolveHomeCardFrostedGlassEnabled(
@@ -2197,8 +2236,15 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
         )
     }
 
+    @Volatile
+    private var lastHomeSettings: HomeSettings? = null
+
+    /** 供新进入的详情/评论宿主在首帧复用主进程已观测到的首页视觉配置，避免首帧闪回关闭液态玻璃状态。 */
+    fun getInitialHomeSettings(): HomeSettings =
+        lastHomeSettings ?: HomeSettings(androidNativeLiquidGlassEnabled = lastAppThemeConfig.liquidGlassEnabled)
+
     fun getHomeSettings(context: Context): Flow<HomeSettings> {
-        return HomeSettingsStore.observe(context)
+        return HomeSettingsStore.observe(context).onEach { lastHomeSettings = it }
     }
 
     internal fun mapHomeTopTabSettingsFromPreferences(preferences: Preferences): HomeTopTabSettings {
@@ -2209,17 +2255,10 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
             .split(",")
             .filter { it.isNotBlank() }
             .toSet()
-        // 旧版本可能保存超过上限的可见标签：按用户顺序裁剪到 MAX_TOP_TABS，
-        // 保证运行时展示与设置界面上限一致。
-        val cappedVisibleIds = if (visibleIds.size <= MAX_TOP_TABS) {
-            visibleIds
-        } else {
-            orderIds.filter { it in visibleIds }.take(MAX_TOP_TABS).toSet()
-        }
         val hideTopTabs = preferences[KEY_HIDE_TOP_TABS] ?: false
         return HomeTopTabSettings(
             orderIds = orderIds,
-            visibleIds = cappedVisibleIds,
+            visibleIds = visibleIds,
             hideTopTabs = hideTopTabs
         )
     }
@@ -2268,6 +2307,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
                 preferences[longPressSpeedPreferenceKey] ?: DEFAULT_LONG_PRESS_SPEED
             ),
             longPressSpeedLockEnabled = preferences[KEY_LONG_PRESS_SPEED_LOCK_ENABLED] ?: false,
+            longPressSpeedLockFeedbackEnabled = preferences[KEY_LONG_PRESS_SPEED_LOCK_FEEDBACK_ENABLED] ?: true,
             longPressSpeedLockHintShown = preferences[KEY_LONG_PRESS_SPEED_LOCK_HINT_SHOWN] ?: false,
             longPressSpeedHintCloseEnabled =
                 preferences[KEY_LONG_PRESS_SPEED_HINT_CLOSE_ENABLED] ?: false,
@@ -2301,8 +2341,20 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
             doubleTapJumpAheadEnabled = preferences[KEY_DOUBLE_TAP_JUMP_AHEAD_ENABLED] ?: true,
             progressFineScrubbingEnabled = preferences[KEY_PROGRESS_FINE_SCRUBBING_ENABLED] ?: true,
             progressSnapAndOriginCancelEnabled = preferences[KEY_PROGRESS_SNAP_AND_ORIGIN_CANCEL_ENABLED] ?: true,
+            progressRelativeDragEnabled = preferences[KEY_PROGRESS_RELATIVE_DRAG_ENABLED] ?: false,
             fullscreenSwipeUpMoreEnabled = preferences[KEY_FULLSCREEN_SWIPE_UP_MORE_ENABLED] ?: true,
-            endScreenNextCountdownEnabled = preferences[KEY_END_SCREEN_NEXT_COUNTDOWN_ENABLED] ?: true,
+            endScreenNextPromptMode = resolveEndScreenNextPromptMode(
+                storedModeValue = preferences[KEY_END_SCREEN_NEXT_PROMPT_MODE],
+                legacyNextWatchHintEnabled = preferences[KEY_NEXT_WATCH_HINT_ENABLED],
+                legacyEndScreenCountdownEnabled = preferences[KEY_END_SCREEN_NEXT_COUNTDOWN_ENABLED],
+            ),
+            endScreenNextCountdownEnabled = shouldShowBottomRightEndScreenCountdown(
+                resolveEndScreenNextPromptMode(
+                    storedModeValue = preferences[KEY_END_SCREEN_NEXT_PROMPT_MODE],
+                    legacyNextWatchHintEnabled = preferences[KEY_NEXT_WATCH_HINT_ENABLED],
+                    legacyEndScreenCountdownEnabled = preferences[KEY_END_SCREEN_NEXT_COUNTDOWN_ENABLED],
+                )
+            ),
             pinchZoomSnapAndBadgeEnabled = preferences[KEY_PINCH_ZOOM_SNAP_AND_BADGE_ENABLED] ?: true,
             twoFingerChapterSkipEnabled = preferences[KEY_TWO_FINGER_CHAPTER_SKIP_ENABLED] ?: true,
             portraitSwipeDownMinimizeEnabled = preferences[KEY_PORTRAIT_SWIPE_DOWN_MINIMIZE_ENABLED] ?: true
@@ -2366,6 +2418,8 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     private const val CACHE_KEY_HI_RES_LONG_PRESS_HINT_SHOWN = "hi_res_long_press_hint_shown"
     private const val LONG_PRESS_SPEED_LOCK_CACHE_PREFS = "long_press_speed_lock_cache"
     private const val CACHE_KEY_LONG_PRESS_SPEED_LOCK_ENABLED = "long_press_speed_lock_enabled"
+    private const val CACHE_KEY_LONG_PRESS_SPEED_LOCK_FEEDBACK_ENABLED =
+        "long_press_speed_lock_feedback_enabled"
     private const val CACHE_KEY_LONG_PRESS_SPEED_LOCK_HINT_SHOWN = "long_press_speed_lock_hint_shown"
     private const val CACHE_KEY_LONG_PRESS_SPEED_HINT_CLOSE_ENABLED =
         "long_press_speed_hint_close_enabled"
@@ -2448,9 +2502,12 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
 
     fun getResilientVideoBuffer(context: Context): Flow<Boolean> = context.settingsDataStore.data
         .map { it[KEY_RESILIENT_VIDEO_BUFFER] ?: false }
+        .distinctUntilChanged()
         .onEach { enabled ->
-            context.getSharedPreferences("auto_play_cache", Context.MODE_PRIVATE)
-                .edit().putBoolean(CACHE_KEY_RESILIENT_VIDEO_BUFFER, enabled).apply()
+            val prefs = context.getSharedPreferences("auto_play_cache", Context.MODE_PRIVATE)
+            if (prefs.getBoolean(CACHE_KEY_RESILIENT_VIDEO_BUFFER, !enabled) != enabled) {
+                prefs.edit().putBoolean(CACHE_KEY_RESILIENT_VIDEO_BUFFER, enabled).apply()
+            }
         }
 
     suspend fun setResilientVideoBuffer(context: Context, enabled: Boolean) {
@@ -2603,6 +2660,10 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     private val KEY_EXTERNAL_PLAYLIST_AUTO_CONTINUE =
         booleanPreferencesKey("external_playlist_auto_continue")
     private const val CACHE_KEY_EXTERNAL_PLAYLIST_AUTO_CONTINUE = "external_playlist_auto_continue"
+    private val KEY_SPACE_COLLECTION_CONTINUE_TO_UPLOADS =
+        booleanPreferencesKey("space_collection_continue_to_uploads")
+    private const val CACHE_KEY_SPACE_COLLECTION_CONTINUE_TO_UPLOADS =
+        "space_collection_continue_to_uploads"
     private const val CACHE_KEY_PLAYBACK_COMPLETION_BEHAVIOR = "playback_completion_behavior"
 
     @Volatile
@@ -2615,11 +2676,49 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
         context.settingsDataStore.edit { preferences -> preferences[KEY_SHOW_DETAIL_RELATED_VIDEOS] = enabled }
     }
 
-    fun getNextWatchHintEnabled(context: Context): Flow<Boolean> = context.settingsDataStore.data
-        .map { preferences -> preferences[KEY_NEXT_WATCH_HINT_ENABLED] ?: true }
+    fun getEndScreenNextPromptMode(context: Context): Flow<EndScreenNextPromptMode> =
+        context.settingsDataStore.data
+            .map { preferences ->
+                resolveEndScreenNextPromptMode(
+                    storedModeValue = preferences[KEY_END_SCREEN_NEXT_PROMPT_MODE],
+                    legacyNextWatchHintEnabled = preferences[KEY_NEXT_WATCH_HINT_ENABLED],
+                    legacyEndScreenCountdownEnabled = preferences[KEY_END_SCREEN_NEXT_COUNTDOWN_ENABLED],
+                )
+            }
+            .distinctUntilChanged()
+
+    suspend fun setEndScreenNextPromptMode(context: Context, mode: EndScreenNextPromptMode) {
+        val legacyFlags = resolveLegacyEndScreenPromptFlags(mode)
+        context.settingsDataStore.edit { preferences ->
+            preferences[KEY_END_SCREEN_NEXT_PROMPT_MODE] = mode.value
+            preferences[KEY_NEXT_WATCH_HINT_ENABLED] = legacyFlags.nextWatchHintEnabled
+            preferences[KEY_END_SCREEN_NEXT_COUNTDOWN_ENABLED] = legacyFlags.endScreenNextCountdownEnabled
+        }
+    }
+
+    fun getNextWatchHintEnabled(context: Context): Flow<Boolean> =
+        getEndScreenNextPromptMode(context)
+            .map { shouldShowTopRightNextWatchOverlay(it, fallbackFromCountdown = false) }
+            .distinctUntilChanged()
 
     suspend fun setNextWatchHintEnabled(context: Context, enabled: Boolean) {
-        context.settingsDataStore.edit { preferences -> preferences[KEY_NEXT_WATCH_HINT_ENABLED] = enabled }
+        setEndScreenNextPromptMode(
+            context = context,
+            mode = if (enabled) EndScreenNextPromptMode.TOP_RIGHT_HINT else EndScreenNextPromptMode.OFF,
+        )
+    }
+
+    fun getCompletionKeepsakePromptEnabled(context: Context): Flow<Boolean> = context.settingsDataStore.data
+        .map { preferences -> preferences[KEY_COMPLETION_KEEPSAKE_PROMPT_ENABLED] ?: true }
+        .distinctUntilChanged()
+
+    suspend fun isCompletionKeepsakePromptEnabled(context: Context): Boolean =
+        getCompletionKeepsakePromptEnabled(context).first()
+
+    suspend fun setCompletionKeepsakePromptEnabled(context: Context, enabled: Boolean) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[KEY_COMPLETION_KEEPSAKE_PROMPT_ENABLED] = enabled
+        }
     }
 
     fun getAutoPlay(context: Context): Flow<Boolean> = context.settingsDataStore.data
@@ -2656,6 +2755,24 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
             .getBoolean(CACHE_KEY_EXTERNAL_PLAYLIST_AUTO_CONTINUE, true)
     }
 
+    fun getSpaceCollectionContinueToUploads(context: Context): Flow<Boolean> = context.settingsDataStore.data
+        .map { preferences -> preferences[KEY_SPACE_COLLECTION_CONTINUE_TO_UPLOADS] ?: false }
+
+    suspend fun setSpaceCollectionContinueToUploads(context: Context, value: Boolean) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[KEY_SPACE_COLLECTION_CONTINUE_TO_UPLOADS] = value
+        }
+        context.getSharedPreferences("auto_play_cache", Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(CACHE_KEY_SPACE_COLLECTION_CONTINUE_TO_UPLOADS, value)
+            .apply()
+    }
+
+    fun getSpaceCollectionContinueToUploadsSync(context: Context): Boolean {
+        return context.getSharedPreferences("auto_play_cache", Context.MODE_PRIVATE)
+            .getBoolean(CACHE_KEY_SPACE_COLLECTION_CONTINUE_TO_UPLOADS, false)
+    }
+
     fun getPlaybackCompletionBehavior(context: Context): Flow<PlaybackCompletionBehavior> =
         context.settingsDataStore.data
             .map { preferences ->
@@ -2663,12 +2780,12 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
                     ?: PlaybackCompletionBehavior.CONTINUE_CURRENT_LOGIC.value
                 PlaybackCompletionBehavior.fromValue(value)
             }
+            .distinctUntilChanged()
             .onEach { behavior ->
                 // Flow（UI）与 Sync（播完回调）对齐：缓存 + 回写 SP，修复「界面顺序播放、实际单循」.
                 rememberPlaybackCompletionBehavior(behavior)
                 healPlaybackCompletionSharedPreferences(context, behavior)
             }
-            .distinctUntilChanged()
 
     suspend fun setPlaybackCompletionBehavior(
         context: Context,
@@ -3338,6 +3455,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     suspend fun setAppUiScalePreset(context: Context, preset: AppUiScalePreset) {
         context.settingsDataStore.edit { preferences ->
             preferences[KEY_APP_UI_SCALE_PRESET] = preset.value
+            preferences.remove(KEY_APP_DPI_OVERRIDE_PERCENT)
         }
     }
 
@@ -3377,6 +3495,24 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
         context.settingsDataStore.data.map {
             com.android.purebilibili.core.ui.AppHapticSettings(it[KEY_HAPTIC_SCENES_DISABLED] ?: 0)
         }.distinctUntilChanged()
+
+    internal fun resolveHapticTexturePreference(rawValue: String?): com.android.purebilibili.core.ui.AppHapticTexture =
+        com.android.purebilibili.core.ui.AppHapticTexture.entries.firstOrNull { it.name == rawValue }
+            ?: com.android.purebilibili.core.ui.AppHapticTexture.CRISP_TIGHT
+
+    fun getHapticTexture(context: Context): Flow<com.android.purebilibili.core.ui.AppHapticTexture> =
+        context.settingsDataStore.data.map { preferences ->
+            resolveHapticTexturePreference(preferences[KEY_HAPTIC_TEXTURE])
+        }.distinctUntilChanged()
+
+    suspend fun setHapticTexture(
+        context: Context,
+        texture: com.android.purebilibili.core.ui.AppHapticTexture,
+    ) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[KEY_HAPTIC_TEXTURE] = texture.name
+        }
+    }
 
     suspend fun setHapticSceneEnabled(context: Context, scene: com.android.purebilibili.core.ui.AppHapticScene, enabled: Boolean) {
         context.settingsDataStore.edit { preferences ->
@@ -3548,6 +3684,25 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     fun getLongPressSpeedLockEnabledSync(context: Context): Boolean {
         return context.getSharedPreferences(LONG_PRESS_SPEED_LOCK_CACHE_PREFS, Context.MODE_PRIVATE)
             .getBoolean(CACHE_KEY_LONG_PRESS_SPEED_LOCK_ENABLED, false)
+    }
+
+    fun getLongPressSpeedLockFeedbackEnabled(context: Context): Flow<Boolean> =
+        context.settingsDataStore.data
+            .map { preferences -> preferences[KEY_LONG_PRESS_SPEED_LOCK_FEEDBACK_ENABLED] ?: true }
+
+    suspend fun setLongPressSpeedLockFeedbackEnabled(context: Context, enabled: Boolean) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[KEY_LONG_PRESS_SPEED_LOCK_FEEDBACK_ENABLED] = enabled
+        }
+        context.getSharedPreferences(LONG_PRESS_SPEED_LOCK_CACHE_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(CACHE_KEY_LONG_PRESS_SPEED_LOCK_FEEDBACK_ENABLED, enabled)
+            .apply()
+    }
+
+    fun getLongPressSpeedLockFeedbackEnabledSync(context: Context): Boolean {
+        return context.getSharedPreferences(LONG_PRESS_SPEED_LOCK_CACHE_PREFS, Context.MODE_PRIVATE)
+            .getBoolean(CACHE_KEY_LONG_PRESS_SPEED_LOCK_FEEDBACK_ENABLED, true)
     }
 
     fun getLongPressSpeedLockHintShown(context: Context): Flow<Boolean> =
@@ -3957,15 +4112,6 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
         context.settingsDataStore.edit { preferences -> preferences[KEY_CARD_ANIMATION_ENABLED] = value }
     }
 
-    fun getMaidLottieAnimationEnabled(context: Context): Flow<Boolean> = context.settingsDataStore.data
-        .map { preferences -> preferences[KEY_MAID_LOTTIE_ANIMATION_ENABLED] ?: true }
-
-    suspend fun setMaidLottieAnimationEnabled(context: Context, value: Boolean) {
-        context.settingsDataStore.edit { preferences ->
-            preferences[KEY_MAID_LOTTIE_ANIMATION_ENABLED] = value
-        }
-    }
-    
     // 卡片展开过渡默认关闭，已保存的用户选择保持优先。
     fun getCardTransitionEnabled(context: Context): Flow<Boolean> = context.settingsDataStore.data
         .map { preferences -> preferences[KEY_CARD_TRANSITION_ENABLED] ?: false }
@@ -4177,12 +4323,103 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
         context.settingsDataStore.edit { preferences -> preferences[KEY_GLOBAL_DRAG_FEEDBACK_ENABLED] = value }
     }
 
+    fun getExternalDragShareEnabled(context: Context): Flow<Boolean> = context.settingsDataStore.data
+        .map { preferences -> preferences[KEY_EXTERNAL_DRAG_SHARE_ENABLED] ?: true }
+        .distinctUntilChanged()
+
+    suspend fun setExternalDragShareEnabled(context: Context, value: Boolean) {
+        context.settingsDataStore.edit { preferences -> preferences[KEY_EXTERNAL_DRAG_SHARE_ENABLED] = value }
+    }
+
     fun getUiEntranceAnimationEnabled(context: Context): Flow<Boolean> = context.settingsDataStore.data
         .map { preferences -> preferences[KEY_UI_ENTRANCE_ANIMATION_ENABLED] ?: true }  // 默认开启
         .distinctUntilChanged()
 
     suspend fun setUiEntranceAnimationEnabled(context: Context, value: Boolean) {
         context.settingsDataStore.edit { preferences -> preferences[KEY_UI_ENTRANCE_ANIMATION_ENABLED] = value }
+    }
+
+    fun getFoldableUnfoldEffectEnabled(context: Context): Flow<Boolean> = context.settingsDataStore.data
+        .map { preferences -> preferences[KEY_FOLDABLE_UNFOLD_EFFECT_ENABLED] ?: true }
+        .distinctUntilChanged()
+
+    suspend fun setFoldableUnfoldEffectEnabled(context: Context, value: Boolean) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[KEY_FOLDABLE_UNFOLD_EFFECT_ENABLED] = value
+        }
+    }
+
+    fun getFoldableUnfoldEffectIntensity(context: Context): Flow<com.android.purebilibili.core.ui.foldable.FoldableUnfoldFrostIntensity> =
+        context.settingsDataStore.data
+            .map { preferences ->
+                com.android.purebilibili.core.ui.foldable.FoldableUnfoldFrostIntensity.fromStorageValue(
+                    preferences[KEY_FOLDABLE_UNFOLD_EFFECT_INTENSITY]
+                )
+            }
+            .distinctUntilChanged()
+
+    suspend fun setFoldableUnfoldEffectIntensity(
+        context: Context,
+        value: com.android.purebilibili.core.ui.foldable.FoldableUnfoldFrostIntensity,
+    ) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[KEY_FOLDABLE_UNFOLD_EFFECT_INTENSITY] = value.storageValue
+        }
+    }
+
+    fun getFoldableUnfoldEffectMode(context: Context): Flow<com.android.purebilibili.core.ui.foldable.FoldableUnfoldFoldMode> =
+        context.settingsDataStore.data
+            .map { preferences ->
+                com.android.purebilibili.core.ui.foldable.FoldableUnfoldFoldMode.fromStorageValue(
+                    preferences[KEY_FOLDABLE_UNFOLD_EFFECT_MODE]
+                )
+            }
+            .distinctUntilChanged()
+
+    suspend fun setFoldableUnfoldEffectMode(
+        context: Context,
+        value: com.android.purebilibili.core.ui.foldable.FoldableUnfoldFoldMode,
+    ) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[KEY_FOLDABLE_UNFOLD_EFFECT_MODE] = value.storageValue
+        }
+    }
+
+    internal fun getFoldableLearnedHingeProfile(
+        context: Context,
+    ): Flow<com.android.purebilibili.core.ui.foldable.FoldableLearnedHingeProfile> =
+        context.settingsDataStore.data
+            .map { preferences ->
+                com.android.purebilibili.core.ui.foldable.FoldableLearnedHingeProfile(
+                    swapHingeDegrees = preferences[KEY_FOLDABLE_LEARNED_SWAP_DEGREES]
+                        ?: com.android.purebilibili.core.ui.foldable.FOLDABLE_UNFOLD_DEFAULT_SWAP_DEGREES,
+                    swapSamples = preferences[KEY_FOLDABLE_LEARNED_SWAP_SAMPLES] ?: 0,
+                    foldSplitsLong = preferences[KEY_FOLDABLE_SPLITS_LONG],
+                    formFactor = com.android.purebilibili.core.ui.foldable.FoldableFormFactor.fromStorageValue(
+                        preferences[KEY_FOLDABLE_FORM_FACTOR]
+                    ),
+                    imuPhysicalSide = (preferences[KEY_FOLDABLE_IMU_PHYSICAL_SIDE] ?: 0).coerceIn(-1, 1),
+                )
+            }
+            .distinctUntilChanged()
+
+    internal suspend fun saveFoldableLearnedHingeProfile(
+        context: Context,
+        profile: com.android.purebilibili.core.ui.foldable.FoldableLearnedHingeProfile,
+    ) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[KEY_FOLDABLE_LEARNED_SWAP_DEGREES] = profile.swapHingeDegrees
+            preferences[KEY_FOLDABLE_LEARNED_SWAP_SAMPLES] = profile.swapSamples
+            profile.foldSplitsLong?.let { splitsLong ->
+                preferences[KEY_FOLDABLE_SPLITS_LONG] = splitsLong
+            }
+            if (profile.formFactor != com.android.purebilibili.core.ui.foldable.FoldableFormFactor.UNKNOWN) {
+                preferences[KEY_FOLDABLE_FORM_FACTOR] = profile.formFactor.storageValue
+            }
+            if (profile.imuPhysicalSide != 0) {
+                preferences[KEY_FOLDABLE_IMU_PHYSICAL_SIDE] = profile.imuPhysicalSide.coerceIn(-1, 1)
+            }
+        }
     }
 
     fun getSmartVisualGuardEnabled(context: Context): Flow<Boolean> = context.settingsDataStore.data
@@ -4380,6 +4617,14 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     fun getHomeRefreshTipVisible(context: Context): Flow<Boolean> = context.settingsDataStore.data
         .map { preferences -> preferences[KEY_HOME_REFRESH_TIP_VISIBLE] ?: true }
 
+    fun getRefreshLocatorButtonVisible(context: Context): Flow<Boolean> = context.settingsDataStore.data
+        .map { preferences -> preferences[KEY_REFRESH_LOCATOR_BUTTON_VISIBLE] ?: true }
+        .distinctUntilChanged()
+
+    suspend fun setRefreshLocatorButtonVisible(context: Context, visible: Boolean) {
+        context.settingsDataStore.edit { it[KEY_REFRESH_LOCATOR_BUTTON_VISIBLE] = visible }
+    }
+
     suspend fun setRefreshLocatorDurationSeconds(context: Context, seconds: Int) {
         require(seconds in listOf(0, 3, 5, 10, 30, 60))
         context.settingsDataStore.edit { it[KEY_REFRESH_LOCATOR_DURATION] = seconds }
@@ -4436,6 +4681,16 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
 
     fun getVideoCardLongPressActionEnabled(context: Context): Flow<Boolean> = context.settingsDataStore.data
         .map { preferences -> preferences[KEY_VIDEO_CARD_LONG_PRESS_ACTION_ENABLED] ?: false }
+
+    fun getVideoCardOpenUpSpace(context: Context): Flow<Boolean> = context.settingsDataStore.data
+        .map { preferences -> preferences[KEY_VIDEO_CARD_OPEN_UP_SPACE] ?: true }
+        .distinctUntilChanged()
+
+    suspend fun setVideoCardOpenUpSpace(context: Context, value: Boolean) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[KEY_VIDEO_CARD_OPEN_UP_SPACE] = value
+        }
+    }
 
     suspend fun setVideoCardLongPressActionEnabled(context: Context, value: Boolean) {
         context.settingsDataStore.edit { preferences ->
@@ -4526,7 +4781,8 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
             editSettings = { this[KEY_APP_ICON] = normalizedKey },
             editPrefs = { putString("current_icon", normalizedKey) },
         )
-            
+        com.android.purebilibili.core.notification.syncMultiProcessAppIconKey(context, normalizedKey)
+
         com.android.purebilibili.core.util.Logger.d("SettingsManager", "App icon saved: $iconKey -> $normalizedKey, persisted to prefs: $success")
     }
 
@@ -4616,23 +4872,6 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
 
     fun getSplashRandomEnabled(context: Context): Flow<Boolean> = context.settingsDataStore.data
         .map { preferences -> preferences[KEY_SPLASH_RANDOM_ENABLED] ?: false }
-
-    fun getStartupAnimationStyle(context: Context): Flow<StartupAnimationStyle> =
-        context.settingsDataStore.data.map { StartupAnimationStyle.fromValue(it[KEY_STARTUP_ANIMATION_STYLE]) }
-
-    fun getStartupAnimationStyleSync(context: Context): StartupAnimationStyle =
-        StartupAnimationStyle.fromValue(
-            context.getSharedPreferences(SPLASH_PREFS, Context.MODE_PRIVATE)
-                .getString(SPLASH_PREFS_KEY_ANIMATION_STYLE, null)
-        )
-
-    suspend fun setStartupAnimationStyle(context: Context, value: StartupAnimationStyle) {
-        editSettingsAndCommitPrefs(
-            context, SPLASH_PREFS,
-            editSettings = { this[KEY_STARTUP_ANIMATION_STYLE] = value.value },
-            editPrefs = { putString(SPLASH_PREFS_KEY_ANIMATION_STYLE, value.value) },
-        )
-    }
 
     fun getSplashIconAnimationEnabled(context: Context): Flow<Boolean> = context.settingsDataStore.data
         .map { preferences -> preferences[KEY_SPLASH_ICON_ANIMATION_ENABLED] ?: true }
@@ -5020,9 +5259,11 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     fun getDynamicDetailImageLayout(context: Context): Flow<DynamicDetailImageLayout> =
         context.settingsDataStore.data.map { prefs ->
             DynamicDetailImageLayout.fromValue(prefs[KEY_DYNAMIC_DETAIL_IMAGE_LAYOUT] ?: 0)
-        }.onEach { layout ->
-            cacheDynamicDetailImageLayout(context, layout)
         }
+            .distinctUntilChanged()
+            .onEach { layout ->
+                cacheDynamicDetailImageLayout(context, layout)
+            }
 
     suspend fun setDynamicDetailImageLayout(context: Context, layout: DynamicDetailImageLayout) {
         cacheDynamicDetailImageLayout(context, layout)
@@ -5299,11 +5540,14 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
         }
     }
 
+    private fun Preferences.usesSideDockSearchDefaults(): Boolean =
+        PhoneDockPlacement.fromValue(this[phoneDockPlacementPreferencesKey]) != PhoneDockPlacement.Horizontal
+
     fun getBottomBarSearchEnabled(context: Context): Flow<Boolean> = context.settingsDataStore.data
-        .map { preferences -> preferences[KEY_BOTTOM_BAR_SEARCH_ENABLED] ?: false }
+        .map { preferences -> preferences[KEY_BOTTOM_BAR_SEARCH_ENABLED] ?: preferences.usesSideDockSearchDefaults() }
 
     fun getKeepHomeTopSearchWithBottomSearch(context: Context): Flow<Boolean> = context.settingsDataStore.data
-        .map { it[KEY_KEEP_HOME_TOP_SEARCH] ?: false }
+        .map { preferences -> preferences[KEY_KEEP_HOME_TOP_SEARCH] ?: preferences.usesSideDockSearchDefaults() }
 
     suspend fun setKeepHomeTopSearchWithBottomSearch(context: Context, value: Boolean) {
         context.settingsDataStore.edit { it[KEY_KEEP_HOME_TOP_SEARCH] = value }
@@ -5312,6 +5556,19 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     suspend fun setBottomBarSearchEnabled(context: Context, value: Boolean) {
         context.settingsDataStore.edit { preferences ->
             preferences[KEY_BOTTOM_BAR_SEARCH_ENABLED] = value
+        }
+    }
+
+    /** 底栏搜索改为弹出面板；默认关闭，保持原有跳转搜索页的行为。 */
+    internal fun resolveBottomBarSearchPanelEnabled(preferences: Preferences): Boolean =
+        preferences[KEY_BOTTOM_BAR_SEARCH_PANEL_ENABLED] ?: false
+
+    fun getBottomBarSearchPanelEnabled(context: Context): Flow<Boolean> = context.settingsDataStore.data
+        .map(::resolveBottomBarSearchPanelEnabled)
+
+    suspend fun setBottomBarSearchPanelEnabled(context: Context, value: Boolean) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[KEY_BOTTOM_BAR_SEARCH_PANEL_ENABLED] = value
         }
     }
 
@@ -5694,6 +5951,10 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
         return raw.coerceIn(0f, 5f)
     }
 
+    private fun normalizeDanmakuTextColor(value: Int?): Int {
+        return if (value == null || value == 0) 0 else (value or 0xFF000000.toInt())
+    }
+
     private fun normalizeDanmakuLineHeight(value: Float?): Float {
         val raw = value ?: DEFAULT_DANMAKU_LINE_HEIGHT
         if (!raw.isFinite()) return DEFAULT_DANMAKU_LINE_HEIGHT
@@ -5740,6 +6001,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     private val KEY_DANMAKU_AREA = floatPreferencesKey("danmaku_area")
     private val KEY_DANMAKU_FONT_WEIGHT = intPreferencesKey("danmaku_font_weight")
     private val KEY_DANMAKU_STROKE_WIDTH = floatPreferencesKey("danmaku_stroke_width")
+    private val KEY_DANMAKU_TEXT_COLOR = intPreferencesKey("danmaku_text_color")
     private val KEY_DANMAKU_LINE_HEIGHT = floatPreferencesKey("danmaku_line_height")
     private val KEY_DANMAKU_SCROLL_DURATION_SECONDS =
         floatPreferencesKey("danmaku_scroll_duration_seconds")
@@ -5792,6 +6054,8 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
         intPreferencesKey(buildScopedDanmakuKeyName(scope, "font_weight"))
     private fun keyDanmakuStrokeWidth(scope: DanmakuSettingsScope) =
         floatPreferencesKey(buildScopedDanmakuKeyName(scope, "stroke_width"))
+    private fun keyDanmakuTextColor(scope: DanmakuSettingsScope) =
+        intPreferencesKey(buildScopedDanmakuKeyName(scope, "text_color"))
     private fun keyDanmakuLineHeight(scope: DanmakuSettingsScope) =
         floatPreferencesKey(buildScopedDanmakuKeyName(scope, "line_height"))
     private fun keyDanmakuScrollDurationSeconds(scope: DanmakuSettingsScope) =
@@ -5819,6 +6083,13 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     private fun oppositeDanmakuScope(scope: DanmakuSettingsScope): DanmakuSettingsScope =
         if (scope == DanmakuSettingsScope.PORTRAIT) DanmakuSettingsScope.LANDSCAPE
         else DanmakuSettingsScope.PORTRAIT
+
+    private fun readDanmakuOpacity(preferences: Preferences, scope: DanmakuSettingsScope): Float =
+        normalizeDanmakuOpacity(
+            preferences[keyDanmakuOpacity(scope)]
+                ?: preferences[keyDanmakuOpacity(oppositeDanmakuScope(scope))]
+                ?: preferences[KEY_DANMAKU_OPACITY]
+        )
 
     private fun readDanmakuFontScale(preferences: Preferences, scope: DanmakuSettingsScope): Float =
         normalizeDanmakuFontScale(
@@ -5909,14 +6180,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
                 legacyKey = KEY_DANMAKU_ENABLED,
                 defaultValue = true
             ),
-            opacity = normalizeDanmakuOpacity(
-                readScopedDanmakuPreference(
-                    preferences = preferences,
-                    scopeKey = keyDanmakuOpacity(scope),
-                    legacyKey = KEY_DANMAKU_OPACITY,
-                    defaultValue = DEFAULT_DANMAKU_OPACITY
-                )
-            ),
+            opacity = readDanmakuOpacity(preferences, scope),
             fontScale = readDanmakuFontScale(preferences, scope),
             speed = readScopedDanmakuPreference(
                 preferences = preferences,
@@ -5947,6 +6211,14 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
                     scopeKey = keyDanmakuStrokeWidth(scope),
                     legacyKey = KEY_DANMAKU_STROKE_WIDTH,
                     defaultValue = DEFAULT_DANMAKU_STROKE_WIDTH
+                )
+            ),
+            textColor = normalizeDanmakuTextColor(
+                readScopedDanmakuPreference(
+                    preferences = preferences,
+                    scopeKey = keyDanmakuTextColor(scope),
+                    legacyKey = KEY_DANMAKU_TEXT_COLOR,
+                    defaultValue = 0
                 )
             ),
             lineHeight = normalizeDanmakuLineHeight(
@@ -6101,21 +6373,12 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
         }
     }
     
-    // --- 弹幕透明度 (0.0 ~ 1.0, 默认 0.85) ---
+    // 未单独设置的播放模式沿用另一模式的不透明度。
     fun getDanmakuOpacity(
         context: Context,
         scope: DanmakuSettingsScope = DanmakuSettingsScope.PORTRAIT
     ): Flow<Float> = context.settingsDataStore.data
-        .map { preferences ->
-            normalizeDanmakuOpacity(
-                readScopedDanmakuPreference(
-                    preferences = preferences,
-                    scopeKey = keyDanmakuOpacity(scope),
-                    legacyKey = KEY_DANMAKU_OPACITY,
-                    defaultValue = DEFAULT_DANMAKU_OPACITY
-                )
-            )
-        }
+        .map { preferences -> readDanmakuOpacity(preferences, scope) }
 
     suspend fun setDanmakuOpacity(
         context: Context,
@@ -6124,6 +6387,14 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     ) {
         context.settingsDataStore.edit { preferences ->
             preferences[keyDanmakuOpacity(scope)] = normalizeDanmakuOpacity(value)
+        }
+    }
+
+    /** 提交滑块后立即入队，切换播放器宿主时继续完成写入。 */
+    internal fun saveDanmakuOpacity(context: Context, value: Float, scope: DanmakuSettingsScope) {
+        val appContext = context.applicationContext
+        preferenceWriteScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            setDanmakuOpacity(appContext, value, scope)
         }
     }
     
@@ -6253,6 +6524,31 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     ) {
         context.settingsDataStore.edit { preferences ->
             preferences[keyDanmakuStrokeWidth(scope)] = normalizeDanmakuStrokeWidth(value)
+        }
+    }
+
+    fun getDanmakuTextColor(
+        context: Context,
+        scope: DanmakuSettingsScope = DanmakuSettingsScope.PORTRAIT
+    ): Flow<Int> = context.settingsDataStore.data
+        .map { preferences ->
+            normalizeDanmakuTextColor(
+                readScopedDanmakuPreference(
+                    preferences = preferences,
+                    scopeKey = keyDanmakuTextColor(scope),
+                    legacyKey = KEY_DANMAKU_TEXT_COLOR,
+                    defaultValue = 0
+                )
+            )
+        }
+
+    suspend fun setDanmakuTextColor(
+        context: Context,
+        value: Int,
+        scope: DanmakuSettingsScope = DanmakuSettingsScope.PORTRAIT
+    ) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[keyDanmakuTextColor(scope)] = normalizeDanmakuTextColor(value)
         }
     }
 
@@ -6822,44 +7118,154 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     // ==========  推荐流 API 类型 ==========
     
     private val KEY_FEED_API_TYPE = intPreferencesKey("feed_api_type")
+    private val KEY_FEED_SOURCES = stringPreferencesKey("feed_sources")
+    private val KEY_CLIENT_IDENTITY = intPreferencesKey("client_identity")
     private val KEY_INCREMENTAL_TIMELINE_REFRESH = booleanPreferencesKey("incremental_timeline_refresh")
     private val KEY_HOME_REFRESH_COUNT = intPreferencesKey("home_refresh_count")
     
     /**
-     *  推荐流 API 类型
-     * - WEB: 平板端/Web API (x/web-interface/wbi/index/top/feed/rcmd)，使用 WBI 签名
-     * - MOBILE: 移动端 API (x/v2/feed/index)，按登录凭证选择签名，也支持匿名请求
+     *  推荐流 API 类型（旧版单选兼容层，新代码请用 [FeedSource]）
+     * - WEB: 平板端/Web API，使用 WBI 签名
+     * - MOBILE（界面显示为 HD）: 移动端 API，按登录凭证平台签名，也支持匿名请求
+     * - MERGED: 网页端与移动端合并
+     * - APP（界面显示为 App）: 与官方手机 App 一致的请求参数，签名密钥与凭证平台保持一致，
+     *   不可用时回退 HD 渠道，再回退网页端
      */
     enum class FeedApiType(val value: Int, val label: String, val description: String) {
         WEB(0, "网页端", "使用 B 站网页端的推荐内容"),
-        MOBILE(1, "手机端", "使用手机端推荐，缺少移动端凭证时请求匿名推荐，不可用时提示并使用网页端"),
-        MERGED(2, "合并推荐", "合并网页端与当前登录授权支持的移动端推荐；缺少移动端凭证时仅使用网页端");
-        
+        MOBILE(1, "HD", "使用平板端 HD 渠道推荐，缺少移动端凭证时请求匿名推荐，不可用时回退网页端"),
+        MERGED(2, "合并推荐", "合并网页端与当前登录授权支持的移动端推荐；缺少移动端凭证时仅使用网页端"),
+        APP(3, "App", "使用与官方手机 App 一致的推荐参数，身份走 access_key 签名；不可用时回退 HD 推荐，再回退网页端");
+
         companion object {
-            fun fromValue(value: Int): FeedApiType = entries.find { it.value == value } ?: WEB
+            fun fromValue(value: Int): FeedApiType = entries.find { it.value == value } ?: APP
         }
     }
-    
-    // --- 推荐流类型设置 ---
-    fun getFeedApiType(context: Context): Flow<FeedApiType> = context.settingsDataStore.data
-        .map { preferences -> 
-            FeedApiType.fromValue(preferences[KEY_FEED_API_TYPE] ?: FeedApiType.WEB.value)
+
+    /**
+     * 首页推荐来源（支持按顺序多选混排）
+     */
+    enum class FeedSource(
+        val storageKey: String,
+        val label: String,
+        val description: String,
+    ) {
+        APP("app", "App 端", "与官方手机 App 一致的推荐参数（默认）；不可用时回退手机端，再回退网页端"),
+        MOBILE("mobile", "手机端", "使用手机端推荐接口，缺少移动端登录凭证时允许匿名推荐"),
+        WEB("web", "网页端", "使用网页端首页推荐接口"),
+        DESKTOP("desktop", "PC 端", "使用官方 Windows 客户端推荐参数，每次请求约 30 条");
+
+        companion object {
+            fun fromStorageKey(value: String?): FeedSource? =
+                entries.firstOrNull { it.storageKey.equals(value?.trim(), ignoreCase = true) }
+        }
+    }
+
+    internal fun resolveFeedSourcesFromLegacyType(legacyType: FeedApiType): List<FeedSource> = when (legacyType) {
+        FeedApiType.APP -> listOf(FeedSource.APP)
+        FeedApiType.WEB -> listOf(FeedSource.WEB)
+        FeedApiType.MOBILE -> listOf(FeedSource.MOBILE)
+        FeedApiType.MERGED -> listOf(FeedSource.MOBILE, FeedSource.WEB)
+    }
+
+    internal fun normalizeFeedSources(sources: List<FeedSource>): List<FeedSource> {
+        val distinct = sources.distinct()
+        return if (distinct.isNotEmpty()) distinct else listOf(FeedSource.APP)
+    }
+
+    internal fun encodeFeedSources(sources: List<FeedSource>): String =
+        normalizeFeedSources(sources).joinToString(",") { it.storageKey }
+
+    internal fun decodeFeedSources(raw: String?, legacyType: FeedApiType? = null): List<FeedSource> {
+        val parsed = raw
+            ?.split(',')
+            ?.mapNotNull(FeedSource::fromStorageKey)
+            ?.distinct()
+            .orEmpty()
+        if (parsed.isNotEmpty()) return parsed
+        return legacyType?.let(::resolveFeedSourcesFromLegacyType) ?: listOf(FeedSource.APP)
+    }
+
+    internal fun deriveLegacyFeedApiType(sources: List<FeedSource>): FeedApiType {
+        val normalized = normalizeFeedSources(sources)
+        return when {
+            normalized == listOf(FeedSource.APP) -> FeedApiType.APP
+            normalized == listOf(FeedSource.WEB) -> FeedApiType.WEB
+            normalized == listOf(FeedSource.MOBILE) -> FeedApiType.MOBILE
+            else -> FeedApiType.MERGED
+        }
+    }
+
+    fun getFeedSources(context: Context): Flow<List<FeedSource>> = context.settingsDataStore.data
+        .map { preferences ->
+            val legacy = preferences[KEY_FEED_API_TYPE]?.let(FeedApiType::fromValue)
+            decodeFeedSources(preferences[KEY_FEED_SOURCES], legacy)
         }
 
-    suspend fun setFeedApiType(context: Context, type: FeedApiType) {
-        context.settingsDataStore.edit { preferences -> 
-            preferences[KEY_FEED_API_TYPE] = type.value 
+    suspend fun setFeedSources(context: Context, sources: List<FeedSource>) {
+        val normalized = normalizeFeedSources(sources)
+        val encoded = encodeFeedSources(normalized)
+        val legacy = deriveLegacyFeedApiType(normalized)
+        context.settingsDataStore.edit { preferences ->
+            preferences[KEY_FEED_SOURCES] = encoded
+            preferences[KEY_FEED_API_TYPE] = legacy.value
         }
-        //  同步到 SharedPreferences，供 VideoRepository 同步读取
         context.getSharedPreferences("feed_api", Context.MODE_PRIVATE)
-            .edit().putInt("type", type.value).apply()
+            .edit()
+            .putString("sources", encoded)
+            .putInt("type", legacy.value)
+            .apply()
+    }
+
+    fun getFeedSourcesSync(context: Context): List<FeedSource> {
+        val prefs = context.getSharedPreferences("feed_api", Context.MODE_PRIVATE)
+        val raw = prefs.getString("sources", null)
+        val legacyValue = if (prefs.contains("type")) prefs.getInt("type", FeedApiType.WEB.value) else null
+        return decodeFeedSources(raw, legacyValue?.let(FeedApiType::fromValue))
     }
     
-    //  同步读取推荐流类型（用于 VideoRepository）
-    fun getFeedApiTypeSync(context: Context): FeedApiType {
+    // --- 推荐流类型设置（兼容旧调用方） ---
+    fun getFeedApiType(context: Context): Flow<FeedApiType> =
+        getFeedSources(context).map(::deriveLegacyFeedApiType)
+
+    suspend fun setFeedApiType(context: Context, type: FeedApiType) {
+        setFeedSources(context, resolveFeedSourcesFromLegacyType(type))
+    }
+    
+    //  同步读取推荐流类型（兼容旧调用方）
+    fun getFeedApiTypeSync(context: Context): FeedApiType =
+        deriveLegacyFeedApiType(getFeedSourcesSync(context))
+
+    //  --- 全局客户端身份（扫码登录签发哪种 appkey 的凭证）---
+    //  一个 access_key 只与签发它的 appkey 配对，签名也必须沿用同一套密钥；
+    //  因此推荐/播放等链路的“身份”由登录身份决定，而不是每次请求临时切换。
+    enum class ClientIdentity(val value: Int, val label: String, val description: String) {
+        PHONE_APP(0, "手机 App", "扫码签发 android 凭证，App 端推荐与官方手机客户端同一 surface（默认）"),
+        HD(1, "HD 客户端", "扫码签发 android_hd 凭证，沿用历史画质链路，App 端推荐 surface 与官方手机 App 不同");
+
+        companion object {
+            fun fromValue(value: Int): ClientIdentity = entries.find { it.value == value } ?: PHONE_APP
+        }
+    }
+
+    fun getClientIdentity(context: Context): Flow<ClientIdentity> = context.settingsDataStore.data
+        .map { preferences ->
+            ClientIdentity.fromValue(preferences[KEY_CLIENT_IDENTITY] ?: ClientIdentity.PHONE_APP.value)
+        }
+
+    suspend fun setClientIdentity(context: Context, identity: ClientIdentity) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[KEY_CLIENT_IDENTITY] = identity.value
+        }
+        //  同步到 SharedPreferences，供登录页与仓库同步读取
+        context.getSharedPreferences("feed_api", Context.MODE_PRIVATE)
+            .edit().putInt("client_identity", identity.value).apply()
+    }
+
+    fun getClientIdentitySync(context: Context): ClientIdentity {
         val value = context.getSharedPreferences("feed_api", Context.MODE_PRIVATE)
-            .getInt("type", FeedApiType.WEB.value)
-        return FeedApiType.fromValue(value)
+            .getInt("client_identity", ClientIdentity.PHONE_APP.value)
+        return ClientIdentity.fromValue(value)
     }
 
     // --- 时间线增量刷新开关 ---
@@ -7287,7 +7693,6 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     
     // --- 🚀 自动最高画质 (开启后忽略上方设置，始终选择最高可用画质) ---
     private val KEY_AUTO_HIGHEST_QUALITY = booleanPreferencesKey("auto_highest_quality")
-    private val KEY_BILI_DIRECTED_TRAFFIC = booleanPreferencesKey("bili_directed_traffic")
     
     fun getAutoHighestQuality(context: Context): Flow<Boolean> = context.settingsDataStore.data
         .map { preferences -> preferences[KEY_AUTO_HIGHEST_QUALITY] ?: false }  // 默认关闭
@@ -7304,24 +7709,6 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     fun getAutoHighestQualitySync(context: Context): Boolean {
         return context.getSharedPreferences("quality_settings", Context.MODE_PRIVATE)
             .getBoolean("auto_highest_quality", false)
-    }
-
-    // --- B站定向流量支持（实验性）---
-    fun getBiliDirectedTrafficEnabled(context: Context): Flow<Boolean> = context.settingsDataStore.data
-        .map { preferences -> preferences[KEY_BILI_DIRECTED_TRAFFIC] ?: false }
-
-    suspend fun setBiliDirectedTrafficEnabled(context: Context, value: Boolean) {
-        editSettingsAndCommitPrefs(
-            context, "quality_settings",
-            editSettings = { this[KEY_BILI_DIRECTED_TRAFFIC] = value },
-            editPrefs = { putBoolean("bili_directed_traffic", value) },
-        )
-        com.android.purebilibili.core.util.Logger.d("SettingsManager", "📶 B站定向流量支持: $value")
-    }
-
-    fun getBiliDirectedTrafficEnabledSync(context: Context): Boolean {
-        return context.getSharedPreferences("quality_settings", Context.MODE_PRIVATE)
-            .getBoolean("bili_directed_traffic", false)
     }
 
     // --- Video Codec Preference (Default: HEVC/hev1) ---
@@ -7482,6 +7869,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
         progressiveTopFadeEnabled = true,
         hapticFeedbackEnabled = true,
         hapticSettings = com.android.purebilibili.core.ui.AppHapticSettings(),
+        hapticTexture = com.android.purebilibili.core.ui.AppHapticTexture.CRISP_TIGHT,
         globalTextTapCopyEnabled = false,
         uiEntranceAnimationEnabled = true,
         globalDragFeedbackEnabled = true,
@@ -7531,6 +7919,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
                     hapticSettings = com.android.purebilibili.core.ui.AppHapticSettings(
                         preferences[KEY_HAPTIC_SCENES_DISABLED] ?: 0
                     ),
+                    hapticTexture = resolveHapticTexturePreference(preferences[KEY_HAPTIC_TEXTURE]),
                     globalTextTapCopyEnabled = preferences[KEY_GLOBAL_TEXT_TAP_COPY_ENABLED] ?: false,
                     uiEntranceAnimationEnabled = preferences[KEY_UI_ENTRANCE_ANIMATION_ENABLED] ?: true,
                     globalDragFeedbackEnabled = preferences[KEY_GLOBAL_DRAG_FEEDBACK_ENABLED] ?: true,
@@ -7570,6 +7959,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
         val immersiveVideoPageStatusBar: Boolean = false,
         val progressFineScrubbingEnabled: Boolean = true,
         val progressSnapAndOriginCancelEnabled: Boolean = true,
+        val progressRelativeDragEnabled: Boolean = false,
     )
 
     /** 单次映射横屏/全屏播放控制层全部 UI 开关，避免 VideoPlayerOverlay 挂载十余个独立 DataStore 订阅。 */
@@ -7604,6 +7994,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
                     immersiveVideoPageStatusBar = preferences[KEY_HIDE_VIDEO_PAGE_STATUS_BAR] ?: false,
                     progressFineScrubbingEnabled = preferences[KEY_PROGRESS_FINE_SCRUBBING_ENABLED] ?: true,
                     progressSnapAndOriginCancelEnabled = preferences[KEY_PROGRESS_SNAP_AND_ORIGIN_CANCEL_ENABLED] ?: true,
+                    progressRelativeDragEnabled = preferences[KEY_PROGRESS_RELATIVE_DRAG_ENABLED] ?: false,
                 )
             }
             .distinctUntilChanged()
@@ -7738,7 +8129,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
      * 挂起写盘必须在调用方作用域之外完成，否则开关可能一次都写不进去。
      */
     fun setCommentReplyPreviewVisibleDetached(context: Context, visible: Boolean) {
-        commentPreferenceWriteScope.launch {
+        preferenceWriteScope.launch {
             setCommentReplyPreviewVisible(context.applicationContext, visible)
         }
     }
@@ -7751,7 +8142,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
 
     /** 评论长按菜单的落盘入口：与回复按钮开关同因，写入不依赖弹层作用域。 */
     fun setDetailedCommentTimeEnabledDetached(context: Context, enabled: Boolean) {
-        commentPreferenceWriteScope.launch {
+        preferenceWriteScope.launch {
             setDetailedCommentTimeEnabled(context.applicationContext, enabled)
         }
     }
@@ -7833,6 +8224,23 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     // --- 崩溃追踪开关 ---
     fun getCrashTrackingEnabled(context: Context): Flow<Boolean> = context.settingsDataStore.data
         .map { preferences -> preferences[KEY_CRASH_TRACKING_ENABLED] ?: DEFAULT_CRASH_TRACKING_ENABLED }
+
+    internal data class TelemetryPreferences(
+        val crashTrackingEnabled: Boolean,
+        val analyticsEnabled: Boolean,
+        val privacyModeEnabled: Boolean,
+    )
+
+    internal suspend fun readTelemetryPreferences(context: Context): TelemetryPreferences {
+        return telemetryPreferences(context.settingsDataStore.data.first())
+    }
+
+    private fun telemetryPreferences(preferences: Preferences): TelemetryPreferences =
+        TelemetryPreferences(
+            crashTrackingEnabled = preferences[KEY_CRASH_TRACKING_ENABLED] ?: DEFAULT_CRASH_TRACKING_ENABLED,
+            analyticsEnabled = preferences[KEY_ANALYTICS_ENABLED] ?: DEFAULT_ANALYTICS_ENABLED,
+            privacyModeEnabled = preferences[KEY_PRIVACY_MODE_ENABLED] ?: false,
+        )
 
     suspend fun setCrashTrackingEnabled(context: Context, value: Boolean) {
         context.settingsDataStore.edit { preferences -> preferences[KEY_CRASH_TRACKING_ENABLED] = value }
@@ -8027,9 +8435,9 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
      */
     enum class MiniPlayerMode(val value: Int, val label: String, val description: String) {
         OFF(0, "默认", "切到桌面后台播放，返回主页停止"),
-        IN_APP_ONLY(1, "应用内小窗", "返回主页时显示悬浮小窗"),
-        SYSTEM_PIP(2, "画中画", "切到桌面进入系统画中画"),
-        IN_APP_AND_SYSTEM_PIP(3, "小窗+画中画", "返回主页显示小窗，切到桌面进入画中画");
+        IN_APP_ONLY(1, "应用内小窗", "返回应用内其他页面时显示小窗"),
+        SYSTEM_PIP(2, "桌面画中画", "播放时回到桌面会显示画中画"),
+        IN_APP_AND_SYSTEM_PIP(3, "小窗和画中画", "返回应用内其他页面时显示小窗，回到桌面时显示画中画");
 
         val supportsInAppMiniPlayer: Boolean
             get() = this == IN_APP_ONLY || this == IN_APP_AND_SYSTEM_PIP
@@ -8058,6 +8466,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
             audioNowPlayingBarEnabled = preferences[KEY_AUDIO_NOW_PLAYING_BAR_ENABLED] ?: true,
             audioNowPlayingBarImmersiveEnabled = preferences[KEY_AUDIO_NOW_PLAYING_BAR_IMMERSIVE_ENABLED] ?: true,
             audioNowPlayingBarOpensAudioMode = preferences[KEY_AUDIO_NOW_PLAYING_BAR_OPENS_AUDIO_MODE] ?: false,
+            musicPlayerUiStyle = MusicPlayerUiStyle.fromValue(preferences[KEY_MUSIC_PLAYER_UI_STYLE] ?: MusicPlayerUiStyle.ALBUM.value),
             musicLyricsUiStyle = MusicLyricsUiStyle.fromValue(preferences[KEY_MUSIC_LYRICS_UI_STYLE] ?: MusicLyricsUiStyle.ARC.value),
             loudnessNormalizationEnabled = preferences[KEY_LOUDNESS_NORMALIZATION_ENABLED] ?: false,
             audioSpectrumEnabled = preferences[KEY_AUDIO_SPECTRUM_ENABLED] ?: false,
@@ -8065,11 +8474,11 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
             wifiQuality = preferences[KEY_WIFI_QUALITY] ?: 80,
             mobileQuality = preferences[KEY_MOBILE_QUALITY] ?: 64,
             autoHighestQualityEnabled = preferences[KEY_AUTO_HIGHEST_QUALITY] ?: false,
-            directedTrafficEnabled = preferences[KEY_BILI_DIRECTED_TRAFFIC] ?: false,
             videoCodecPreference = preferences[KEY_VIDEO_CODEC] ?: "hev1",
             videoSecondCodecPreference = preferences[KEY_VIDEO_SECOND_CODEC] ?: "avc1",
             dataSaverMode = DataSaverMode.fromValue(preferences[KEY_DATA_SAVER_MODE] ?: DataSaverMode.MOBILE_ONLY.value),
             defaultAudioQuality = preferences[com.android.purebilibili.core.store.player.defaultAudioQualityPreferenceKey] ?: com.android.purebilibili.core.store.player.DEFAULT_AUDIO_QUALITY_FOLLOW_LAST,
+            superIslandMediaShareEnabled = preferences[KEY_SUPER_ISLAND_MEDIA_SHARE_ENABLED] ?: true,
         )
 
     internal fun getPlaybackPreferencesSettings(context: Context): Flow<PlaybackPreferencesSettings> =
@@ -8077,11 +8486,14 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
             .map(::mapPlaybackPreferencesSettings)
             .distinctUntilChanged()
             .onEach { settings ->
-                // 保留独立开关读取路径的缓存同步行为，供播放服务同步查询。
-                context.getSharedPreferences("mini_player", Context.MODE_PRIVATE)
-                    .edit()
-                    .putBoolean("audio_now_playing_bar_enabled", settings.audioNowPlayingBarEnabled)
-                    .apply()
+                // 保留独立开关读取路径的缓存同步行为，供播放服务同步查询；仅在值变化时落盘。
+                val prefs = context.getSharedPreferences("mini_player", Context.MODE_PRIVATE)
+                val enabled = settings.audioNowPlayingBarEnabled
+                if (prefs.getBoolean("audio_now_playing_bar_enabled", !enabled) != enabled) {
+                    prefs.edit()
+                        .putBoolean("audio_now_playing_bar_enabled", enabled)
+                        .apply()
+                }
             }
 
     fun getMiniPlayerMode(context: Context): Flow<MiniPlayerMode> = context.settingsDataStore.data
@@ -8141,6 +8553,16 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     fun getBackgroundPlaybackEnabledSync(context: Context): Boolean {
         return context.getSharedPreferences("mini_player", Context.MODE_PRIVATE)
             .getBoolean("background_playback_enabled", true)
+    }
+
+    fun getSuperIslandMediaShareEnabled(context: Context): Flow<Boolean> = context.settingsDataStore.data
+        .map { preferences -> preferences[KEY_SUPER_ISLAND_MEDIA_SHARE_ENABLED] ?: true }
+        .distinctUntilChanged()
+
+    suspend fun setSuperIslandMediaShareEnabled(context: Context, value: Boolean) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[KEY_SUPER_ISLAND_MEDIA_SHARE_ENABLED] = value
+        }
     }
 
     fun getAudioFocusEnabled(context: Context): Flow<Boolean> = context.settingsDataStore.data
@@ -8284,11 +8706,6 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
         }
     }
 
-    fun getStartupAutoPlayEnabledSync(context: Context): Boolean {
-        return context.getSharedPreferences("mini_player", Context.MODE_PRIVATE)
-            .getBoolean("startup_auto_play_enabled", false)
-    }
-
     fun getAudioModeAutoPipEnabled(context: Context): Flow<Boolean> = context.settingsDataStore.data
         .map { preferences -> preferences[KEY_AUDIO_MODE_AUTO_PIP_ENABLED] ?: false }
 
@@ -8307,11 +8724,14 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
 
     fun getAudioNowPlayingBarEnabled(context: Context): Flow<Boolean> = context.settingsDataStore.data
         .map { preferences -> preferences[KEY_AUDIO_NOW_PLAYING_BAR_ENABLED] ?: true }
+        .distinctUntilChanged()
         .onEach { value ->
-            context.getSharedPreferences("mini_player", Context.MODE_PRIVATE)
-                .edit()
-                .putBoolean("audio_now_playing_bar_enabled", value)
-                .apply()
+            val prefs = context.getSharedPreferences("mini_player", Context.MODE_PRIVATE)
+            if (prefs.getBoolean("audio_now_playing_bar_enabled", !value) != value) {
+                prefs.edit()
+                    .putBoolean("audio_now_playing_bar_enabled", value)
+                    .apply()
+            }
         }
 
     suspend fun setAudioNowPlayingBarEnabled(context: Context, value: Boolean) {
@@ -8359,6 +8779,41 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     suspend fun setAudioNowPlayingBarImmersiveEnabled(context: Context, value: Boolean) {
         context.settingsDataStore.edit { preferences ->
             preferences[KEY_AUDIO_NOW_PLAYING_BAR_IMMERSIVE_ENABLED] = value
+        }
+    }
+
+    /**
+     * 听视频界面风格。
+     * - ALBUM: 专辑封面沉浸界面（封面/唱片 + 歌词双页）
+     * - PODCAST: 播客随听界面（封面卡片 + 作者关注 + 互动统计 + 15秒快进退）
+     */
+    enum class MusicPlayerUiStyle(val value: Int, val label: String) {
+        ALBUM(0, "专辑封面"),
+        PODCAST(1, "播客随听");
+
+        fun next(): MusicPlayerUiStyle = when (this) {
+            ALBUM -> PODCAST
+            PODCAST -> ALBUM
+        }
+
+        companion object {
+            fun fromValue(value: Int): MusicPlayerUiStyle = when (value) {
+                1 -> PODCAST
+                else -> ALBUM
+            }
+        }
+    }
+
+    fun getMusicPlayerUiStyle(context: Context): Flow<MusicPlayerUiStyle> =
+        context.settingsDataStore.data.map { preferences ->
+            MusicPlayerUiStyle.fromValue(
+                preferences[KEY_MUSIC_PLAYER_UI_STYLE] ?: MusicPlayerUiStyle.ALBUM.value
+            )
+        }
+
+    suspend fun setMusicPlayerUiStyle(context: Context, style: MusicPlayerUiStyle) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[KEY_MUSIC_PLAYER_UI_STYLE] = style.value
         }
     }
 
@@ -8537,7 +8992,11 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     private val KEY_DOWNLOAD_PATH = stringPreferencesKey("download_path")
     private val KEY_DOWNLOAD_EXPORT_TREE_URI = stringPreferencesKey("download_export_tree_uri")
     private val KEY_DOWNLOAD_LIST_SORT_ORDER = stringPreferencesKey("download_list_sort_order")
+    private val KEY_FAVORITE_DETAIL_SORT_ORDER = stringPreferencesKey("favorite_detail_sort_order")
     private val KEY_DOWNLOAD_LIST_GROUP_MULTIPART = booleanPreferencesKey("download_list_group_multipart")
+    private val KEY_DOWNLOAD_WIFI_ONLY = booleanPreferencesKey("download_wifi_only")
+    private val KEY_DOWNLOAD_MAX_CONCURRENT = intPreferencesKey("download_max_concurrent")
+    private val KEY_DOWNLOAD_SPEED_LIMIT_KBPS = intPreferencesKey("download_speed_limit_kbps")
     private val KEY_IMAGE_SAVE_TREE_URI = stringPreferencesKey("image_save_tree_uri")
     
     /**
@@ -8579,6 +9038,17 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
         }
     }
 
+    fun getFavoriteDetailSortOrder(context: Context): Flow<String?> = context.settingsDataStore.data
+        .map { preferences ->
+            preferences[KEY_FAVORITE_DETAIL_SORT_ORDER]
+        }
+
+    suspend fun setFavoriteDetailSortOrder(context: Context, sortOrderKey: String) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[KEY_FAVORITE_DETAIL_SORT_ORDER] = sortOrderKey
+        }
+    }
+
     fun getDownloadListGroupMultiPart(context: Context): Flow<Boolean> = context.settingsDataStore.data
         .map { preferences ->
             preferences[KEY_DOWNLOAD_LIST_GROUP_MULTIPART] ?: true
@@ -8588,6 +9058,70 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
         context.settingsDataStore.edit { preferences ->
             preferences[KEY_DOWNLOAD_LIST_GROUP_MULTIPART] = enabled
         }
+    }
+
+    fun getDownloadWifiOnly(context: Context): Flow<Boolean> = context.settingsDataStore.data
+        .map { preferences ->
+            preferences[KEY_DOWNLOAD_WIFI_ONLY] ?: false
+        }
+
+    suspend fun setDownloadWifiOnly(context: Context, enabled: Boolean) {
+        editSettingsAndCommitPrefs(
+            context, "download_prefs",
+            editSettings = {
+                this[KEY_DOWNLOAD_WIFI_ONLY] = enabled
+            },
+            editPrefs = { putBoolean("wifi_only", enabled) },
+        )
+    }
+
+    fun getDownloadWifiOnlySync(context: Context): Boolean {
+        return context.getSharedPreferences("download_prefs", Context.MODE_PRIVATE)
+            .getBoolean("wifi_only", false)
+    }
+
+    fun getDownloadMaxConcurrent(context: Context): Flow<Int> = context.settingsDataStore.data
+        .map { preferences ->
+            (preferences[KEY_DOWNLOAD_MAX_CONCURRENT] ?: 2).coerceIn(1, 4)
+        }
+
+    suspend fun setDownloadMaxConcurrent(context: Context, maxConcurrent: Int) {
+        val clamped = maxConcurrent.coerceIn(1, 4)
+        editSettingsAndCommitPrefs(
+            context, "download_prefs",
+            editSettings = {
+                this[KEY_DOWNLOAD_MAX_CONCURRENT] = clamped
+            },
+            editPrefs = { putInt("max_concurrent", clamped) },
+        )
+    }
+
+    fun getDownloadMaxConcurrentSync(context: Context): Int {
+        return context.getSharedPreferences("download_prefs", Context.MODE_PRIVATE)
+            .getInt("max_concurrent", 2)
+            .coerceIn(1, 4)
+    }
+
+    fun getDownloadSpeedLimitKbps(context: Context): Flow<Int> = context.settingsDataStore.data
+        .map { preferences ->
+            (preferences[KEY_DOWNLOAD_SPEED_LIMIT_KBPS] ?: 0).coerceAtLeast(0)
+        }
+
+    suspend fun setDownloadSpeedLimitKbps(context: Context, kbps: Int) {
+        val clamped = kbps.coerceAtLeast(0)
+        editSettingsAndCommitPrefs(
+            context, "download_prefs",
+            editSettings = {
+                this[KEY_DOWNLOAD_SPEED_LIMIT_KBPS] = clamped
+            },
+            editPrefs = { putInt("speed_limit_kbps", clamped) },
+        )
+    }
+
+    fun getDownloadSpeedLimitKbpsSync(context: Context): Int {
+        return context.getSharedPreferences("download_prefs", Context.MODE_PRIVATE)
+            .getInt("speed_limit_kbps", 0)
+            .coerceAtLeast(0)
     }
 
     suspend fun setDownloadExportTreeUri(context: Context, uri: String?) {
@@ -8806,6 +9340,8 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     private val KEY_TABLET_COMMENT_PANEL_WIDTH_PRESET =
         intPreferencesKey("tablet_comment_panel_width_preset")
     private val KEY_TABLET_SECONDARY_DEFAULT_TAB = intPreferencesKey("tablet_secondary_default_tab")
+    private val KEY_TABLET_SECONDARY_DANMAKU_ACTIONS_ENABLED =
+        booleanPreferencesKey("tablet_secondary_danmaku_actions_enabled")
     private val KEY_AUTO_ENTER_FULLSCREEN = booleanPreferencesKey("auto_enter_fullscreen")
     private val KEY_AUTO_EXIT_FULLSCREEN = booleanPreferencesKey("auto_exit_fullscreen")
     private val KEY_AUTO_EXIT_FULLSCREEN_MODE = intPreferencesKey("auto_exit_fullscreen_mode")
@@ -8834,6 +9370,8 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
         booleanPreferencesKey("progress_fine_scrubbing_enabled")
     private val KEY_PROGRESS_SNAP_AND_ORIGIN_CANCEL_ENABLED =
         booleanPreferencesKey("progress_snap_and_origin_cancel_enabled")
+    private val KEY_PROGRESS_RELATIVE_DRAG_ENABLED =
+        booleanPreferencesKey("progress_relative_drag_enabled")
     private val KEY_FULLSCREEN_SWIPE_UP_MORE_ENABLED =
         booleanPreferencesKey("fullscreen_swipe_up_more_enabled")
     private val KEY_END_SCREEN_NEXT_COUNTDOWN_ENABLED =
@@ -9130,6 +9668,21 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
         }
     }
 
+    fun getTabletSecondaryDanmakuActionsEnabled(context: Context): Flow<Boolean> =
+        context.settingsDataStore.data
+            .map { preferences ->
+                preferences[KEY_TABLET_SECONDARY_DANMAKU_ACTIONS_ENABLED] ?: true
+            }
+
+    suspend fun setTabletSecondaryDanmakuActionsEnabled(
+        context: Context,
+        enabled: Boolean,
+    ) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[KEY_TABLET_SECONDARY_DANMAKU_ACTIONS_ENABLED] = enabled
+        }
+    }
+
     fun getAutoEnterFullscreen(context: Context): Flow<Boolean> = context.settingsDataStore.data
         .map { preferences -> preferences[KEY_AUTO_ENTER_FULLSCREEN] ?: false }
 
@@ -9334,6 +9887,15 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
         }
     }
 
+    fun getProgressRelativeDragEnabled(context: Context): Flow<Boolean> = context.settingsDataStore.data
+        .map { preferences -> preferences[KEY_PROGRESS_RELATIVE_DRAG_ENABLED] ?: false }
+
+    suspend fun setProgressRelativeDragEnabled(context: Context, enabled: Boolean) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[KEY_PROGRESS_RELATIVE_DRAG_ENABLED] = enabled
+        }
+    }
+
     fun getFullscreenSwipeUpMoreEnabled(context: Context): Flow<Boolean> = context.settingsDataStore.data
         .map { preferences -> preferences[KEY_FULLSCREEN_SWIPE_UP_MORE_ENABLED] ?: true }
 
@@ -9343,13 +9905,16 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
         }
     }
 
-    fun getEndScreenNextCountdownEnabled(context: Context): Flow<Boolean> = context.settingsDataStore.data
-        .map { preferences -> preferences[KEY_END_SCREEN_NEXT_COUNTDOWN_ENABLED] ?: true }
+    fun getEndScreenNextCountdownEnabled(context: Context): Flow<Boolean> =
+        getEndScreenNextPromptMode(context)
+            .map(::shouldShowBottomRightEndScreenCountdown)
+            .distinctUntilChanged()
 
     suspend fun setEndScreenNextCountdownEnabled(context: Context, enabled: Boolean) {
-        context.settingsDataStore.edit { preferences ->
-            preferences[KEY_END_SCREEN_NEXT_COUNTDOWN_ENABLED] = enabled
-        }
+        setEndScreenNextPromptMode(
+            context = context,
+            mode = if (enabled) EndScreenNextPromptMode.BOTTOM_RIGHT_COUNTDOWN else EndScreenNextPromptMode.OFF,
+        )
     }
 
     fun getPinchZoomSnapAndBadgeEnabled(context: Context): Flow<Boolean> = context.settingsDataStore.data
@@ -9699,6 +10264,12 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
                 preferences[com.android.purebilibili.core.store.navigation.liquidIndicatorWobblePreferencesKey] ?: true,
             bottomBarVisibilityMode = savedVisibility,
             savedBottomBarVisibilityMode = savedVisibility,
+            phoneDockPlacement = com.android.purebilibili.core.store.navigation.PhoneDockPlacement.fromValue(
+                preferences[com.android.purebilibili.core.store.navigation.phoneDockPlacementPreferencesKey]
+            ),
+            sidebarPlacement = com.android.purebilibili.core.store.navigation.SidebarPlacement.fromValue(
+                preferences[com.android.purebilibili.core.store.navigation.sidebarPlacementPreferencesKey]
+            ),
             bottomBarOrder = order,
             bottomBarVisibleTabs = visible.toSet(),
             orderedVisibleTabIds = resolveOrderedVisibleBottomTabs(order, visible),
@@ -9720,6 +10291,8 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
                     .coerceIn(0, 100),
             settingsContainerMorphEnabled =
                 preferences[booleanPreferencesKey("settings_container_morph_enabled")] ?: true,
+            startupBottomTabId =
+                preferences[com.android.purebilibili.core.store.navigation.startupBottomTabIdPreferencesKey].orEmpty(),
         )
     }
 
@@ -9733,8 +10306,14 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
         return orderedVisible + missingVisible
     }
 
+    @Volatile
+    private var lastAppNavigationSettings: AppNavigationSettings? = null
+
+    fun getInitialAppNavigationSettings(): AppNavigationSettings =
+        lastAppNavigationSettings ?: AppNavigationSettings()
+
     fun getAppNavigationSettings(context: Context): Flow<AppNavigationSettings> {
-        return NavigationSettingsStore.observe(context)
+        return NavigationSettingsStore.observe(context).onEach { lastAppNavigationSettings = it }
     }
 
     suspend fun setTabletUseSidebar(context: Context, useSidebar: Boolean) {
@@ -10050,6 +10629,10 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
             IntShareablePreferenceDefinition(KEY_APP_LINE_ICON_COLOR, SettingsShareSection.APPEARANCE),
             StringShareablePreferenceDefinition(KEY_APP_LIST_ITEM_STYLE, SettingsShareSection.APPEARANCE),
             BooleanShareablePreferenceDefinition(KEY_BOTTOM_BAR_FLOATING, SettingsShareSection.APPEARANCE),
+            StringShareablePreferenceDefinition(
+                com.android.purebilibili.core.store.navigation.phoneDockPlacementPreferencesKey,
+                SettingsShareSection.APPEARANCE,
+            ),
             BooleanShareablePreferenceDefinition(
                 KEY_NAVIGATION_ICON_CROSS_SCALE_ENABLED,
                 SettingsShareSection.APPEARANCE,
@@ -10146,9 +10729,12 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
             BooleanShareablePreferenceDefinition(KEY_HOME_HERO_CAROUSEL_AUTOPLAY_ENABLED, SettingsShareSection.APPEARANCE),
             BooleanShareablePreferenceDefinition(KEY_CARD_ANIMATION_ENABLED, SettingsShareSection.APPEARANCE),
             BooleanShareablePreferenceDefinition(SkeletonSettingsStore.breathingKey, SettingsShareSection.APPEARANCE),
-            BooleanShareablePreferenceDefinition(KEY_MAID_LOTTIE_ANIMATION_ENABLED, SettingsShareSection.APPEARANCE),
             BooleanShareablePreferenceDefinition(KEY_UI_ENTRANCE_ANIMATION_ENABLED, SettingsShareSection.APPEARANCE),
+            BooleanShareablePreferenceDefinition(KEY_FOLDABLE_UNFOLD_EFFECT_ENABLED, SettingsShareSection.APPEARANCE),
+            StringShareablePreferenceDefinition(KEY_FOLDABLE_UNFOLD_EFFECT_INTENSITY, SettingsShareSection.APPEARANCE),
+            StringShareablePreferenceDefinition(KEY_FOLDABLE_UNFOLD_EFFECT_MODE, SettingsShareSection.APPEARANCE),
             BooleanShareablePreferenceDefinition(KEY_GLOBAL_DRAG_FEEDBACK_ENABLED, SettingsShareSection.APPEARANCE),
+            BooleanShareablePreferenceDefinition(KEY_EXTERNAL_DRAG_SHARE_ENABLED, SettingsShareSection.APPEARANCE),
             BooleanShareablePreferenceDefinition(
                 com.android.purebilibili.core.store.navigation.liquidIndicatorDynamicLengthPreferencesKey,
                 SettingsShareSection.APPEARANCE,
@@ -10196,13 +10782,16 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
             IntShareablePreferenceDefinition(ContentDisplayPreferences.darkDimKey, SettingsShareSection.APPEARANCE),
             IntShareablePreferenceDefinition(ContentDisplayPreferences.springKey, SettingsShareSection.APPEARANCE),
             BooleanShareablePreferenceDefinition(ContentDisplayPreferences.keepRecommendKey, SettingsShareSection.NAVIGATION),
+            IntShareablePreferenceDefinition(ContentDisplayPreferences.homeBackgroundAutoRefreshMinutesKey, SettingsShareSection.NAVIGATION),
             BooleanShareablePreferenceDefinition(KEY_HOME_REFRESH_TIP_VISIBLE, SettingsShareSection.APPEARANCE),
+            BooleanShareablePreferenceDefinition(KEY_REFRESH_LOCATOR_BUTTON_VISIBLE, SettingsShareSection.APPEARANCE),
             IntShareablePreferenceDefinition(KEY_REFRESH_LOCATOR_DURATION, SettingsShareSection.APPEARANCE),
             BooleanShareablePreferenceDefinition(KEY_HOME_REFRESH_UNDO_VISIBLE, SettingsShareSection.APPEARANCE),
             BooleanShareablePreferenceDefinition(KEY_HOME_UP_AVATARS_VISIBLE, SettingsShareSection.APPEARANCE),
             BooleanShareablePreferenceDefinition(KEY_HOME_PUBLISH_TIME_VISIBLE, SettingsShareSection.APPEARANCE),
             BooleanShareablePreferenceDefinition(KEY_FULL_VIDEO_CARD_CONTENT_VISIBLE, SettingsShareSection.APPEARANCE),
             BooleanShareablePreferenceDefinition(KEY_VIDEO_CARD_LONG_PRESS_ACTION_ENABLED, SettingsShareSection.APPEARANCE),
+            BooleanShareablePreferenceDefinition(KEY_VIDEO_CARD_OPEN_UP_SPACE, SettingsShareSection.APPEARANCE),
             BooleanShareablePreferenceDefinition(KEY_HOME_VIDEO_DURATION_BADGES_VISIBLE, SettingsShareSection.APPEARANCE),
             IntShareablePreferenceDefinition(KEY_HOME_DURATION_STYLE, SettingsShareSection.APPEARANCE),
             BooleanShareablePreferenceDefinition(KEY_SHOW_PROFILE_EDIT_BUTTON, SettingsShareSection.APPEARANCE),
@@ -10214,6 +10803,11 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
             BooleanShareablePreferenceDefinition(KEY_LIVE_AUTO_MINI_PLAYER_ENABLED, SettingsShareSection.PLAYBACK),
             BooleanShareablePreferenceDefinition(KEY_SHOW_DETAIL_RELATED_VIDEOS, SettingsShareSection.PLAYBACK),
             BooleanShareablePreferenceDefinition(KEY_NEXT_WATCH_HINT_ENABLED, SettingsShareSection.PLAYBACK),
+            IntShareablePreferenceDefinition(KEY_END_SCREEN_NEXT_PROMPT_MODE, SettingsShareSection.PLAYBACK),
+            BooleanShareablePreferenceDefinition(
+                KEY_COMPLETION_KEEPSAKE_PROMPT_ENABLED,
+                SettingsShareSection.PLAYBACK,
+            ),
             BooleanShareablePreferenceDefinition(KEY_AUTO_PLAY, SettingsShareSection.PLAYBACK),
             BooleanShareablePreferenceDefinition(KEY_RESILIENT_VIDEO_BUFFER, SettingsShareSection.PLAYBACK),
             BooleanShareablePreferenceDefinition(KEY_WEAK_NETWORK_DEGRADE_PROMPT_ENABLED, SettingsShareSection.PLAYBACK),
@@ -10234,12 +10828,14 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
             BooleanShareablePreferenceDefinition(KEY_IMAGE_PREVIEW_3D_PAGE_ENABLED, SettingsShareSection.PLAYBACK),
             BooleanShareablePreferenceDefinition(KEY_STOP_PLAYBACK_ON_EXIT, SettingsShareSection.PLAYBACK),
             BooleanShareablePreferenceDefinition(KEY_BACKGROUND_PLAYBACK_ENABLED, SettingsShareSection.PLAYBACK),
+            BooleanShareablePreferenceDefinition(KEY_SUPER_ISLAND_MEDIA_SHARE_ENABLED, SettingsShareSection.PLAYBACK),
             BooleanShareablePreferenceDefinition(KEY_AUDIO_FOCUS_ENABLED, SettingsShareSection.PLAYBACK),
             BooleanShareablePreferenceDefinition(KEY_AUDIO_NOW_PLAYING_BAR_DELETE_BUTTON, SettingsShareSection.PLAYBACK),
             BooleanShareablePreferenceDefinition(
                 KEY_AUDIO_NOW_PLAYING_BAR_OPENS_AUDIO_MODE,
                 SettingsShareSection.PLAYBACK,
             ),
+            IntShareablePreferenceDefinition(KEY_MUSIC_PLAYER_UI_STYLE, SettingsShareSection.PLAYBACK),
             IntShareablePreferenceDefinition(KEY_MUSIC_LYRICS_UI_STYLE, SettingsShareSection.PLAYBACK),
             BooleanShareablePreferenceDefinition(KEY_VIDEO_AI_SUMMARY_ENTRY_ENABLED, SettingsShareSection.PLAYBACK),
             BooleanShareablePreferenceDefinition(KEY_VIDEO_NOTE_ENABLED, SettingsShareSection.PLAYBACK),
@@ -10285,6 +10881,10 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
             BooleanShareablePreferenceDefinition(KEY_HIDE_VIDEO_PAGE_STATUS_BAR, SettingsShareSection.PLAYBACK),
             IntShareablePreferenceDefinition(KEY_TABLET_COMMENT_PANEL_WIDTH_PRESET, SettingsShareSection.PLAYBACK),
             IntShareablePreferenceDefinition(KEY_TABLET_SECONDARY_DEFAULT_TAB, SettingsShareSection.PLAYBACK),
+            BooleanShareablePreferenceDefinition(
+                KEY_TABLET_SECONDARY_DANMAKU_ACTIONS_ENABLED,
+                SettingsShareSection.PLAYBACK,
+            ),
             BooleanShareablePreferenceDefinition(KEY_SHOW_CARD_ONLINE_COUNT, SettingsShareSection.APPEARANCE),
             BooleanShareablePreferenceDefinition(KEY_SHOW_ONLINE_COUNT, SettingsShareSection.PLAYBACK),
             BooleanShareablePreferenceDefinition(
@@ -10295,6 +10895,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
 
             BooleanShareablePreferenceDefinition(KEY_HAPTIC_FEEDBACK_ENABLED, SettingsShareSection.GESTURE),
             IntShareablePreferenceDefinition(KEY_HAPTIC_SCENES_DISABLED, SettingsShareSection.GESTURE),
+            StringShareablePreferenceDefinition(KEY_HAPTIC_TEXTURE, SettingsShareSection.GESTURE),
             BooleanShareablePreferenceDefinition(
                 KEY_GLOBAL_TEXT_TAP_COPY_ENABLED,
                 SettingsShareSection.GESTURE,
@@ -10307,6 +10908,10 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
             IntShareablePreferenceDefinition(KEY_SEEK_BACKWARD_SECONDS, SettingsShareSection.GESTURE),
             FloatShareablePreferenceDefinition(longPressSpeedPreferenceKey, SettingsShareSection.GESTURE),
             BooleanShareablePreferenceDefinition(KEY_LONG_PRESS_SPEED_LOCK_ENABLED, SettingsShareSection.GESTURE),
+            BooleanShareablePreferenceDefinition(
+                KEY_LONG_PRESS_SPEED_LOCK_FEEDBACK_ENABLED,
+                SettingsShareSection.GESTURE,
+            ),
             BooleanShareablePreferenceDefinition(KEY_LONG_PRESS_SPEED_HINT_HIDDEN, SettingsShareSection.GESTURE),
             FloatShareablePreferenceDefinition(
                 KEY_SUBTITLE_VERTICAL_OFFSET_FRACTION,
@@ -10341,6 +10946,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
             BooleanShareablePreferenceDefinition(KEY_DOUBLE_TAP_JUMP_AHEAD_ENABLED, SettingsShareSection.GESTURE),
             BooleanShareablePreferenceDefinition(KEY_PROGRESS_FINE_SCRUBBING_ENABLED, SettingsShareSection.GESTURE),
             BooleanShareablePreferenceDefinition(KEY_PROGRESS_SNAP_AND_ORIGIN_CANCEL_ENABLED, SettingsShareSection.GESTURE),
+            BooleanShareablePreferenceDefinition(KEY_PROGRESS_RELATIVE_DRAG_ENABLED, SettingsShareSection.GESTURE),
             BooleanShareablePreferenceDefinition(KEY_FULLSCREEN_SWIPE_UP_MORE_ENABLED, SettingsShareSection.GESTURE),
             BooleanShareablePreferenceDefinition(KEY_END_SCREEN_NEXT_COUNTDOWN_ENABLED, SettingsShareSection.GESTURE),
             BooleanShareablePreferenceDefinition(KEY_PINCH_ZOOM_SNAP_AND_BADGE_ENABLED, SettingsShareSection.GESTURE),
@@ -10411,6 +11017,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
             ),
             IntShareablePreferenceDefinition(KEY_DYNAMIC_PAGE_LAYOUT_DIRECTION, SettingsShareSection.NAVIGATION),
             IntShareablePreferenceDefinition(KEY_FEED_API_TYPE, SettingsShareSection.NAVIGATION),
+            StringShareablePreferenceDefinition(KEY_FEED_SOURCES, SettingsShareSection.NAVIGATION),
             IntShareablePreferenceDefinition(KEY_HOME_REFRESH_COUNT, SettingsShareSection.NAVIGATION),
             BooleanShareablePreferenceDefinition(KEY_INCREMENTAL_TIMELINE_REFRESH, SettingsShareSection.NAVIGATION),
             BooleanShareablePreferenceDefinition(
@@ -10581,20 +11188,151 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
             if (playbackSpeedChanged) {
                 PlayerSettingsStore.reconcilePlaybackSpeedSelections(preferences)
             }
+            when {
+                KEY_END_SCREEN_NEXT_PROMPT_MODE.name in appliedKeys -> {
+                    val mode = EndScreenNextPromptMode.fromValue(
+                        preferences[KEY_END_SCREEN_NEXT_PROMPT_MODE] ?: EndScreenNextPromptMode.BOTTOM_RIGHT_COUNTDOWN.value
+                    )
+                    preferences[KEY_END_SCREEN_NEXT_PROMPT_MODE] = mode.value
+                    val legacyFlags = resolveLegacyEndScreenPromptFlags(mode)
+                    preferences[KEY_NEXT_WATCH_HINT_ENABLED] = legacyFlags.nextWatchHintEnabled
+                    preferences[KEY_END_SCREEN_NEXT_COUNTDOWN_ENABLED] = legacyFlags.endScreenNextCountdownEnabled
+                }
+                KEY_NEXT_WATCH_HINT_ENABLED.name in appliedKeys ||
+                    KEY_END_SCREEN_NEXT_COUNTDOWN_ENABLED.name in appliedKeys -> {
+                    val migratedMode = resolveEndScreenNextPromptMode(
+                        storedModeValue = null,
+                        legacyNextWatchHintEnabled = preferences[KEY_NEXT_WATCH_HINT_ENABLED],
+                        legacyEndScreenCountdownEnabled = preferences[KEY_END_SCREEN_NEXT_COUNTDOWN_ENABLED],
+                    )
+                    preferences[KEY_END_SCREEN_NEXT_PROMPT_MODE] = migratedMode.value
+                    val legacyFlags = resolveLegacyEndScreenPromptFlags(migratedMode)
+                    preferences[KEY_NEXT_WATCH_HINT_ENABLED] = legacyFlags.nextWatchHintEnabled
+                    preferences[KEY_END_SCREEN_NEXT_COUNTDOWN_ENABLED] = legacyFlags.endScreenNextCountdownEnabled
+                }
+            }
+            when {
+                KEY_FEED_SOURCES.name in appliedKeys -> {
+                    val resolved = decodeFeedSources(preferences[KEY_FEED_SOURCES])
+                    preferences[KEY_FEED_SOURCES] = encodeFeedSources(resolved)
+                    preferences[KEY_FEED_API_TYPE] = deriveLegacyFeedApiType(resolved).value
+                }
+                KEY_FEED_API_TYPE.name in appliedKeys -> {
+                    val legacy = FeedApiType.fromValue(preferences[KEY_FEED_API_TYPE] ?: FeedApiType.WEB.value)
+                    val resolved = resolveFeedSourcesFromLegacyType(legacy)
+                    preferences[KEY_FEED_SOURCES] = encodeFeedSources(resolved)
+                    preferences[KEY_FEED_API_TYPE] = deriveLegacyFeedApiType(resolved).value
+                }
+            }
         }
         ContentDisplayPreferences.syncRememberPlayerAdjustments(updated)
         if (playbackSpeedChanged) {
             PlayerSettingsStore.syncPlaybackSpeedCache(context, updated)
         }
-        if (KEY_RESILIENT_VIDEO_BUFFER.name in appliedKeys) {
-            context.getSharedPreferences("auto_play_cache", Context.MODE_PRIVATE).edit()
-                .putBoolean(CACHE_KEY_RESILIENT_VIDEO_BUFFER, updated[KEY_RESILIENT_VIDEO_BUFFER] ?: false)
-                .apply()
-        }
+        syncSettingsCaches(context, updated, appliedKeys.toSet())
 
         return SettingsShareApplyResult(
             appliedKeys = appliedKeys.distinct().sorted(),
             skippedKeys = skippedKeys.distinct().sorted()
         )
+    }
+
+    internal suspend fun reconcileRestoredSettings(context: Context) {
+        val preferences = context.settingsDataStore.data.first()
+        syncSettingsCaches(context, preferences, appliedKeys = null)
+        ContentDisplayPreferences.syncRememberPlayerAdjustments(preferences)
+        PlayerSettingsStore.syncPlaybackSpeedCache(context, preferences)
+        val telemetry = telemetryPreferences(preferences)
+        context.getSharedPreferences("privacy_mode", Context.MODE_PRIVATE).edit()
+            .putBoolean("enabled", telemetry.privacyModeEnabled)
+            .putBoolean("search_history_recording_enabled", preferences[KEY_SEARCH_HISTORY_RECORDING_ENABLED] ?: true)
+            .apply()
+        context.getSharedPreferences("crash_tracking", Context.MODE_PRIVATE).edit()
+            .putBoolean("enabled", telemetry.crashTrackingEnabled).apply()
+        context.getSharedPreferences("analytics_tracking", Context.MODE_PRIVATE).edit()
+            .putBoolean("enabled", telemetry.analyticsEnabled).apply()
+        val agreementAccepted = com.android.purebilibili.feature.agreement.UserAgreementStore.isAccepted(context)
+        withContext(Dispatchers.Main.immediate) {
+            val crashEnabled = com.android.purebilibili.feature.agreement.shouldEnableStartupTelemetry(
+                agreementAccepted, telemetry.crashTrackingEnabled,
+            )
+            com.android.purebilibili.core.util.CrashReporter.setEnabled(crashEnabled)
+            com.android.purebilibili.core.performance.Android17Diagnostics.updateEnabled(context, crashEnabled)
+            com.android.purebilibili.core.util.AnalyticsHelper.setEnabled(
+                com.android.purebilibili.feature.agreement.shouldEnableStartupTelemetry(
+                    agreementAccepted, telemetry.analyticsEnabled,
+                ),
+            )
+            com.android.purebilibili.feature.tile.IncognitoModeTileService.requestListeningState(context)
+        }
+    }
+
+    private fun syncSettingsCaches(context: Context, preferences: Preferences, appliedKeys: Set<String>?) {
+        fun <T> imported(key: Preferences.Key<T>, default: T): T? =
+            if (appliedKeys == null || key.name in appliedKeys) preferences[key] ?: default else null
+
+        context.getSharedPreferences("quality_settings", Context.MODE_PRIVATE).edit().apply {
+            imported(KEY_WIFI_QUALITY, 80)?.let { putInt("wifi_quality", it) }
+            imported(KEY_MOBILE_QUALITY, 64)?.let { putInt("mobile_quality", it) }
+            imported(KEY_VIDEO_CODEC, "hev1")?.let { putString("video_codec", it) }
+            imported(KEY_VIDEO_SECOND_CODEC, "avc1")?.let { putString("video_second_codec", it) }
+            imported(KEY_AUDIO_QUALITY, -1)?.let { putInt("audio_quality", it) }
+            imported(defaultAudioQualityPreferenceKey, com.android.purebilibili.core.store.player.DEFAULT_AUDIO_QUALITY_FOLLOW_LAST)
+                ?.let { putInt("default_audio_quality", it) }
+            imported(KEY_AUTO_HIGHEST_QUALITY, false)?.let { putBoolean("auto_highest_quality", it) }
+        }.apply()
+        context.getSharedPreferences("mini_player", Context.MODE_PRIVATE).edit().apply {
+            imported(KEY_MINI_PLAYER_MODE, MiniPlayerMode.OFF.value)?.let { putInt("mode", it) }
+            imported(KEY_STOP_PLAYBACK_ON_EXIT, false)?.let { putBoolean("stop_playback_on_exit", it) }
+            imported(KEY_BACKGROUND_PLAYBACK_ENABLED, true)?.let { putBoolean("background_playback_enabled", it) }
+            imported(KEY_AUDIO_FOCUS_ENABLED, true)?.let { putBoolean("audio_focus_enabled", it) }
+            imported(KEY_AUDIO_MODE_AUTO_PIP_ENABLED, false)?.let { putBoolean("audio_mode_auto_pip_enabled", it) }
+        }.apply()
+        context.getSharedPreferences("auto_play_cache", Context.MODE_PRIVATE).edit().apply {
+            imported(KEY_CLICK_TO_PLAY, true)?.let { putBoolean("click_to_play_enabled", it) }
+            imported(KEY_RESILIENT_VIDEO_BUFFER, false)?.let { putBoolean(CACHE_KEY_RESILIENT_VIDEO_BUFFER, it) }
+        }.apply()
+        context.getSharedPreferences("theme_cache", Context.MODE_PRIVATE).edit().apply {
+            imported(KEY_THEME_MODE, AppThemeMode.FOLLOW_SYSTEM.value)?.let { putInt("theme_mode", it) }
+            imported(KEY_DARK_THEME_STYLE, DarkThemeStyle.DEFAULT.value)?.let { putInt("dark_theme_style", it) }
+            imported(KEY_DARK_SCHEDULE_ENABLED, false)?.let { putBoolean("dark_theme_schedule_enabled", it) }
+            imported(KEY_DARK_SCHEDULE_START, 22 * 60)?.let { putInt("dark_theme_schedule_start_minute", it) }
+            imported(KEY_DARK_SCHEDULE_END, 7 * 60)?.let { putInt("dark_theme_schedule_end_minute", it) }
+            imported(KEY_APP_LANGUAGE, AppLanguage.FOLLOW_SYSTEM.value)?.let { putInt("app_language", it) }
+            imported(KEY_APP_ICON_STYLE, resolveAppIconStylePreference(null).name)?.let { putString("app_icon_style", it) }
+            imported(KEY_APP_LIST_ITEM_STYLE, resolveAppListItemStylePreference(null).name)?.let { putString("app_list_item_style", it) }
+            imported(KEY_SETTINGS_ICON_GLYPHS, SettingsIconGlyphs.fromStorageValue(null).name)?.let { putString(KEY_SETTINGS_ICON_GLYPHS.name, it) }
+        }.apply()
+        imported(KEY_DATA_SAVER_MODE, DataSaverMode.MOBILE_ONLY.value)?.let {
+            context.getSharedPreferences("data_saver", Context.MODE_PRIVATE).edit().putInt("mode", it).apply()
+        }
+        imported(KEY_HW_DECODE, true)?.let { PlayerSettingsCache.setHwDecodeEnabled(context, it) }
+        imported(KEY_RESUME_PLAYBACK_PROMPT_ENABLED, true)?.let {
+            context.getSharedPreferences(RESUME_PROMPT_CACHE_PREFS, Context.MODE_PRIVATE).edit()
+                .putBoolean(CACHE_KEY_RESUME_PROMPT_ENABLED, it).apply()
+        }
+        context.getSharedPreferences(VIDEO_NOTE_CACHE_PREFS, Context.MODE_PRIVATE).edit().apply {
+            imported(KEY_VIDEO_NOTE_ENABLED, true)?.let { putBoolean(CACHE_KEY_VIDEO_NOTE_ENABLED, it) }
+            imported(KEY_VIDEO_NOTE_DEFAULT_COLLAPSED, true)?.let { putBoolean(CACHE_KEY_VIDEO_NOTE_DEFAULT_COLLAPSED, it) }
+        }.apply()
+        if (appliedKeys == null ||
+            KEY_FEED_SOURCES.name in appliedKeys ||
+            KEY_FEED_API_TYPE.name in appliedKeys ||
+            KEY_HOME_REFRESH_COUNT.name in appliedKeys
+        ) {
+            val legacy = preferences[KEY_FEED_API_TYPE]?.let(FeedApiType::fromValue)
+            val resolvedSources = decodeFeedSources(preferences[KEY_FEED_SOURCES], legacy)
+            val encodedSources = encodeFeedSources(resolvedSources)
+            val derivedLegacy = deriveLegacyFeedApiType(resolvedSources)
+            context.getSharedPreferences("feed_api", Context.MODE_PRIVATE).edit().apply {
+                if (appliedKeys == null || KEY_FEED_SOURCES.name in appliedKeys || KEY_FEED_API_TYPE.name in appliedKeys) {
+                    putString("sources", encodedSources)
+                    putInt("type", derivedLegacy.value)
+                }
+                imported(KEY_HOME_REFRESH_COUNT, DEFAULT_HOME_REFRESH_COUNT)?.let {
+                    putInt("home_refresh_count", normalizeHomeRefreshCount(it))
+                }
+            }.apply()
+        }
     }
 }

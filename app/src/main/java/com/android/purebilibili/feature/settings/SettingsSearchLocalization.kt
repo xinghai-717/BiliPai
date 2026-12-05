@@ -5,6 +5,7 @@ import com.android.purebilibili.R
 
 @StringRes
 internal fun settingsSearchResultTitleResource(settingId: String): Int? = when (settingId) {
+    "navigation.phone_dock_placement" -> R.string.navigation_dock_placement_title
     PROCESS_MEMORY_SETTING_ID -> R.string.process_memory_title
     AI_REPLY_FILTER_SETTING_ID -> R.string.ai_reply_filter_title
     SUB_REPLY_STYLE_SETTING_ID -> R.string.sub_reply_style_title
@@ -18,9 +19,7 @@ internal fun settingsSearchResultTitleResource(settingId: String): Int? = when (
     "animation.back_exit_direction" -> R.string.animation_exit_direction_title
     "animation.header_blur_enabled" -> R.string.animation_title_header_blur
     "animation.progressive_top_blur_enabled" -> R.string.animation_title_progressive_blur
-    "animation.maid_lottie_animation_enabled" -> R.string.animation_title_maid
     "appearance.splash_icon_animation_enabled" -> R.string.appearance_splash_animation_title
-    "appearance.startup_animation_style" -> R.string.appearance_startup_animation_style_title
     PROGRESSIVE_BLUR_RENDERER_SETTING_ID -> R.string.animation_progressive_renderer_title
     SETTINGS_ICON_GLYPHS_SETTING_ID -> R.string.appearance_settings_icon_glyphs_title
     "legacy.001" -> SettingsRootCategory.APPEARANCE_THEME.titleResource()
@@ -51,6 +50,7 @@ internal fun settingsSearchResultTitleResource(settingId: String): Int? = when (
 
 @StringRes
 internal fun settingsSearchResultSummaryResource(settingId: String): Int? = when (settingId) {
+    "navigation.phone_dock_placement" -> R.string.navigation_dock_placement_summary
     PROCESS_MEMORY_SETTING_ID -> R.string.process_memory_summary
     AI_REPLY_FILTER_SETTING_ID -> R.string.ai_reply_filter_description
     SUB_REPLY_STYLE_SETTING_ID -> R.string.sub_reply_style_summary

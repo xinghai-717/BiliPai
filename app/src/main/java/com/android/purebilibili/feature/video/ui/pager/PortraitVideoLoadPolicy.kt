@@ -266,6 +266,7 @@ internal fun resolvePortraitPlaybackStreamUrls(
     targetQuality: Int = PORTRAIT_PLAYBACK_TARGET_QUALITY,
     isHevcSupported: Boolean = MediaUtils.isHevcSupported(),
     isAv1Supported: Boolean = MediaUtils.isAv1Supported(),
+    isDolbyVisionSupported: Boolean = MediaUtils.isDolbyVisionSupported(),
     isDolbyAudioSupported: Boolean = MediaUtils.isDolbyAtmosAudioSupported(),
     isDolbyAudioSoftwareDecoded: Boolean = MediaUtils.isDolbySoftwareAudioDecoderRequired(),
     requestedAudioQuality: Int = -1,
@@ -276,7 +277,7 @@ internal fun resolvePortraitPlaybackStreamUrls(
 ): PortraitPlaybackStreamUrls? {
     val dash = playData.dash
     if (dash != null) {
-        val playableVideos = videoTrackFilter(dash.video)
+        val playableVideos = videoTrackFilter(dash.video.filter { it.id != 126 || isDolbyVisionSupported })
         if (dash.video.isNotEmpty() && playableVideos.isEmpty()) return null
         val dashVideo = dash.copy(video = playableVideos).getBestVideo(
             targetQn = resolvePortraitDisplayedQualityId(
@@ -286,6 +287,7 @@ internal fun resolvePortraitPlaybackStreamUrls(
             ),
             isHevcSupported = isHevcSupported,
             isAv1Supported = isAv1Supported,
+            isDolbyVisionSupported = isDolbyVisionSupported,
             preferCodec = preferCodec,
             secondPreferCodec = secondPreferCodec,
         )
@@ -298,7 +300,7 @@ internal fun resolvePortraitPlaybackStreamUrls(
         )
         val dashAudio = audioSelection.selected?.track
         val videoUrl = dashVideo?.getValidUrl()?.takeIf { it.isNotEmpty() }
-            ?: playData.durl?.firstOrNull()?.url?.takeIf { it.isNotEmpty() }
+            ?: playData.durl?.firstOrNull()?.getValidUrl()?.takeIf { it.isNotEmpty() }
         if (videoUrl.isNullOrEmpty()) return null
         val audioUrl = dashAudio?.getValidUrl()?.takeIf { it.isNotEmpty() }
         return PortraitPlaybackStreamUrls(
@@ -309,7 +311,7 @@ internal fun resolvePortraitPlaybackStreamUrls(
         )
     }
 
-    val progressiveUrl = playData.durl?.firstOrNull()?.url?.takeIf { it.isNotEmpty() }
+    val progressiveUrl = playData.durl?.firstOrNull()?.getValidUrl()?.takeIf { it.isNotEmpty() }
         ?: return null
     return PortraitPlaybackStreamUrls(
         videoUrl = progressiveUrl,

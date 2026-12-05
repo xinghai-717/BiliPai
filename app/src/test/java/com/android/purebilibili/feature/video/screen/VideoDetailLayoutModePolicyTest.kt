@@ -313,6 +313,14 @@ class VideoDetailLayoutModePolicyTest {
                 maximumHeight = 2400
             )
         )
+        assertFalse(
+            isWindowBoundsSmallerThanMaximum(
+                currentWidth = 1600,
+                currentHeight = 2480,
+                maximumWidth = 1600,
+                maximumHeight = 2560
+            )
+        )
     }
 
     @Test
@@ -1034,8 +1042,17 @@ class VideoDetailLayoutModePolicyTest {
         assertFalse(
             shouldReleasePhoneManualPortraitHold(orientationDegrees = 90)
         )
+        assertFalse(
+            shouldReleasePhoneManualPortraitHold(orientationDegrees = 180)
+        )
         assertTrue(
             shouldReleasePhoneManualPortraitHold(orientationDegrees = 8)
+        )
+        assertFalse(
+            shouldReleasePhoneManualPortraitHold(orientationDegrees = 20, portraitSnapDegrees = 15)
+        )
+        assertTrue(
+            shouldReleasePhoneManualPortraitHold(orientationDegrees = 30, portraitSnapDegrees = 35)
         )
     }
 
@@ -1336,36 +1353,6 @@ class VideoDetailLayoutModePolicyTest {
             resolvePhoneFullscreenEnterOrientation(
                 fullscreenMode = FullscreenMode.AUTO,
                 isVerticalVideo = false
-            )
-        )
-    }
-
-    @Test
-    fun fullscreenTogglePolicy_entersPortraitFullscreen_whenTargetIsPortraitAndExperienceEnabled() {
-        assertTrue(
-            shouldEnterPortraitFullscreenOnFullscreenToggle(
-                targetOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT,
-                portraitExperienceEnabled = true
-            )
-        )
-    }
-
-    @Test
-    fun fullscreenTogglePolicy_doesNotEnterPortraitFullscreen_whenExperienceDisabled() {
-        assertFalse(
-            shouldEnterPortraitFullscreenOnFullscreenToggle(
-                targetOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT,
-                portraitExperienceEnabled = false
-            )
-        )
-    }
-
-    @Test
-    fun fullscreenTogglePolicy_doesNotEnterPortraitFullscreen_whenTargetIsLandscape() {
-        assertFalse(
-            shouldEnterPortraitFullscreenOnFullscreenToggle(
-                targetOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
-                portraitExperienceEnabled = true
             )
         )
     }

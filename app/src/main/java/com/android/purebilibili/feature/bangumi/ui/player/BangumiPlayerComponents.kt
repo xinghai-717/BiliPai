@@ -237,10 +237,6 @@ fun BangumiPlayerView(
     var currentAspectRatio by remember { mutableStateOf(VideoAspectRatio.FIT) }
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
     val scope = rememberCoroutineScope()
-    com.android.purebilibili.feature.video.player.PlayerBackgroundPlaybackLifecycleEffect(
-        player = exoPlayer, key = "video:$bvid", isInPipMode = features.isInPipMode,
-        sleepDeadlineMs = features.sleepDeadlineMs,
-    )
     val lifecycleOwner = LocalLifecycleOwner.current
     val lifecycleState by lifecycleOwner.lifecycle.currentStateAsState()
     val hostLifecycleStarted = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
@@ -438,10 +434,10 @@ fun BangumiPlayerView(
     var isPlaying by remember { mutableStateOf(exoPlayer.isPlaying) }
     var duration by remember { mutableLongStateOf(1L) }
 
-    // 监听播放器状态（仅在页面活跃且前台有焦点时轮询）
-    val bangumiVisualWorkActive = com.android.purebilibili.core.ui.rememberVisualWorkActive()
-    LaunchedEffect(exoPlayer, bangumiVisualWorkActive) {
-        if (!bangumiVisualWorkActive) return@LaunchedEffect
+    val bangumiPlaybackWorkActive =
+        com.android.purebilibili.core.player.rememberVisiblePlaybackWorkActive() && !features.isInPipMode
+    LaunchedEffect(exoPlayer, bangumiPlaybackWorkActive) {
+        if (!bangumiPlaybackWorkActive) return@LaunchedEffect
         while (true) {
             isPlaying = exoPlayer.isPlaying
             duration = exoPlayer.duration.coerceAtLeast(1L)
@@ -693,6 +689,9 @@ fun BangumiPlayerView(
                     )
                 }
             }
+            com.android.purebilibili.core.ui.foldable.ReportActiveFoldableSurfaceView(
+                active = !useTextureSurface || shouldRenderAnime4kPipeline,
+            )
             // 镜像直出使用 TextureView；HDR 保留 SurfaceView 输出。
             key(useTextureSurface) {
                 AndroidView(
@@ -929,6 +928,7 @@ fun BangumiPlayerView(
                     true
                 } else false
             },
+            fallbackFromCountdown = true,
         )
 
         if (!features.isInPipMode && !features.isAudioOnly) {
@@ -938,7 +938,19 @@ fun BangumiPlayerView(
                 BangumiSubtitleOverlay(exoPlayer, features.subtitle, showControls, isFullscreen, playerViewRef?.height ?: 0)
             }
         }
+        val bangumiDensity = LocalDensity.current
+        val bangumiTabletopOverlayHeightDp = if (bangumiTabletopFullscreen) {
+            com.android.purebilibili.core.util.resolvePlayerTabletopLayoutPolicy(
+                foldPosture = bangumiAdaptiveInfo.posture,
+                hingeOrientation = bangumiAdaptiveInfo.foldingFeature.hingeOrientation,
+                hingeTopPx = bangumiAdaptiveInfo.foldingFeature.hingeBounds?.top,
+                windowWidthPx = constraints.maxWidth,
+                windowHeightPx = constraints.maxHeight,
+                density = bangumiDensity.density,
+            ).videoHostHeightDp?.dp
+        } else null
         CompositionLocalProvider(
+            com.android.purebilibili.core.util.LocalTabletopVideoHostHeightDp provides bangumiTabletopOverlayHeightDp,
             com.android.purebilibili.feature.video.ui.overlay.LocalPlayerLevelGestureActive provides
                 (gestureMode == BangumiGestureMode.Brightness || gestureMode == BangumiGestureMode.Volume),
             com.android.purebilibili.feature.video.ui.overlay.LocalPlayerPageBackdrop provides

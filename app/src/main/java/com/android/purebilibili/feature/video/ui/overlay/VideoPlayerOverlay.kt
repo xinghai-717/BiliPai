@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -79,6 +80,7 @@ import com.android.purebilibili.feature.video.ui.components.LandscapeDanmakuComp
 import com.android.purebilibili.feature.video.ui.components.VideoAspectRatio
 import com.android.purebilibili.feature.video.ui.components.AspectRatioMenu
 import com.android.purebilibili.core.store.player.PlayerBottomControlPlacement
+import com.android.purebilibili.core.store.player.PlayerMenuConfiguration
 import com.android.purebilibili.core.store.player.PlayerMenuStore
 import com.android.purebilibili.feature.video.ui.components.FullscreenMoreMenuEntry
 import com.android.purebilibili.feature.video.ui.components.FullscreenTopShortcut
@@ -101,6 +103,7 @@ import com.android.purebilibili.feature.video.ui.components.LandscapeSidePanelEd
 import com.android.purebilibili.data.model.response.SponsorProgressMarker
 import com.android.purebilibili.data.model.response.ViewPoint
 import com.android.purebilibili.data.repository.VideoRepository
+import com.android.purebilibili.data.repository.canFallbackCastToDirectVideoUrl
 import com.android.purebilibili.data.repository.isCastDashManifestAvailable
 import com.android.purebilibili.data.repository.selectCastDashAudio
 import com.android.purebilibili.data.repository.selectCastDashVideo
@@ -261,10 +264,17 @@ internal suspend fun resolveCastPlayUrl(
     currentAid: Long,
     cid: Long,
     currentQuality: Int,
-    currentVideoUrl: String
+    currentVideoUrl: String,
+    currentEpId: Long = 0L,
+    currentAudioUrl: String = "",
 ): CastMediaResolution? = withContext(Dispatchers.IO) {
     val tvData = runCatching {
-        VideoRepository.getTvCastPlayData(aid = currentAid, cid = cid, qn = currentQuality)
+        VideoRepository.getTvCastPlayData(
+            aid = currentAid,
+            cid = cid,
+            qn = currentQuality,
+            epId = currentEpId,
+        )
     }.getOrNull()
 
     if (tvData != null) {
@@ -297,14 +307,18 @@ internal suspend fun resolveCastPlayUrl(
                     videoTracks = listOf(proxyVideo),
                     audioTracks = listOf(proxyAudio)
                 )
-                val manifestUrl = LocalProxyServer.registerDashManifest(context, manifest)
-                return@withContext CastMediaResolution(url = manifestUrl, contentType = LocalProxyServer.DASH_CONTENT_TYPE)
+                val manifestUrl = runCatching {
+                    LocalProxyServer.registerDashManifest(context, manifest)
+                }.getOrNull()
+                if (!manifestUrl.isNullOrBlank()) {
+                    return@withContext CastMediaResolution(url = manifestUrl, contentType = LocalProxyServer.DASH_CONTENT_TYPE)
+                }
             }
         }
     }
 
     runCatching {
-        if (currentVideoUrl.isBlank()) return@runCatching null
+        if (!canFallbackCastToDirectVideoUrl(currentVideoUrl, currentAudioUrl)) return@runCatching null
         LocalProxyServer.ensureStarted()
         CastMediaResolution(
             url = LocalProxyServer.getProxyUrl(context, currentVideoUrl),
@@ -505,6 +519,7 @@ private fun VideoPlayerOverlayContent(
     val videoDuration = state.videoDuration
     val videoTitle = state.videoTitle
     val currentAid = state.currentAid
+    val currentEpId = state.currentEpId
     val currentQuality = state.currentQuality
     val currentVideoUrl = state.currentVideoUrl
     val currentAudioUrl = state.currentAudioUrl
@@ -526,10 +541,8 @@ private fun VideoPlayerOverlayContent(
     val onBottomControlsSizeChanged = actions.onBottomControlsSizeChanged
     val isVip = state.isVip
     val sponsorContributionAvailable = state.sponsorContributionAvailable
-    val sponsorContributionMarking = state.sponsorContributionMarking
-    val onSponsorContributionMarkBoundary = actions.onSponsorContributionMarkBoundary
+    val onOpenSponsorContributionEditor = actions.onOpenSponsorContributionEditor
     val onSponsorContributionMarkWholeVideo = actions.onSponsorContributionMarkWholeVideo
-    val onSponsorContributionCancel = actions.onSponsorContributionCancel
     val danmakuEnabled = state.danmakuEnabled
     val onDanmakuToggle = actions.onDanmakuToggle
     val onDanmakuInputClick = actions.onDanmakuInputClick
@@ -544,59 +557,6 @@ private fun VideoPlayerOverlayContent(
     val danmakuComposerInitialFontSize = state.danmakuComposerInitialFontSize
     val onDanmakuComposerDraftChange = actions.onDanmakuComposerDraftChange
     val onDanmakuComposerSelectionChange = actions.onDanmakuComposerSelectionChange
-    val danmakuOpacity = state.danmakuOpacity
-    val danmakuFontScale = state.danmakuFontScale
-    val danmakuFontWeight = state.danmakuFontWeight
-    val danmakuSpeed = state.danmakuSpeed
-    val danmakuDisplayArea = state.danmakuDisplayArea
-    val danmakuStrokeWidth = state.danmakuStrokeWidth
-    val danmakuLineHeight = state.danmakuLineHeight
-    val danmakuScrollDurationSeconds = state.danmakuScrollDurationSeconds
-    val danmakuStaticDurationSeconds = state.danmakuStaticDurationSeconds
-    val danmakuScrollFixedVelocity = state.danmakuScrollFixedVelocity
-    val danmakuStaticToScroll = state.danmakuStaticToScroll
-    val danmakuMassiveMode = state.danmakuMassiveMode
-    val danmakuMergeDuplicates = state.danmakuMergeDuplicates
-    val danmakuDuplicateMergeWindowMs = state.danmakuDuplicateMergeWindowMs
-    val danmakuDuplicateMergeCountThreshold = state.danmakuDuplicateMergeCountThreshold
-    val danmakuAllowScroll = state.danmakuAllowScroll
-    val danmakuAllowTop = state.danmakuAllowTop
-    val danmakuAllowBottom = state.danmakuAllowBottom
-    val danmakuAllowColorful = state.danmakuAllowColorful
-    val danmakuAllowSpecial = state.danmakuAllowSpecial
-    val danmakuWeightFilterLevel = state.danmakuWeightFilterLevel
-    val danmakuHideInteractiveCommands = state.danmakuHideInteractiveCommands
-    val danmakuBlockRulesRaw = state.danmakuBlockRulesRaw
-    val danmakuSmartOcclusion = state.danmakuSmartOcclusion
-    val danmakuFullscreenPanelWidthMode = state.danmakuFullscreenPanelWidthMode
-    val portraitDanmakuDisplayAreaMode = state.portraitDanmakuDisplayAreaMode
-    val danmakuSettingsScope = state.danmakuSettingsScope
-    val onDanmakuOpacityChange = actions.onDanmakuOpacityChange
-    val onDanmakuFontScaleChange = actions.onDanmakuFontScaleChange
-    val onDanmakuFontWeightChange = actions.onDanmakuFontWeightChange
-    val onDanmakuSpeedChange = actions.onDanmakuSpeedChange
-    val onDanmakuDisplayAreaChange = actions.onDanmakuDisplayAreaChange
-    val onDanmakuStrokeWidthChange = actions.onDanmakuStrokeWidthChange
-    val onDanmakuLineHeightChange = actions.onDanmakuLineHeightChange
-    val onDanmakuScrollDurationSecondsChange = actions.onDanmakuScrollDurationSecondsChange
-    val onDanmakuStaticDurationSecondsChange = actions.onDanmakuStaticDurationSecondsChange
-    val onDanmakuScrollFixedVelocityChange = actions.onDanmakuScrollFixedVelocityChange
-    val onDanmakuStaticToScrollChange = actions.onDanmakuStaticToScrollChange
-    val onDanmakuMassiveModeChange = actions.onDanmakuMassiveModeChange
-    val onDanmakuMergeDuplicatesChange = actions.onDanmakuMergeDuplicatesChange
-    val onDanmakuDuplicateMergeWindowMsChange = actions.onDanmakuDuplicateMergeWindowMsChange
-    val onDanmakuDuplicateMergeCountThresholdChange = actions.onDanmakuDuplicateMergeCountThresholdChange
-    val onDanmakuAllowScrollChange = actions.onDanmakuAllowScrollChange
-    val onDanmakuAllowTopChange = actions.onDanmakuAllowTopChange
-    val onDanmakuAllowBottomChange = actions.onDanmakuAllowBottomChange
-    val onDanmakuAllowColorfulChange = actions.onDanmakuAllowColorfulChange
-    val onDanmakuAllowSpecialChange = actions.onDanmakuAllowSpecialChange
-    val onDanmakuWeightFilterLevelChange = actions.onDanmakuWeightFilterLevelChange
-    val onDanmakuHideInteractiveCommandsChange = actions.onDanmakuHideInteractiveCommandsChange
-    val onDanmakuBlockRulesRawChange = actions.onDanmakuBlockRulesRawChange
-    val onDanmakuSmartOcclusionChange = actions.onDanmakuSmartOcclusionChange
-    val onDanmakuFullscreenPanelWidthModeChange = actions.onDanmakuFullscreenPanelWidthModeChange
-    val onPortraitDanmakuDisplayAreaModeChange = actions.onPortraitDanmakuDisplayAreaModeChange
     val subtitleTools = rememberPiliSubtitleTools(
         bvid, cid, player, state.subtitleControlState, actions.subtitleControlCallbacks,
         nativeTracks = state.subtitleTracks, isFullscreen = isFullscreen,
@@ -635,6 +595,7 @@ private fun VideoPlayerOverlayContent(
     val viewPoints = state.viewPoints
     var persistentChapterBarHeightPx by remember(bvid, cid) { mutableIntStateOf(0) }
     val sponsorMarkers = state.sponsorMarkers
+    val sponsorSegmentInfo = state.sponsorSegmentInfo
     val pbpRidgeSamples = state.pbpRidgeSamples
     val onPortraitFullscreen = actions.onPortraitFullscreen
     val onPipClick = actions.onPipClick
@@ -736,6 +697,7 @@ private fun VideoPlayerOverlayContent(
     var showRatioMenu by remember { mutableStateOf(false) }
     var showDanmakuSettings by remember { mutableStateOf(false) }
     var showVideoSettings by remember { mutableStateOf(false) }  //  新增
+    var openAudioDialogDirectly by remember { mutableStateOf(false) }
     var showPortraitMore by remember(bvid, cid, isFullscreen) { mutableStateOf(false) }
     var showPortraitMoreEditor by remember(bvid, cid, isFullscreen) { mutableStateOf(false) }
     var showPortraitAiSummarySheet by remember(bvid, cid) { mutableStateOf(false) }
@@ -823,7 +785,6 @@ private fun VideoPlayerOverlayContent(
             onShowNotes = actions.menuActions.onShowNotes ?: contentActions.onShowNotes,
             onDownloadVideo = actions.menuActions.onDownloadVideo ?: contentActions.onDownloadVideo,
         ),
-        volumeControlsVisible = showVideoSettings,
     )
     val collectionSession = rememberPiliCollectionMenuSession(
         ugcSeason, bvid, cid,
@@ -834,6 +795,8 @@ private fun VideoPlayerOverlayContent(
         bvid = bvid,
         visible = showSponsorSegments,
         onConfigFailure = { showSponsorSegments = false },
+        cid = cid,
+        markers = sponsorSegmentInfo,
     )
     val registeredPlugins by com.android.purebilibili.core.plugin.PluginManager.pluginsFlow.collectAsStateWithLifecycle()
     val sponsorPluginInfo = registeredPlugins.firstOrNull {
@@ -873,24 +836,6 @@ private fun VideoPlayerOverlayContent(
         )
         sort == com.android.purebilibili.feature.video.ui.components.CollectionSortMode.DESCENDING
     } else collectionSession.isReversed
-    val useTabletDanmakuStyle =
-        com.android.purebilibili.feature.video.ui.section.LocalUseTabletDanmakuStyle.current
-    val inlineDanmakuFontScale = if (useTabletDanmakuStyle) {
-        danmakuFontScale
-    } else {
-        val value by remember(context) {
-            SettingsManager.getDanmakuFontScale(context, DanmakuSettingsScope.PORTRAIT)
-        }.collectAsStateWithLifecycle(initialValue = 1f)
-        value
-    }
-    val fullscreenDanmakuFontScale = if (useTabletDanmakuStyle) {
-        danmakuFontScale
-    } else {
-        val value by remember(context) {
-            SettingsManager.getDanmakuFontScale(context, DanmakuSettingsScope.LANDSCAPE)
-        }.collectAsStateWithLifecycle(initialValue = 1.2f)
-        value
-    }
     val fullscreenLockButtonState = remember(isScreenLocked) {
         resolveFullscreenLockButtonVisualState(isScreenLocked = isScreenLocked)
     }
@@ -913,8 +858,17 @@ private fun VideoPlayerOverlayContent(
         rememberPlayerMenuConfiguration(PlayerMenuStore.FULLSCREEN)
     } else null
     val bottomControlPlacements = fullscreenMenuConfiguration?.bottomControlPlacements.orEmpty()
-    val qualityInMore = bottomControlPlacements[FullscreenMoreMenuEntry.QUALITY.id] == PlayerBottomControlPlacement.MORE_MENU
-    val speedInMore = bottomControlPlacements[FullscreenMoreMenuEntry.SPEED.id] == PlayerBottomControlPlacement.MORE_MENU
+    val qualityOnlyInMore = bottomControlPlacements[FullscreenMoreMenuEntry.QUALITY.id] == PlayerBottomControlPlacement.MORE_MENU
+    val speedOnlyInMore = bottomControlPlacements[FullscreenMoreMenuEntry.SPEED.id] == PlayerBottomControlPlacement.MORE_MENU
+    var bottomActionOverflow by remember(customizeFullscreenMoreMenu) { mutableStateOf(emptySet<PlayerControlAnchor>()) }
+    val qualityInMore = qualityOnlyInMore || PlayerControlAnchor.QUALITY in bottomActionOverflow
+    val speedInMore = speedOnlyInMore || PlayerControlAnchor.SPEED in bottomActionOverflow
+    val bottomOverflowEntries = remember(bottomActionOverflow) {
+        buildSet {
+            if (PlayerControlAnchor.QUALITY in bottomActionOverflow) add(FullscreenMoreMenuEntry.QUALITY)
+            if (PlayerControlAnchor.SPEED in bottomActionOverflow) add(FullscreenMoreMenuEntry.SPEED)
+        }
+    }
     val openQualityMenu = { showQualityMenu = true }
     val openSpeedMenu = { showSpeedMenu = true }
     val topShortcutSelection = FullscreenTopShortcut.entries.firstOrNull {
@@ -976,8 +930,7 @@ private fun VideoPlayerOverlayContent(
         cdnCount,
         player.playbackState,
         player.currentPosition,
-        player.bufferedPosition,
-        player.playerError
+        player.bufferedPosition
     ) {
         val viewport = playerViewportSize
             .takeIf { it.width > 0 && it.height > 0 }
@@ -992,11 +945,6 @@ private fun VideoPlayerOverlayContent(
             cdnIndex = "${currentCdnIndex + 1}/${cdnCount.coerceAtLeast(1)}",
             networkType = NetworkUtils.getNetworkTypeLabel(context),
             forwardBuffer = "${(player.bufferedPosition - player.currentPosition).coerceAtLeast(0L)} ms",
-            lastLoadError = player.playerError?.let { error ->
-                listOf(error.errorCodeName, error.message.orEmpty())
-                    .filter { it.isNotBlank() }
-                    .joinToString(": ")
-            } ?: debugInfo.lastLoadError
         )
     }
     val panelFrameRateLabel = rememberPanelFrameRateLabel(active = sampleInsightDetails)
@@ -1055,11 +1003,6 @@ private fun VideoPlayerOverlayContent(
                 cdnIndex = "${currentCdnIndex + 1}/${cdnCount.coerceAtLeast(1)}",
                 networkType = NetworkUtils.getNetworkTypeLabel(context),
                 forwardBuffer = "${(player.bufferedPosition - player.currentPosition).coerceAtLeast(0L)} ms",
-                lastLoadError = player.playerError?.let { error ->
-                    listOf(error.errorCodeName, error.message.orEmpty())
-                        .filter { it.isNotBlank() }
-                        .joinToString(": ")
-                } ?: effectiveDebugInfo.lastLoadError
             )
             buildPlaybackDiagnosticReport(
                 title = videoTitle.ifBlank { title },
@@ -1300,9 +1243,11 @@ private fun VideoPlayerOverlayContent(
     var clipStudioInitialDurationMs by remember(bvid, cid) { mutableLongStateOf(0L) }
 
     val latestCastAid by rememberUpdatedState(currentAid)
+    val latestCastEpId by rememberUpdatedState(currentEpId)
     val latestCastCid by rememberUpdatedState(cid)
     val latestCastQuality by rememberUpdatedState(currentQuality)
     val latestCastVideoUrl by rememberUpdatedState(currentVideoUrl)
+    val latestCastAudioUrl by rememberUpdatedState(currentAudioUrl)
     val latestCastTitle by rememberUpdatedState(videoTitle)
     val latestCastOwnerName by rememberUpdatedState(videoOwnerName)
     val latestCastPlayer by rememberUpdatedState(player)
@@ -1315,6 +1260,8 @@ private fun VideoPlayerOverlayContent(
                     cid = latestCastCid,
                     currentQuality = latestCastQuality,
                     currentVideoUrl = latestCastVideoUrl,
+                    currentEpId = latestCastEpId,
+                    currentAudioUrl = latestCastAudioUrl,
                 ) ?: return@registerDlnaHandoffHandler Result.failure(
                     IllegalStateException("投屏地址解析失败")
                 )
@@ -1541,6 +1488,15 @@ private fun VideoPlayerOverlayContent(
             onSeekTo?.invoke(safePosition) ?: seekPlayerFromUserAction(player, safePosition)
         }
     }
+    val commitChapterSeek: (Long) -> Unit = { position ->
+        val chapterSeek = actions.onChapterSeekTo
+        if (chapterSeek == null || (activeCastPlugin != null && pluginPlaybackState.value.isActive)) {
+            commitSeek(position)
+        } else {
+            chapterSeek(position.coerceAtLeast(0L))
+        }
+    }
+
     fun navigateEpisode(forward: Boolean) {
         val target = resolvePiliEpisodeNavigation(
             pages = navigationPages,
@@ -1801,9 +1757,9 @@ private fun VideoPlayerOverlayContent(
                     sponsorSubmitDescription = if (sponsorPluginInfo?.enabled == false) "开启空降助手" else "提交片段",
                     onSponsorSubmitClick = {
                         if (sponsorPluginInfo?.enabled == false) showEnableSponsorPlugin = true
-                        else onSponsorContributionMarkBoundary()
+                        else onOpenSponsorContributionEditor()
                     },
-                    showSponsorSegmentsButton = sponsorMarkers.isNotEmpty(),
+                    showSponsorSegmentsButton = sponsorSegmentInfo.isNotEmpty(),
                     onSponsorSegmentsClick = { showSponsorSegments = true },
                     modifier = Modifier.align(Alignment.TopCenter)
                         .onSizeChanged { topChromeHeightPx = it.height },
@@ -1918,6 +1874,7 @@ private fun VideoPlayerOverlayContent(
                             LocalVideoProgressScrubbingConfig provides VideoProgressScrubbingConfig(
                                 fineScrubbingEnabled = overlaySettings.progressFineScrubbingEnabled,
                                 snapAndOriginCancelEnabled = overlaySettings.progressSnapAndOriginCancelEnabled,
+                                relativeDragEnabled = overlaySettings.progressRelativeDragEnabled,
                             )
                         ) {
                         key(player, bvid, cid) {
@@ -1940,6 +1897,7 @@ private fun VideoPlayerOverlayContent(
                             currentSpeed = currentSpeed,
                             currentRatio = currentAspectRatio,
                             onSeek = commitSeek,
+                            onChapterSeek = commitChapterSeek,
                             onSeekStart = onSeekStart,
                             onSeekDragStart = onSeekDragStart,
                             onSeekDragUpdate = onSeekDragUpdate,
@@ -1947,7 +1905,7 @@ private fun VideoPlayerOverlayContent(
                             seekPositionProvider = seekPositionProvider,
                             isSeekScrubbing = isSeekScrubbing,
                             onSpeedClick = openSpeedMenu,
-                            showFullscreenSpeedAction = !speedInMore,
+                            showFullscreenSpeedAction = !speedOnlyInMore,
                             onPortraitFullscreen = onPortraitFullscreen,
                             onRatioClick = { showRatioMenu = true },
                             onPreviousEpisodeClick = { navigateEpisode(forward = false) },
@@ -1971,7 +1929,11 @@ private fun VideoPlayerOverlayContent(
                             onAnime4kPresetChange = onAnime4kPresetChange,
                             currentQualityLabel = currentQualityLabel,
                             onQualityClick = openQualityMenu,
-                            showFullscreenQualityAction = !qualityInMore,
+                            showFullscreenQualityAction = !qualityOnlyInMore,
+                            onBottomActionOverflow = if (customizeFullscreenMoreMenu) ({ overflow ->
+                                // 原生侧面板可能临时压缩播放器，保留打开菜单前的可用入口。
+                                if (!showVideoSettings) bottomActionOverflow = overflow
+                            }) else null,
                             videoshotData = videoshotData,
                             viewPoints = viewPoints,
                             sponsorMarkers = sponsorMarkers,
@@ -2008,41 +1970,50 @@ private fun VideoPlayerOverlayContent(
             )
         }
 
-        // --- 3.5 🔒 [新增] 屏幕锁定按钮 (仅全屏模式) ---
-        if (isFullscreen && (showFullscreenLockButton || isScreenLocked) && (!simplifiedPortraitChrome || isScreenLocked)) {
-            AnimatedVisibility(
-                visible = isVisible && !danmakuComposerVisible,  // 锁定后按控制栏状态自动隐藏
-                enter = fadeIn(OverlayControlFadeSpec),
-                exit = fadeOut(OverlayControlFadeSpec),
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .windowInsetsPadding(playerControlHorizontalInsets(isFullscreen, !viewportIsLandscape).only(WindowInsetsSides.Start))
-                    .padding(start = 4.dp)
-            ) {
-                FullscreenLockButton(
-                    visualState = fullscreenLockButtonState,
-                    onClick = onLockToggle,
-                    cornerRadiusDp = 8,
-                    iconSizeDp = 15,
-                )
-            }
+        val tabletopUpperHeight = com.android.purebilibili.core.util.LocalTabletopVideoHostHeightDp.current
+        // 悬停态将左右锁屏与截图键下沉到下半屏触控区，避开水平折痕并与居中播放键同轴。
+        val sideButtonsHostModifier = if (tabletopUpperHeight != null) {
+            Modifier.fillMaxSize().padding(top = tabletopUpperHeight, bottom = 72.dp)
+        } else {
+            Modifier.fillMaxSize()
         }
+        Box(modifier = sideButtonsHostModifier) {
+            // --- 3.5 🔒 [新增] 屏幕锁定按钮 (仅全屏模式) ---
+            if (isFullscreen && (showFullscreenLockButton || isScreenLocked) && (!simplifiedPortraitChrome || isScreenLocked)) {
+                AnimatedVisibility(
+                    visible = isVisible && !danmakuComposerVisible,  // 锁定后按控制栏状态自动隐藏
+                    enter = fadeIn(OverlayControlFadeSpec),
+                    exit = fadeOut(OverlayControlFadeSpec),
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .windowInsetsPadding(playerControlHorizontalInsets(isFullscreen, !viewportIsLandscape).only(WindowInsetsSides.Start))
+                        .padding(start = 4.dp)
+                ) {
+                    FullscreenLockButton(
+                        visualState = fullscreenLockButtonState,
+                        onClick = onLockToggle,
+                        cornerRadiusDp = 8,
+                        iconSizeDp = 15,
+                    )
+                }
+            }
 
-        if (isFullscreen && showFullscreenScreenshotButton && !simplifiedPortraitChrome) {
-            AnimatedVisibility(
-                visible = isVisible && !danmakuComposerVisible,
-                enter = fadeIn(OverlayControlFadeSpec),
-                exit = fadeOut(OverlayControlFadeSpec),
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .windowInsetsPadding(playerControlHorizontalInsets(isFullscreen, !viewportIsLandscape).only(WindowInsetsSides.End))
-                    .padding(end = 4.dp)
-            ) {
-                PlayerSideButton(
-                    icon = Icons.Outlined.Camera,
-                    contentDescription = "截图",
-                    onClick = onCaptureScreenshot,
-                )
+            if (isFullscreen && showFullscreenScreenshotButton && !simplifiedPortraitChrome) {
+                AnimatedVisibility(
+                    visible = isVisible && !danmakuComposerVisible,
+                    enter = fadeIn(OverlayControlFadeSpec),
+                    exit = fadeOut(OverlayControlFadeSpec),
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .windowInsetsPadding(playerControlHorizontalInsets(isFullscreen, !viewportIsLandscape).only(WindowInsetsSides.End))
+                        .padding(end = 4.dp)
+                ) {
+                    PlayerSideButton(
+                        icon = Icons.Outlined.Camera,
+                        contentDescription = "截图",
+                        onClick = onCaptureScreenshot,
+                    )
+                }
             }
         }
 
@@ -2286,7 +2257,6 @@ private fun VideoPlayerOverlayContent(
                 player.playbackState == Player.STATE_BUFFERING || player.playbackState == Player.STATE_ENDED) &&
             !isSeekScrubbing && !endDrawerVisible && !landscapeCommentPanelVisible && !showInsightDetails
 
-        val tabletopUpperHeight = com.android.purebilibili.core.util.LocalTabletopVideoHostHeightDp.current
         CenterPlaybackControl(
             visible = showCenterPlaybackControl,
             loading = showCenterLoadingBadge,
@@ -2446,86 +2416,19 @@ private fun VideoPlayerOverlayContent(
 
         // --- 8.  [新增] 弹幕设置面板 ---
         if (showDanmakuSettings) {
-            CompositionLocalProvider(com.android.purebilibili.core.ui.components.LocalAppGlassMenuSource provides danmakuSource) {
-                DanmakuSettingsPanel(
-                    isFullscreen = isFullscreen,
-                    settingsScope = danmakuSettingsScope,
-                    opacity = danmakuOpacity,
-                    fontScale = danmakuFontScale,
-                    inlineFontScale = inlineDanmakuFontScale,
-                    fullscreenFontScale = fullscreenDanmakuFontScale,
-                    onInlineFontScaleChange = if (useTabletDanmakuStyle) null else { value ->
-                        scope.launch { SettingsManager.setDanmakuFontScale(context, value, DanmakuSettingsScope.PORTRAIT) }
-                    },
-                    onFullscreenFontScaleChange = if (useTabletDanmakuStyle) null else { value ->
-                        scope.launch { SettingsManager.setDanmakuFontScale(context, value, DanmakuSettingsScope.LANDSCAPE) }
-                    },
-                    showAdvancedSection = true,
-                    fontWeight = danmakuFontWeight,
-                    speed = danmakuSpeed,
-                    timeOffsetMs = state.danmakuTimeOffsetMs,
-                    onTimeOffsetMsChange = actions.onDanmakuTimeOffsetMsChange,
-                    onExportDanmaku = actions.onExportDanmaku,
-                    displayArea = danmakuDisplayArea,
-                    strokeWidth = danmakuStrokeWidth,
-                    lineHeight = danmakuLineHeight,
-                    scrollDurationSeconds = danmakuScrollDurationSeconds,
-                    staticDurationSeconds = danmakuStaticDurationSeconds,
-                    scrollFixedVelocity = danmakuScrollFixedVelocity,
-                    staticDanmakuToScroll = danmakuStaticToScroll,
-                    massiveMode = danmakuMassiveMode,
-                    mergeDuplicates = danmakuMergeDuplicates,
-                    duplicateMergeWindowMs = danmakuDuplicateMergeWindowMs,
-                    duplicateMergeCountThreshold = danmakuDuplicateMergeCountThreshold,
-                    allowScroll = danmakuAllowScroll,
-                    allowTop = danmakuAllowTop,
-                    allowBottom = danmakuAllowBottom,
-                    allowColorful = danmakuAllowColorful,
-                    allowSpecial = danmakuAllowSpecial,
-                    weightFilterLevel = danmakuWeightFilterLevel,
-                    hideInteractiveCommands = danmakuHideInteractiveCommands,
-                    showBlockRuleEditor = true,
-                    showSmartOcclusionSection = true,
-                    blockRulesRaw = danmakuBlockRulesRaw,
-                    smartOcclusion = danmakuSmartOcclusion,
-                    fullscreenWidthMode = danmakuFullscreenPanelWidthMode,
-                    portraitDisplayAreaMode = portraitDanmakuDisplayAreaMode,
-                    onSliderPreview = actions.onDanmakuSliderPreview,
-                    onOpacityChange = onDanmakuOpacityChange,
-                    onFontScaleChange = onDanmakuFontScaleChange,
-                    onFontWeightChange = onDanmakuFontWeightChange,
-                    onSpeedChange = onDanmakuSpeedChange,
-                    onDisplayAreaChange = onDanmakuDisplayAreaChange,
-                    onStrokeWidthChange = onDanmakuStrokeWidthChange,
-                    onLineHeightChange = onDanmakuLineHeightChange,
-                    onScrollDurationSecondsChange = onDanmakuScrollDurationSecondsChange,
-                    onStaticDurationSecondsChange = onDanmakuStaticDurationSecondsChange,
-                    onScrollFixedVelocityChange = onDanmakuScrollFixedVelocityChange,
-                    onStaticDanmakuToScrollChange = onDanmakuStaticToScrollChange,
-                    onMassiveModeChange = onDanmakuMassiveModeChange,
-                    onMergeDuplicatesChange = onDanmakuMergeDuplicatesChange,
-                    onDuplicateMergeWindowMsChange = onDanmakuDuplicateMergeWindowMsChange,
-                    onDuplicateMergeCountThresholdChange = onDanmakuDuplicateMergeCountThresholdChange,
-                    onAllowScrollChange = onDanmakuAllowScrollChange,
-                    onAllowTopChange = onDanmakuAllowTopChange,
-                    onAllowBottomChange = onDanmakuAllowBottomChange,
-                    onAllowColorfulChange = onDanmakuAllowColorfulChange,
-                    onAllowSpecialChange = onDanmakuAllowSpecialChange,
-                    onWeightFilterLevelChange = onDanmakuWeightFilterLevelChange,
-                    onHideInteractiveCommandsChange = onDanmakuHideInteractiveCommandsChange,
-                    onBlockRulesRawChange = onDanmakuBlockRulesRawChange,
-                    onSmartOcclusionChange = onDanmakuSmartOcclusionChange,
-                    onFullscreenWidthModeChange = onDanmakuFullscreenPanelWidthModeChange,
-                    onPortraitDisplayAreaModeChange = onPortraitDanmakuDisplayAreaModeChange,
-                    onShowDanmakuPool = onShowDanmakuPool?.let { action ->
-                        {
-                            showDanmakuSettings = false
-                            action()
-                        }
-                    },
-                    onDismiss = { showDanmakuSettings = false }
-                )
-            }
+            OverlayDanmakuSettingsHost(
+                isFullscreen = isFullscreen,
+                state = state,
+                actions = actions,
+                danmakuSource = danmakuSource,
+                onShowDanmakuPool = onShowDanmakuPool?.let { action ->
+                    {
+                        showDanmakuSettings = false
+                        action()
+                    }
+                },
+                onDismiss = { showDanmakuSettings = false },
+            )
         }
 
         // --- 9.  [新增] 视频设置面板 ---
@@ -2633,14 +2536,14 @@ private fun VideoPlayerOverlayContent(
                 if (isFullscreen && showFullscreenLockButton) add(PortraitMoreMenuEntry.LOCK, action = onLockToggle)
                 if (isFullscreen && showFullscreenScreenshotButton) add(PortraitMoreMenuEntry.SCREENSHOT, action = onCaptureScreenshot)
                 if (sponsorContributionAvailable) {
-                    add(PortraitMoreMenuEntry.SPONSOR_CONTRIBUTE, action = onSponsorContributionMarkBoundary)
+                    add(PortraitMoreMenuEntry.SPONSOR_CONTRIBUTE, action = onOpenSponsorContributionEditor)
                 } else if (isFullscreen && bvid.isNotBlank() && sponsorPluginInfo?.enabled == false) {
                     add(PortraitMoreMenuEntry.SPONSOR_ENABLE) { showEnableSponsorPlugin = true }
                 }
-                if (sponsorMarkers.isNotEmpty()) add(PortraitMoreMenuEntry.SPONSOR_SEGMENTS) { showSponsorSegments = true }
+                if (sponsorSegmentInfo.isNotEmpty()) add(PortraitMoreMenuEntry.SPONSOR_SEGMENTS) { showSponsorSegments = true }
                 add(PortraitMoreMenuEntry.HOME, action = actions.onHomeClick)
             }
-            if (showPortraitMoreEditor && menuConfiguration != null) {
+            if (showPortraitMoreEditor) {
                 com.android.purebilibili.feature.video.ui.components.PlayerNativeMenuTheme(settingsUiStyle) {
                     PlayerMenuEditorPanel(
                         store = PlayerMenuStore.PORTRAIT,
@@ -2655,10 +2558,13 @@ private fun VideoPlayerOverlayContent(
                     )
                 }
             } else if (showPortraitMore) {
-                val entries = menuConfiguration.visibleEntries(PortraitMoreMenuEntry.entries, actionsByEntry.keys)
+                val displayConfiguration = menuConfiguration
+                    ?: PlayerMenuConfiguration(hidden = PlayerMenuStore.PORTRAIT.defaultHidden)
+                val entries = displayConfiguration.visibleEntries(PortraitMoreMenuEntry.entries, actionsByEntry.keys)
                 val optionCount = entries.size + 1
                 com.android.purebilibili.feature.video.ui.components.PlayerSelectionPopup(
                     title = "更多",
+                    showTitle = false,
                     source = activeMoreSource,
                     placement = PlayerListPopupPlacement.ANCHOR_END,
                     anchorBounds = activeMoreSource.anchorBounds?.let { bounds ->
@@ -2671,7 +2577,6 @@ private fun VideoPlayerOverlayContent(
                 ) {
                     com.android.purebilibili.feature.video.ui.components.PlayerSelectionItem(
                         text = PLAYER_MENU_EDITOR_TITLE,
-                        enabled = menuConfiguration != null,
                         index = 0,
                         optionCount = optionCount,
                         onClick = {
@@ -2695,6 +2600,62 @@ private fun VideoPlayerOverlayContent(
             }
         }
 
+        var lastObservedAudioRouteBadge by remember { mutableStateOf(menuSession.audioOutputBadge) }
+        var routeSwitchBannerText by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(menuSession.audioOutputBadge) {
+            val currentBadge = menuSession.audioOutputBadge
+            if (currentBadge != null && lastObservedAudioRouteBadge != null && currentBadge != lastObservedAudioRouteBadge) {
+                val summary = buildList {
+                    add(currentBadge)
+                    if (menuSession.audioEffectPreset != com.android.purebilibili.core.player.audio.PlayerAudioEffectPreset.OFF) {
+                        add(menuSession.audioEffectPreset.label)
+                    }
+                    com.android.purebilibili.core.player.audio.formatBluetoothAvSyncBadge(menuSession.audioSyncOffsetMs)?.let(::add)
+                }.joinToString(" · ")
+                lastObservedAudioRouteBadge = currentBadge
+                routeSwitchBannerText = summary
+                kotlinx.coroutines.delay(2800L)
+                if (routeSwitchBannerText == summary) {
+                    routeSwitchBannerText = null
+                }
+            }
+            lastObservedAudioRouteBadge = currentBadge
+        }
+
+        AnimatedVisibility(
+            visible = routeSwitchBannerText != null && !showVideoSettings,
+            enter = fadeIn(androidx.compose.animation.core.tween(180)) +
+                slideInVertically(androidx.compose.animation.core.tween(200)) { -it / 2 },
+            exit = fadeOut(androidx.compose.animation.core.tween(180)) +
+                slideOutVertically(androidx.compose.animation.core.tween(180)) { -it / 2 },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = if (isFullscreen) 18.dp else 12.dp),
+        ) {
+            val bannerText = routeSwitchBannerText ?: return@AnimatedVisibility
+            com.android.purebilibili.core.ui.components.AppSurface(
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+                shadowElevation = 4.dp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable {
+                        routeSwitchBannerText = null
+                        openAudioDialogDirectly = true
+                        showVideoSettings = true
+                    },
+            ) {
+                Text(
+                    text = bannerText,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                )
+            }
+        }
+
         if (showVideoSettings) {
             CompositionLocalProvider(com.android.purebilibili.core.ui.components.LocalAppGlassMenuSource provides activeMoreSource) {
                 VideoSettingsPanel(
@@ -2704,6 +2665,7 @@ private fun VideoPlayerOverlayContent(
                     topShortcutOnBar = topShortcutSelection?.entry?.takeIf {
                         topShortcutFitOnMenuOpen && onTopShortcutClick != null
                     },
+                    bottomControlOverflowEntries = bottomOverflowEntries,
                     onOpenMovedQualityMenu = openQualityMenu.takeIf { qualityInMore },
                     onOpenMovedSpeedMenu = openSpeedMenu.takeIf { speedInMore },
                     playerDiagnosticsEnabled = insightMode != PlayerSettingsStore.PlayerInsightMode.OFF,
@@ -2869,6 +2831,21 @@ private fun VideoPlayerOverlayContent(
                     audioEffectPreset = menuSession.audioEffectPreset,
                     onAudioEffectPresetChange = menuSession.onAudioEffectPresetChange,
                     spatialAudioBadge = menuSession.spatialAudioBadge,
+                    audioOutputBadge = menuSession.audioOutputBadge,
+                    audioOutputIdentity = menuSession.audioOutputIdentity,
+                    monoAudioEnabled = menuSession.monoAudioEnabled,
+                    onMonoAudioEnabledChange = menuSession.onMonoAudioEnabledChange,
+                    bluetoothSafeGainEnabled = menuSession.bluetoothSafeGainEnabled,
+                    onBluetoothSafeGainEnabledChange = menuSession.onBluetoothSafeGainEnabledChange,
+                    bluetoothDisconnectRewindEnabled = menuSession.bluetoothDisconnectRewindEnabled,
+                    onBluetoothDisconnectRewindEnabledChange = menuSession.onBluetoothDisconnectRewindEnabledChange,
+                    bluetoothMediaButtonBehavior = menuSession.bluetoothMediaButtonBehavior,
+                    onBluetoothMediaButtonBehaviorChange = menuSession.onBluetoothMediaButtonBehaviorChange,
+                    audioSyncOffsetMs = menuSession.audioSyncOffsetMs,
+                    onAudioSyncOffsetMsChange = menuSession.onAudioSyncOffsetMsChange,
+                    bluetoothHeadphoneHiResPolicyEnabled = menuSession.bluetoothHeadphoneHiResPolicyEnabled,
+                    onBluetoothHeadphoneHiResPolicyEnabledChange = menuSession.onBluetoothHeadphoneHiResPolicyEnabledChange,
+                    initialOpenAudioDialog = openAudioDialogDirectly,
                     isBackgroundPlaybackEnabled = menuSession.isBackgroundPlaybackEnabled,
                     onBackgroundPlaybackChange = menuSession.onBackgroundPlaybackChange,
                     playbackOrderLabel = playbackCompletionBehavior.label,
@@ -2878,7 +2855,10 @@ private fun VideoPlayerOverlayContent(
                             scope.launch { SettingsManager.setPlaybackCompletionBehavior(context, behavior) }
                         }
                     },
-                    onDismiss = { showVideoSettings = false }
+                    onDismiss = {
+                        showVideoSettings = false
+                        openAudioDialogDirectly = false
+                    }
                 )
             }
         }
@@ -2901,7 +2881,7 @@ private fun VideoPlayerOverlayContent(
             OverlayChapterListPanel(
                 viewPoints = viewPoints,
                 progressProvider = displayedProgressProvider,
-                onSeek = commitSeek,
+                onSeek = commitChapterSeek,
                 onDismiss = { showChapterList = false },
                 isFullscreen = isFullscreen,
                 playerBounds = playerBoundsInWindow,
@@ -3004,14 +2984,17 @@ private fun VideoPlayerOverlayContent(
 
         if (showSponsorSegments && sponsorSession.configReady) {
             PlayerSponsorSegmentsPanel(
-                markers = sponsorMarkers,
+                markers = sponsorSegmentInfo,
                 behaviorForCategory = sponsorSession.behaviorForCategory,
                 categoryColors = sponsorSession.categoryColors,
+                minimumSegmentDurationSeconds = sponsorSession.minimumSegmentDurationSeconds,
                 onSeek = commitSeek,
                 onVote = sponsorSession.onVote,
+                onSkip = actions.onSponsorSegmentSkip,
                 onChangeCategory = sponsorSession.onChangeCategory,
                 onDismiss = { showSponsorSegments = false },
             )
+        }
         }
 
         if (shouldConsumeBackgroundGesturesForEndDrawer(endDrawerVisible)) {
@@ -3096,11 +3079,20 @@ private fun VideoPlayerOverlayContent(
             buildCastMediaSourceSignature(currentAid, cid, currentQuality, currentVideoUrl, currentAudioUrl)
         }
         if (showCastDialog) {
+            com.android.purebilibili.feature.video.ui.components.PlayerNativeMenuTheme {
             DeviceListDialog(
                 onDismissRequest = { showCastDialog = false },
                 onPluginCastDeviceSelected = { plugin, route ->
                     scope.launch {
-                        val resolution = resolveCastPlayUrl(context, currentAid, cid, currentQuality, currentVideoUrl)
+                        val resolution = resolveCastPlayUrl(
+                            context = context,
+                            currentAid = currentAid,
+                            cid = cid,
+                            currentQuality = currentQuality,
+                            currentVideoUrl = currentVideoUrl,
+                            currentEpId = currentEpId,
+                            currentAudioUrl = currentAudioUrl,
+                        )
                         if (resolution == null) {
                             showCastDialog = false
                             android.widget.Toast.makeText(context, "投屏地址解析失败", android.widget.Toast.LENGTH_SHORT).show()
@@ -3111,7 +3103,8 @@ private fun VideoPlayerOverlayContent(
                             url = pluginCastUrl,
                             title = videoTitle,
                             creator = videoOwnerName,
-                            contentType = resolution.contentType
+                            contentType = resolution.contentType,
+                            startPositionMs = player.currentPosition.coerceAtLeast(0L),
                         )
                         val result = plugin.cast(context, route, mediaRequest)
                         showCastDialog = false
@@ -3139,6 +3132,7 @@ private fun VideoPlayerOverlayContent(
                     }
                 }
             )
+            }
         }
 
         // --- 13. 🔄 Active Cast quality/source reload ---
@@ -3155,7 +3149,15 @@ private fun VideoPlayerOverlayContent(
                 return@LaunchedEffect
             }
 
-            val resolution = resolveCastPlayUrl(context, currentAid, cid, currentQuality, currentVideoUrl)
+            val resolution = resolveCastPlayUrl(
+                context = context,
+                currentAid = currentAid,
+                cid = cid,
+                currentQuality = currentQuality,
+                currentVideoUrl = currentVideoUrl,
+                currentEpId = currentEpId,
+                currentAudioUrl = currentAudioUrl,
+            )
             if (resolution == null) {
                 android.widget.Toast.makeText(context, "投屏地址解析失败", android.widget.Toast.LENGTH_SHORT).show()
                 return@LaunchedEffect
@@ -3187,7 +3189,115 @@ private fun VideoPlayerOverlayContent(
                 ).show()
             }
         }
-        }
+    }
+}
+
+/** 独立宿主避免在 PlayerNativeMenuTheme lambda 内捕获数十个弹幕状态而触发 DEX 255 参数上限。 */
+@Composable
+private fun OverlayDanmakuSettingsHost(
+    isFullscreen: Boolean,
+    state: VideoPlayerOverlayState,
+    actions: VideoPlayerOverlayActions,
+    danmakuSource: com.android.purebilibili.core.ui.components.AppGlassMenuSource,
+    onShowDanmakuPool: (() -> Unit)?,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val useTabletDanmakuStyle =
+        com.android.purebilibili.feature.video.ui.section.LocalUseTabletDanmakuStyle.current
+    val inlineDanmakuFontScale = if (useTabletDanmakuStyle) {
+        state.danmakuFontScale
+    } else {
+        val value by remember(context) {
+            SettingsManager.getDanmakuFontScale(context, DanmakuSettingsScope.PORTRAIT)
+        }.collectAsStateWithLifecycle(initialValue = 1f)
+        value
+    }
+    val fullscreenDanmakuFontScale = if (useTabletDanmakuStyle) {
+        state.danmakuFontScale
+    } else {
+        val value by remember(context) {
+            SettingsManager.getDanmakuFontScale(context, DanmakuSettingsScope.LANDSCAPE)
+        }.collectAsStateWithLifecycle(initialValue = 1.2f)
+        value
+    }
+    CompositionLocalProvider(com.android.purebilibili.core.ui.components.LocalAppGlassMenuSource provides danmakuSource) {
+        DanmakuSettingsPanel(
+            isFullscreen = isFullscreen,
+            settingsScope = state.danmakuSettingsScope,
+            opacity = state.danmakuOpacity,
+            fontScale = state.danmakuFontScale,
+            inlineFontScale = inlineDanmakuFontScale,
+            fullscreenFontScale = fullscreenDanmakuFontScale,
+            onInlineFontScaleChange = if (useTabletDanmakuStyle) null else { value ->
+                scope.launch { SettingsManager.setDanmakuFontScale(context, value, DanmakuSettingsScope.PORTRAIT) }
+            },
+            onFullscreenFontScaleChange = if (useTabletDanmakuStyle) null else { value ->
+                scope.launch { SettingsManager.setDanmakuFontScale(context, value, DanmakuSettingsScope.LANDSCAPE) }
+            },
+            showAdvancedSection = true,
+            fontWeight = state.danmakuFontWeight,
+            speed = state.danmakuSpeed,
+            timeOffsetMs = state.danmakuTimeOffsetMs,
+            onTimeOffsetMsChange = actions.onDanmakuTimeOffsetMsChange,
+            onExportDanmaku = actions.onExportDanmaku,
+            displayArea = state.danmakuDisplayArea,
+            strokeWidth = state.danmakuStrokeWidth,
+            textColor = state.danmakuTextColor,
+            lineHeight = state.danmakuLineHeight,
+            scrollDurationSeconds = state.danmakuScrollDurationSeconds,
+            staticDurationSeconds = state.danmakuStaticDurationSeconds,
+            scrollFixedVelocity = state.danmakuScrollFixedVelocity,
+            staticDanmakuToScroll = state.danmakuStaticToScroll,
+            massiveMode = state.danmakuMassiveMode,
+            mergeDuplicates = state.danmakuMergeDuplicates,
+            duplicateMergeWindowMs = state.danmakuDuplicateMergeWindowMs,
+            duplicateMergeCountThreshold = state.danmakuDuplicateMergeCountThreshold,
+            allowScroll = state.danmakuAllowScroll,
+            allowTop = state.danmakuAllowTop,
+            allowBottom = state.danmakuAllowBottom,
+            allowColorful = state.danmakuAllowColorful,
+            allowSpecial = state.danmakuAllowSpecial,
+            weightFilterLevel = state.danmakuWeightFilterLevel,
+            hideInteractiveCommands = state.danmakuHideInteractiveCommands,
+            showBlockRuleEditor = true,
+            showSmartOcclusionSection = true,
+            blockRulesRaw = state.danmakuBlockRulesRaw,
+            smartOcclusion = state.danmakuSmartOcclusion,
+            fullscreenWidthMode = state.danmakuFullscreenPanelWidthMode,
+            portraitDisplayAreaMode = state.portraitDanmakuDisplayAreaMode,
+            onSliderPreview = actions.onDanmakuSliderPreview,
+            onOpacityChange = actions.onDanmakuOpacityChange,
+            onFontScaleChange = actions.onDanmakuFontScaleChange,
+            onFontWeightChange = actions.onDanmakuFontWeightChange,
+            onSpeedChange = actions.onDanmakuSpeedChange,
+            onDisplayAreaChange = actions.onDanmakuDisplayAreaChange,
+            onStrokeWidthChange = actions.onDanmakuStrokeWidthChange,
+            onTextColorChange = actions.onDanmakuTextColorChange,
+            onLineHeightChange = actions.onDanmakuLineHeightChange,
+            onScrollDurationSecondsChange = actions.onDanmakuScrollDurationSecondsChange,
+            onStaticDurationSecondsChange = actions.onDanmakuStaticDurationSecondsChange,
+            onScrollFixedVelocityChange = actions.onDanmakuScrollFixedVelocityChange,
+            onStaticDanmakuToScrollChange = actions.onDanmakuStaticToScrollChange,
+            onMassiveModeChange = actions.onDanmakuMassiveModeChange,
+            onMergeDuplicatesChange = actions.onDanmakuMergeDuplicatesChange,
+            onDuplicateMergeWindowMsChange = actions.onDanmakuDuplicateMergeWindowMsChange,
+            onDuplicateMergeCountThresholdChange = actions.onDanmakuDuplicateMergeCountThresholdChange,
+            onAllowScrollChange = actions.onDanmakuAllowScrollChange,
+            onAllowTopChange = actions.onDanmakuAllowTopChange,
+            onAllowBottomChange = actions.onDanmakuAllowBottomChange,
+            onAllowColorfulChange = actions.onDanmakuAllowColorfulChange,
+            onAllowSpecialChange = actions.onDanmakuAllowSpecialChange,
+            onWeightFilterLevelChange = actions.onDanmakuWeightFilterLevelChange,
+            onHideInteractiveCommandsChange = actions.onDanmakuHideInteractiveCommandsChange,
+            onBlockRulesRawChange = actions.onDanmakuBlockRulesRawChange,
+            onSmartOcclusionChange = actions.onDanmakuSmartOcclusionChange,
+            onFullscreenWidthModeChange = actions.onDanmakuFullscreenPanelWidthModeChange,
+            onPortraitDisplayAreaModeChange = actions.onPortraitDanmakuDisplayAreaModeChange,
+            onShowDanmakuPool = onShowDanmakuPool,
+            onDismiss = onDismiss,
+        )
     }
 }
 

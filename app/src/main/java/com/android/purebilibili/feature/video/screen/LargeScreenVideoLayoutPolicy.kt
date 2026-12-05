@@ -1,11 +1,12 @@
 package com.android.purebilibili.feature.video.screen
 
+import com.android.purebilibili.core.store.TabletCommentPanelWidthPreset
 import com.android.purebilibili.core.store.TabletSecondaryDefaultTab
 import com.android.purebilibili.data.model.response.ViewInfo
 
 /**
  * Large-screen video geometry for the current application window.
- * Landscape uses a left player column and a 280–425dp side pane.
+ * Landscape uses a left player column and a 280–425dp side pane at the standard width.
  */
 internal const val LARGE_SCREEN_VIDEO_LANDSCAPE_RATIO = 1.2f
 internal const val LARGE_SCREEN_VIDEO_ASPECT_16_9 = 16f / 9f
@@ -123,6 +124,62 @@ internal fun resolveLargeScreenVideoMetrics(
     windowHeightDp: Float,
     isVerticalVideo: Boolean,
     enableVerticalExpand: Boolean = false,
+    commentWidthPreset: TabletCommentPanelWidthPreset = TabletCommentPanelWidthPreset.STANDARD,
+): LargeScreenVideoMetrics {
+    val base = resolveStandardLargeScreenVideoMetrics(
+        windowWidthDp, windowHeightDp, isVerticalVideo, enableVerticalExpand,
+    )
+    if (base.mode == LargeScreenVideoLayoutMode.Phone) return base
+    if (base.mode == LargeScreenVideoLayoutMode.AlmostSquare ||
+        base.mode == LargeScreenVideoLayoutMode.VerticalThreePane
+    ) {
+        val sideSpace = if (base.mode == LargeScreenVideoLayoutMode.AlmostSquare) {
+            windowWidthDp
+        } else {
+            windowWidthDp - base.playerWidthDp
+        }
+        val sideWidth = resolveLargeScreenCommentPaneWidthDp(sideSpace / 2f, sideSpace, commentWidthPreset)
+        return base.copy(sidePaneWidthDp = sideWidth)
+    }
+    if (commentWidthPreset == TabletCommentPanelWidthPreset.STANDARD) return base
+    val sideWidth = resolveLargeScreenCommentPaneWidthDp(base.sidePaneWidthDp, windowWidthDp, commentWidthPreset)
+    val playerWidth = windowWidthDp - sideWidth
+    val playerAspect = if (isVerticalVideo && base.mode == LargeScreenVideoLayoutMode.Split) {
+        1f / LARGE_SCREEN_VIDEO_ASPECT_16_9
+    } else {
+        LARGE_SCREEN_VIDEO_ASPECT_16_9
+    }
+    val playerHeight = playerWidth / playerAspect
+    val introBelow = base.introBelowPlayer && playerHeight < windowHeightDp
+    return base.copy(
+        mode = if (introBelow) LargeScreenVideoLayoutMode.Landscape else LargeScreenVideoLayoutMode.Split,
+        playerWidthDp = playerWidth,
+        playerHeightDp = minOf(playerHeight, windowHeightDp),
+        sidePaneWidthDp = sideWidth,
+        introBelowPlayer = introBelow,
+    )
+}
+
+internal fun resolveLargeScreenCommentPaneWidthDp(
+    standardWidthDp: Float,
+    availableWidthDp: Float,
+    preset: TabletCommentPanelWidthPreset,
+): Float {
+    val minPaneWidth = minOf(
+        TabletCommentPanelWidthPreset.COMPACT.scaleWidth(LARGE_SCREEN_VIDEO_MIN_SIDE_PANE_DP),
+        availableWidthDp * 0.3f,
+    )
+    return preset.scaleWidth(standardWidthDp).coerceIn(
+        minOf(standardWidthDp, minPaneWidth),
+        maxOf(standardWidthDp, availableWidthDp - minPaneWidth),
+    )
+}
+
+private fun resolveStandardLargeScreenVideoMetrics(
+    windowWidthDp: Float,
+    windowHeightDp: Float,
+    isVerticalVideo: Boolean,
+    enableVerticalExpand: Boolean,
 ): LargeScreenVideoMetrics {
     if (windowWidthDp <= 0f || windowHeightDp <= 0f) {
         return LargeScreenVideoMetrics(
@@ -223,6 +280,43 @@ internal fun resolveLargeScreenVideoMetrics(
 
 internal fun resolveShowRelatedInIntro(mode: LargeScreenVideoLayoutMode): Boolean {
     return mode == LargeScreenVideoLayoutMode.AlmostSquare
+}
+
+/** 左侧播放器下方有独立简介栏时（横屏分栏 / 三栏），直接展示简介预览与标签，避免左下角大面积留白。 */
+internal fun resolveShowSupportingInfoInIntro(mode: LargeScreenVideoLayoutMode): Boolean {
+    return mode == LargeScreenVideoLayoutMode.VerticalThreePane ||
+        mode == LargeScreenVideoLayoutMode.Landscape
+}
+
+internal enum class LargeScreenIntroSecondaryStream {
+    None,
+    HotComments,
+    RelatedPreview,
+}
+
+/**
+ * 双栏拆分下左栏底部与右栏默认 Tab 形成互补：
+ * 右栏默认「相关推荐」时左栏展示热门评论精选；右栏默认「评论」时左栏展示推荐预览；
+ * 三栏/近似方形（简介自带推荐）保持 None，避免两栏同时重复同一列表。
+ */
+internal fun resolveLargeScreenIntroSecondaryStream(
+    showSupportingInfo: Boolean,
+    showRelatedInIntro: Boolean,
+    useThreePaneLayout: Boolean,
+    relatedTabFirstInSecondary: Boolean,
+    detailRelatedVisible: Boolean,
+): LargeScreenIntroSecondaryStream {
+    if (!showSupportingInfo || useThreePaneLayout || showRelatedInIntro) {
+        return LargeScreenIntroSecondaryStream.None
+    }
+    if (relatedTabFirstInSecondary) {
+        return LargeScreenIntroSecondaryStream.HotComments
+    }
+    return if (detailRelatedVisible) {
+        LargeScreenIntroSecondaryStream.RelatedPreview
+    } else {
+        LargeScreenIntroSecondaryStream.None
+    }
 }
 
 internal fun resolveLargeScreenTheaterAvailable(

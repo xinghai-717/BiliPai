@@ -345,6 +345,22 @@ internal fun VideoSettingsPanel(
         com.android.purebilibili.core.player.audio.PlayerAudioEffectPreset.OFF,
     onAudioEffectPresetChange: ((com.android.purebilibili.core.player.audio.PlayerAudioEffectPreset) -> Unit)? = null,
     spatialAudioBadge: String? = null,
+    audioOutputBadge: String? = null,
+    audioOutputIdentity: String? = null,
+    monoAudioEnabled: Boolean = false,
+    onMonoAudioEnabledChange: ((Boolean) -> Unit)? = null,
+    bluetoothSafeGainEnabled: Boolean = true,
+    onBluetoothSafeGainEnabledChange: ((Boolean) -> Unit)? = null,
+    bluetoothDisconnectRewindEnabled: Boolean = true,
+    onBluetoothDisconnectRewindEnabledChange: ((Boolean) -> Unit)? = null,
+    bluetoothMediaButtonBehavior: com.android.purebilibili.core.player.audio.BluetoothMediaButtonBehavior =
+        com.android.purebilibili.core.player.audio.BluetoothMediaButtonBehavior.QUEUE_TRACK,
+    onBluetoothMediaButtonBehaviorChange: ((com.android.purebilibili.core.player.audio.BluetoothMediaButtonBehavior) -> Unit)? = null,
+    audioSyncOffsetMs: Int = 0,
+    onAudioSyncOffsetMsChange: ((Int) -> Unit)? = null,
+    bluetoothHeadphoneHiResPolicyEnabled: Boolean = false,
+    onBluetoothHeadphoneHiResPolicyEnabledChange: ((Boolean) -> Unit)? = null,
+    initialOpenAudioDialog: Boolean = false,
     isBackgroundPlaybackEnabled: Boolean = false,
     onBackgroundPlaybackChange: ((Boolean) -> Unit)? = null,
     availableCodecIds: List<String> = emptyList(),
@@ -364,6 +380,7 @@ internal fun VideoSettingsPanel(
     customizeFullscreenMoreMenu: Boolean = false,
     menuConfiguration: PlayerMenuConfiguration? = null,
     topShortcutOnBar: FullscreenMoreMenuEntry? = null,
+    bottomControlOverflowEntries: Set<FullscreenMoreMenuEntry> = emptySet(),
     onOpenMovedQualityMenu: (() -> Unit)? = null,
     onOpenMovedSpeedMenu: (() -> Unit)? = null,
     // 关闭面板
@@ -371,7 +388,9 @@ internal fun VideoSettingsPanel(
 ) {
     PlayerNativeMenuTheme(uiStyle) {
     var page by remember(customizeFullscreenMoreMenu) { mutableStateOf("main") }
-    var showPlayerVolumeDialog by remember { mutableStateOf(false) }
+    // 编辑页与普通页切换时不能重建退出守卫，否则未保存修改会被静默丢弃。
+    val editorExitGuard = remember { PlayerMenuEditorExitGuard() }
+    var showPlayerVolumeDialog by remember(initialOpenAudioDialog) { mutableStateOf(initialOpenAudioDialog) }
     val controlCenterMotion: VideoControlCenterMotion? = null
     val useMiuixNonGlassPresentation = isMiuixNonGlassEnabled()
     val panelSpec = rememberVideoSettingsPanelVisualSpec()
@@ -424,6 +443,10 @@ internal fun VideoSettingsPanel(
         .getLongPressSpeedLockEnabled(context)
         .collectAsStateWithLifecycle(initialValue = false
         )
+    val longPressSpeedLockFeedbackEnabled by com.android.purebilibili.core.store.SettingsManager
+        .getLongPressSpeedLockFeedbackEnabled(context)
+        .collectAsStateWithLifecycle(initialValue = true
+        )
     val twoFingerVerticalSpeedEnabled by com.android.purebilibili.core.store.SettingsManager
         .getTwoFingerVerticalSpeedEnabled(context)
         .collectAsStateWithLifecycle(initialValue = false
@@ -458,87 +481,41 @@ internal fun VideoSettingsPanel(
     val gestureTapIcon = rememberAppGestureTapIcon()
     val settingsIcon = rememberAppSettingsIcon()
 
-    if (showPlayerVolumeDialog && onPlayerVolumeChange != null) {
-        var draftVolume by remember { mutableFloatStateOf(playerVolume.coerceIn(1f, 3f)) }
-        var draftPreset by remember { mutableStateOf(audioEffectPreset) }
-        AlertDialog(
-            onDismissRequest = { showPlayerVolumeDialog = false },
-            title = { Text("播放器音量与音效") },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    if (!spatialAudioBadge.isNullOrBlank()) {
-                        AppSurface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                        ) {
-                            Text(
-                                text = spatialAudioBadge,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            )
-                        }
-                    }
-                    Text("音量增益 ${(draftVolume * 100).toInt()}%")
-                    Slider(draftVolume, { draftVolume = it }, valueRange = 1f..3f, steps = 39)
-                    if (onAudioEffectPresetChange != null) {
-                        Text(
-                            text = "硬件音效（DynamicsProcessing）",
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                        com.android.purebilibili.core.player.audio.PlayerAudioEffectPreset.entries.forEach { preset ->
-                            val selected = draftPreset == preset
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(
-                                        if (selected) MaterialTheme.colorScheme.primaryContainer
-                                        else Color.Transparent
-                                    )
-                                    .clickable { draftPreset = preset }
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = preset.label,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                    )
-                                    Text(
-                                        text = preset.description,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                AppRadioButton(
-                                    selected = selected,
-                                    onClick = { draftPreset = preset },
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            dismissButton = { TextButton({ showPlayerVolumeDialog = false }) { Text("取消") } },
-            confirmButton = {
-                TextButton({
-                    onPlayerVolumeChange(draftVolume)
-                    onAudioEffectPresetChange?.invoke(draftPreset)
-                    showPlayerVolumeDialog = false
-                }) { Text("确认") }
-            },
+    val canOpenAudioDialog = onPlayerVolumeChange != null ||
+        onAudioEffectPresetChange != null ||
+        onMonoAudioEnabledChange != null ||
+        onBluetoothSafeGainEnabledChange != null ||
+        onBluetoothDisconnectRewindEnabledChange != null ||
+        onBluetoothMediaButtonBehaviorChange != null ||
+        onAudioSyncOffsetMsChange != null
+
+    if (showPlayerVolumeDialog && canOpenAudioDialog) key(audioOutputIdentity) {
+        PlayerAudioBluetoothDialog(
+            playerVolume = playerVolume,
+            onPlayerVolumeChange = onPlayerVolumeChange,
+            audioEffectPreset = audioEffectPreset,
+            onAudioEffectPresetChange = onAudioEffectPresetChange,
+            spatialAudioBadge = spatialAudioBadge,
+            audioOutputBadge = audioOutputBadge,
+            monoAudioEnabled = monoAudioEnabled,
+            onMonoAudioEnabledChange = onMonoAudioEnabledChange,
+            bluetoothSafeGainEnabled = bluetoothSafeGainEnabled,
+            onBluetoothSafeGainEnabledChange = onBluetoothSafeGainEnabledChange,
+            bluetoothDisconnectRewindEnabled = bluetoothDisconnectRewindEnabled,
+            onBluetoothDisconnectRewindEnabledChange = onBluetoothDisconnectRewindEnabledChange,
+            bluetoothHeadphoneHiResPolicyEnabled = bluetoothHeadphoneHiResPolicyEnabled,
+            onBluetoothHeadphoneHiResPolicyEnabledChange = onBluetoothHeadphoneHiResPolicyEnabledChange,
+            bluetoothMediaButtonBehavior = bluetoothMediaButtonBehavior,
+            onBluetoothMediaButtonBehaviorChange = onBluetoothMediaButtonBehaviorChange,
+            audioSyncOffsetMs = audioSyncOffsetMs,
+            onAudioSyncOffsetMsChange = onAudioSyncOffsetMsChange,
+            onDismiss = { showPlayerVolumeDialog = false },
+            audioEffectUnavailableReason = playerVolumeUnavailableReason,
         )
     }
     PlayerNativeSettingsHost(
         onDismiss = onDismiss,
+        allowUserDismiss = { page != "editMenu" || editorExitGuard.allowDismiss(onDismiss) },
         isFullscreen = isFullscreen,
         playerBounds = playerBounds,
     ) {
@@ -607,18 +584,24 @@ internal fun VideoSettingsPanel(
                         resolveAnime4KSettingsSubtitle(anime4kEnabled, anime4kAvailable, anime4kBypassReason),
                     ) { page = "enhancement" }
                 }
-                if (onPlayerVolumeChange != null) {
+                if (canOpenAudioDialog) {
                     val audioSummary = buildList {
-                        add("${(playerVolume * 100).toInt()}%")
+                        if (onPlayerVolumeChange != null) {
+                            add("${(playerVolume * 100).toInt()}%")
+                        }
                         if (onAudioEffectPresetChange != null &&
                             audioEffectPreset != com.android.purebilibili.core.player.audio.PlayerAudioEffectPreset.OFF
                         ) {
                             add(audioEffectPreset.label)
                         }
+                        if (monoAudioEnabled) {
+                            add("单耳")
+                        }
+                        com.android.purebilibili.core.player.audio.formatBluetoothAvSyncBadge(audioSyncOffsetMs)?.let(::add)
                         if (!spatialAudioBadge.isNullOrBlank()) {
                             add(spatialAudioBadge)
                         }
-                    }.joinToString(" · ")
+                    }.joinToString(" · ").ifBlank { audioOutputBadge ?: "音频设置" }
                     put(VOLUME) {
                         PlayerSettingsRow(VOLUME.title, audioSummary) { showPlayerVolumeDialog = true }
                     }
@@ -713,7 +696,7 @@ internal fun VideoSettingsPanel(
         val fullscreenMainListState = rememberLazyListState()
         val playbackSettingsListState = rememberLazyListState()
         val settingsListState = rememberLazyListState()
-        if (page == "editMenu" && menuConfiguration != null) {
+        if (page == "editMenu") {
             PlayerMenuEditor(
                 configuration = menuConfiguration,
                 defaultEntries = fullscreenMoreMenuEntries,
@@ -721,6 +704,7 @@ internal fun VideoSettingsPanel(
                 onBack = { page = "main" },
                 onSave = { PlayerMenuStore.FULLSCREEN.save(context, it) },
                 onSaved = { page = "main" },
+                exitGuard = editorExitGuard,
                 modifier = menuModifier,
                 topShortcutEntries = fullscreenTopShortcutEntries,
                 bottomControlOptions = fullscreenBottomControlOptions,
@@ -729,7 +713,8 @@ internal fun VideoSettingsPanel(
             return@PlayerNativeSettingsHost
         }
         val visibleEntries = if (customizeFullscreenMoreMenu) {
-            menuConfiguration.visibleEntries(fullscreenMoreMenuEntries, mainRows.keys)
+            (menuConfiguration ?: PlayerMenuConfiguration())
+                .visibleEntries(fullscreenMoreMenuEntries, mainRows.keys, bottomControlOverflowEntries)
                 .filterNot { it == topShortcutOnBar }
         } else emptyList()
         val playbackSettingsEntries = visibleEntries.filter { it in fullscreenPlaybackSettingsEntries }
@@ -747,7 +732,7 @@ internal fun VideoSettingsPanel(
                     item(key = "edit_menu") {
                         PlayerSettingsRow(
                             PLAYER_MENU_EDITOR_TITLE,
-                            onClick = if (menuConfiguration != null) ({ page = "editMenu" }) else null,
+                            onClick = { page = "editMenu" },
                         )
                     }
                     val firstPlaybackSetting = playbackSettingsEntries.firstOrNull()
@@ -795,7 +780,9 @@ internal fun VideoSettingsPanel(
                     }
                     val submenuTitle = when (page) { "quality" -> "选择画质"; "audio" -> "选择音质"; "codec" -> "首选编码格式"; "cdn", "cdnAdvanced" -> "CDN 设置"; "transform" -> "画面变换"; "abLoop" -> "A-B 区间循环"; "enhancement" -> "画质增强"; "gestureGuide" -> "手势说明与开关"; "actionCounts" -> FullscreenActionCountSettings.TITLE; "topBarItems" -> com.android.purebilibili.core.store.FullscreenTopBarSettings.TITLE; else -> null }
                     submenuTitle?.let { title ->
-                        Box(Modifier.fillMaxWidth().height(45.dp), contentAlignment = Alignment.Center) { Text(title, fontSize = 14.sp) }
+                        Box(Modifier.fillMaxWidth().height(45.dp), contentAlignment = Alignment.Center) {
+                            AppText(title, style = com.android.purebilibili.core.ui.appSectionLabelTextStyle())
+                        }
                     }
                     when (page) {
                         "gestureGuide" -> {
@@ -810,7 +797,7 @@ internal fun VideoSettingsPanel(
                             AppText(
                                 text = "快捷开关",
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                                style = MaterialTheme.typography.labelLarge,
+                                style = com.android.purebilibili.core.ui.appSectionLabelTextStyle(),
                                 color = AppContentColors.secondaryText(),
                             )
                             VideoSettingsSwitchRow(
@@ -853,7 +840,7 @@ internal fun VideoSettingsPanel(
                             AppText(
                                 text = "手势速查",
                                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp),
-                                style = MaterialTheme.typography.labelLarge,
+                                style = com.android.purebilibili.core.ui.appSectionLabelTextStyle(),
                                 color = AppContentColors.secondaryText(),
                             )
                             val gestureCheatSheet = remember {
@@ -862,7 +849,7 @@ internal fun VideoSettingsPanel(
                                     "左侧上下滑动" to "调节当前画面亮度",
                                     "右侧上下滑动" to "调节媒体播放音量",
                                     "长按画面" to "触发临时倍速，松手即恢复原速",
-                                    "双指缩放 / 调速" to "全屏缩放画面，或双指调节倍速",
+                                    "双指缩放 / 调速" to "捏合缩放，放大后双指拖动画面，未放大时双指滑动调速",
                                     "底边上滑" to "全屏下展开更多推荐与待播队列",
                                 )
                             }
@@ -1535,11 +1522,27 @@ internal fun VideoSettingsPanel(
             }
 
             groups.item {
+                VideoSettingsSwitchRow(
+                    icon = gestureTapIcon,
+                    title = "倍速锁定与解锁气泡",
+                    subtitle = "锁定或解除倍速锁定时显示底部提示气泡",
+                    checked = longPressSpeedLockFeedbackEnabled,
+                    onCheckedChange = { checked ->
+                        scope.launch {
+                            com.android.purebilibili.core.store.SettingsManager
+                                .setLongPressSpeedLockFeedbackEnabled(context, checked)
+                        }
+                    }
+                )
+                SettingsDivider()
+            }
+
+            groups.item {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     VideoSettingsSwitchRow(
                         icon = flipVerticalIcon,
                         title = "双指上下滑动调倍速",
-                        subtitle = "仅全屏生效，开启一项时会关闭另一项",
+                        subtitle = "全屏未放大时生效，开启后关闭双指左右调速",
                         checked = twoFingerVerticalSpeedEnabled,
                         onCheckedChange = { checked ->
                             scope.launch {
@@ -1552,7 +1555,7 @@ internal fun VideoSettingsPanel(
                     VideoSettingsSwitchRow(
                         icon = flipHorizontalIcon,
                         title = "双指左右滑动调倍速",
-                        subtitle = "仅全屏生效，开启一项时会关闭另一项",
+                        subtitle = "全屏未放大时生效，开启后关闭双指上下调速",
                         checked = twoFingerHorizontalSpeedEnabled,
                         onCheckedChange = { checked ->
                             scope.launch {

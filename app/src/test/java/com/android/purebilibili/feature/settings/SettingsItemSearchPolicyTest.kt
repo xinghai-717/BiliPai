@@ -9,7 +9,6 @@ class SettingsItemSearchPolicyTest {
     @Test
     fun animationKeywordsLeadToSpecificSettings() {
         val entries = mapOf(
-            "蓝雪女仆" to "animation.maid_lottie_animation_enabled",
             "渐进模糊" to "animation.progressive_top_blur_enabled",
             "顶栏磨砂" to "animation.header_blur_enabled",
             "容器形变" to "animation.app_navigation_settings.settings_container_morph_enabled",
@@ -95,11 +94,25 @@ class SettingsItemSearchPolicyTest {
 
     @Test
     fun renamedTechnicalAndChineseTermsRemainSearchable() {
+        assertEquals("playback.super_island_media_share_enabled", resolveSettingsSearchResults("小米超级岛拖拽分享").first().settingId)
+        assertEquals("animation.external_drag_share_enabled", resolveSettingsSearchResults("跨应用全局拖拽分享").first().settingId)
         assertEquals("playback.image_preview3d_page_enabled", resolveSettingsSearchResults("图片立体翻页3D").first().settingId)
         assertTrue(resolveSettingsSearchResults("SHA-256").isNotEmpty())
         assertTrue(resolveSettingsSearchResults("sha256").isNotEmpty())
         assertTrue(resolveSettingsSearchResults("CDN").isNotEmpty())
         assertTrue(resolveSettingsSearchResults("zimu").isNotEmpty())
+    }
+
+    @Test
+    fun `header display and foreground notification search reach their setting rows`() {
+        val header = resolveSettingsSearchResults("首页顶栏显示").first()
+        assertEquals("appearance.is_header_collapse_enabled", header.settingId)
+        assertEquals(SettingsSearchTarget.BOTTOM_BAR, header.target)
+        assertEquals(header.settingId, resolveSettingsSearchResults("顶栏滚动时收起").first().settingId)
+
+        val foregroundToast = resolveSettingsSearchResults("前台新消息弹窗提示").first()
+        assertEquals("notification.foreground_toast_enabled", foregroundToast.settingId)
+        assertEquals(SettingsSearchTarget.MESSAGE_NOTIFICATION, foregroundToast.target)
     }
 
     @Test

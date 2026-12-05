@@ -619,7 +619,8 @@ internal fun resolveSpaceInitialSeedFromAggregate(
     val mainTabs = resolveSpaceMainTabs(data.tab2)
     val contributionTabs = ensureSpaceContributionTabsForAvailableContent(
         tabs = resolveSpaceContributionTabs(data.tab2),
-        hasArticles = (data.article?.count ?: 0) > 0 || data.article?.item.orEmpty().isNotEmpty()
+        hasArticles = (data.article?.count ?: 0) > 0 || data.article?.item.orEmpty().isNotEmpty(),
+        hasVideos = (data.archive?.count ?: 0) > 0 || data.archive?.item.orEmpty().isNotEmpty(),
     )
     val defaultSelection = resolveSpaceAggregateDefaultSelection(
         defaultTab = data.defaultTab,
@@ -892,6 +893,7 @@ private fun mapSpaceAggregateVideoItem(item: SpaceAggregateArchiveItem): SpaceVi
         pic = item.cover,
         play = item.play,
         comment = item.reply,
+        danmaku = item.danmaku,
         length = resolveSpaceAggregateVideoLength(item),
         created = item.ctime,
         author = item.author,

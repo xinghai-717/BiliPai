@@ -84,7 +84,7 @@ internal fun VideoEngagementUiState.authoritativeSnapshot(): VideoEngagementAuth
     ))
 }
 
-enum class VideoMaidAction { DISLIKE, SHARE, COIN }
+enum class VideoActionIndicator { DISLIKE, SHARE, COIN }
 
 data class VideoEngagementUiState(
     val subject: VideoSubjectSnapshot? = null,
@@ -112,8 +112,8 @@ data class VideoEngagementUiState(
     val likeBurstVisible: Boolean = false,
     // 每次成功点赞自增；overlay 以此为 key 重挂动画，连续点赞也能重播
     val likeBurstId: Long = 0L,
-    val maidAction: VideoMaidAction? = null,
-    val maidActionId: Long = 0L,
+    val actionIndicator: VideoActionIndicator? = null,
+    val actionIndicatorId: Long = 0L,
     val tripleCelebrationVisible: Boolean = false,
     val tripleCelebrationId: Long = 0L,
     val tripleCelebrationFinished: Boolean = false
@@ -287,7 +287,7 @@ class VideoEngagementViewModel(
         _uiState.value = VideoEngagementUiState(
             subject = subject,
             likeBurstId = previous.likeBurstId,
-            maidActionId = previous.maidActionId,
+            actionIndicatorId = previous.actionIndicatorId,
             isLoggedIn = seed.isLoggedIn,
             isVip = seed.isVip,
             isFollowing = seed.isFollowing,
@@ -581,7 +581,7 @@ class VideoEngagementViewModel(
                                 likeCount = (current.likeCount + if (liked == current.isLiked) 0 else if (liked) 1 else -1)
                                     .coerceAtLeast(0),
                                 likeBurstVisible = liked,
-                                maidAction = null,
+                                actionIndicator = null,
                                 likeBurstId = if (liked) current.likeBurstId + 1 else current.likeBurstId
                             )
                         }
@@ -625,8 +625,8 @@ class VideoEngagementViewModel(
                             if (!isCurrent(state, session)) current else current.copy(
                                 isDisliked = disliked,
                                 likeBurstVisible = false,
-                                maidAction = if (disliked) VideoMaidAction.DISLIKE else null,
-                                maidActionId = if (disliked) current.maidActionId + 1 else current.maidActionId,
+                                actionIndicator = if (disliked) VideoActionIndicator.DISLIKE else null,
+                                actionIndicatorId = if (disliked) current.actionIndicatorId + 1 else current.actionIndicatorId,
                                 isLiked = if (disliked) false else current.isLiked,
                                 likeCount = if (disliked && current.isLiked) (current.likeCount - 1).coerceAtLeast(0)
                                     else current.likeCount,
@@ -642,35 +642,44 @@ class VideoEngagementViewModel(
         }
     }
 
-    fun toggleFavorite() {
+    fun toggleFavorite() = toggleFavorite(onSaved = null)
+
+    internal fun quickSaveFavorite(onSaved: (VideoSubjectSnapshot, Any) -> Unit) =
+        toggleFavorite(onSaved = onSaved)
+
+    private fun toggleFavorite(onSaved: ((VideoSubjectSnapshot, Any) -> Unit)?) {
         val state = _uiState.value
         val subject = state.subject ?: return
         val session = interactionSession()
         launchMutation {
             likeToggleMutex.withLock {
                 if (!isCurrent(state, session)) return@withLock
-            actions.toggleFavorite(subject.aid, _uiState.value.isFavorited, subject.bvid)
-                .onSuccess { favorited ->
-                    if (!isCurrent(state, session)) return@onSuccess
-                    locallyModifiedFields = locallyModifiedFields + VideoEngagementField.FAVORITE
-                    _uiState.update { current ->
-                        if (isCurrent(state, session)) {
-                            current.copy(
-                                isFavorited = favorited,
-                                favoriteCount = (
-                                    current.favoriteCount +
-                                        if (favorited == current.isFavorited) 0 else if (favorited) 1 else -1
-                                    ).coerceAtLeast(0)
-                            )
-                        } else current
+                actions.toggleFavorite(subject.aid, _uiState.value.isFavorited, subject.bvid)
+                    .onSuccess { favorited ->
+                        if (!isCurrent(state, session)) return@onSuccess
+                        locallyModifiedFields = locallyModifiedFields + VideoEngagementField.FAVORITE
+                        _uiState.update { current ->
+                            if (isCurrent(state, session)) {
+                                current.copy(
+                                    isFavorited = favorited,
+                                    favoriteCount = (
+                                        current.favoriteCount +
+                                            if (favorited == current.isFavorited) 0 else if (favorited) 1 else -1
+                                        ).coerceAtLeast(0)
+                                )
+                            } else current
+                        }
+                        _events.send(VideoEngagementEvent.InvalidateFavoriteFolders)
+                        if (favorited && onSaved != null) {
+                            onSaved(subject, state.accountSession)
+                        } else {
+                            emitMessage(if (favorited) "已收藏" else "已取消收藏")
+                        }
                     }
-                    _events.send(VideoEngagementEvent.InvalidateFavoriteFolders)
-                    emitMessage(if (favorited) "已收藏" else "已取消收藏")
-                }
-                .onFailure {
-                    it.rethrowCancellation()
-                    if (isCurrent(state, session)) emitMessage(it.message ?: "收藏操作失败")
-                }
+                    .onFailure {
+                        it.rethrowCancellation()
+                        if (isCurrent(state, session)) emitMessage(it.message ?: "收藏操作失败")
+                    }
             }
         }
     }
@@ -727,8 +736,8 @@ class VideoEngagementViewModel(
                             coinCount = minOf(current.coinCount + count, current.coinLimit),
                             totalCoinCount = (current.totalCoinCount + count).coerceAtLeast(0),
                             likeBurstVisible = false,
-                            maidAction = VideoMaidAction.COIN,
-                            maidActionId = current.maidActionId + 1,
+                            actionIndicator = VideoActionIndicator.COIN,
+                            actionIndicatorId = current.actionIndicatorId + 1,
                             isLiked = current.isLiked || alsoLike,
                             likeStatusKnown = current.likeStatusKnown || alsoLike,
                             likeCount = current.likeCount + if (alsoLike && current.likeStatusKnown && !current.isLiked) 1 else 0,
@@ -824,7 +833,7 @@ class VideoEngagementViewModel(
                                     if (visual.isFavorited == current.isFavorited) 0 else if (visual.isFavorited) 1 else -1
                                 ).coerceAtLeast(0),
                             tripleCelebrationVisible = result.allSuccess,
-                            maidAction = null,
+                            actionIndicator = null,
                             likeBurstVisible = false,
                             tripleCelebrationId = celebrationId,
                             tripleCelebrationFinished = false
@@ -892,15 +901,15 @@ class VideoEngagementViewModel(
         _uiState.update {
             if (it.subject?.bvid != bvid) it else it.copy(
                 likeBurstVisible = false,
-                maidAction = VideoMaidAction.SHARE,
-                maidActionId = it.maidActionId + 1
+                actionIndicator = VideoActionIndicator.SHARE,
+                actionIndicatorId = it.actionIndicatorId + 1
             )
         }
     }
 
-    fun dismissMaidAction(expectedId: Long) {
+    fun dismissActionIndicator(expectedId: Long) {
         _uiState.update {
-            if (it.maidActionId == expectedId) it.copy(maidAction = null) else it
+            if (it.actionIndicatorId == expectedId) it.copy(actionIndicator = null) else it
         }
     }
 

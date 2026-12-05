@@ -1,5 +1,7 @@
 package com.android.purebilibili.feature.search
 
+import com.android.purebilibili.app.rememberStatusBarLazyListState
+
 import com.android.purebilibili.core.ui.AppContentColors
 import com.android.purebilibili.core.ui.components.AppHorizontalDivider
 import com.android.purebilibili.core.ui.components.AppIcon
@@ -32,12 +34,14 @@ import com.android.purebilibili.core.ui.skeleton.TrendingListSkeleton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import com.android.purebilibili.core.ui.ImmersiveAppScaffold as AppScaffold
+import com.android.purebilibili.core.util.responsiveContentWidth
 import com.android.purebilibili.core.ui.AppTopBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -59,6 +63,9 @@ fun SearchTrendingScreen(
     viewModel: SearchTrendingViewModel = viewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val keywordKeys = remember(state.items) {
+        com.android.purebilibili.feature.list.resolveCommonListRenderKeys(state.items.map { it.keyword })
+    }
     val pullRefreshState = rememberPullToRefreshState()
 
     AppScaffold(
@@ -121,13 +128,14 @@ fun SearchTrendingScreen(
                     .fillMaxSize()
             ) {
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
+                    state = rememberStatusBarLazyListState(),
+                    modifier = Modifier.fillMaxSize().responsiveContentWidth(),
                     contentPadding = PaddingValues(top = paddingValues.calculateTopPadding(), bottom = paddingValues.calculateBottomPadding() + 24.dp)
                 ) {
-                    item {
+                    item(key = "trending_header", contentType = "trending_header") {
                         SearchTrendingHero()
                     }
-                    itemsIndexed(state.items, key = { index, item -> "${index}_${item.keyword}" }) { index, item ->
+                    itemsIndexed(state.items, key = { index, _ -> "keyword_${keywordKeys[index]}" }, contentType = { _, _ -> "trending_keyword" }) { index, item ->
                         SearchTrendingRow(
                             index = index,
                             item = item,

@@ -18,6 +18,30 @@ import kotlinx.coroutines.flow.map
 
 
 internal val bottomBarItemLabelsPreferencesKey = stringPreferencesKey("bottom_bar_item_labels")
+internal val phoneDockPlacementPreferencesKey = stringPreferencesKey("phone_dock_placement")
+internal val sidebarPlacementPreferencesKey = stringPreferencesKey("tablet_sidebar_placement")
+internal val startupBottomTabIdPreferencesKey = stringPreferencesKey("startup_bottom_tab_id")
+
+enum class PhoneDockPlacement(val value: String, val label: String) {
+    Horizontal("horizontal", "底部横栏"),
+    Left("left", "左侧竖栏"),
+    Right("right", "右侧竖栏");
+
+    companion object {
+        fun fromValue(value: String?): PhoneDockPlacement =
+            entries.firstOrNull { it.value == value } ?: Horizontal
+    }
+}
+
+enum class SidebarPlacement(val value: String, val label: String) {
+    Left("left", "左侧"),
+    Right("right", "右侧");
+
+    companion object {
+        fun fromValue(value: String?): SidebarPlacement =
+            entries.firstOrNull { it.value == value } ?: Left
+    }
+}
 internal val liquidIndicatorWobblePreferencesKey = booleanPreferencesKey("liquid_indicator_wobble_enabled")
 internal val liquidIndicatorDynamicLengthPreferencesKey = booleanPreferencesKey("liquid_indicator_dynamic_length_enabled")
 internal val miuixPredictiveBackMaxProgressPercentPreferencesKey =
@@ -69,6 +93,35 @@ internal fun parseBottomBarItemLabels(raw: String): Map<String, String> {
 }
 
 object NavigationSettingsStore {
+    private val returnHomeFromVideoChainKey = booleanPreferencesKey("return_home_from_video_chain")
+
+    fun getReturnHomeFromVideoChain(context: Context): Flow<Boolean> = context.settingsDataStore.data
+        .map { it[returnHomeFromVideoChainKey] ?: false }
+        .distinctUntilChanged()
+
+    suspend fun setReturnHomeFromVideoChain(context: Context, enabled: Boolean) {
+        context.settingsDataStore.edit { it[returnHomeFromVideoChainKey] = enabled }
+    }
+
+    suspend fun setPhoneDockPlacement(context: Context, placement: PhoneDockPlacement) {
+        context.settingsDataStore.edit { it[phoneDockPlacementPreferencesKey] = placement.value }
+    }
+
+    suspend fun setSidebarPlacement(context: Context, placement: SidebarPlacement) {
+        context.settingsDataStore.edit { it[sidebarPlacementPreferencesKey] = placement.value }
+    }
+
+    suspend fun setStartupBottomTabId(context: Context, tabId: String) {
+        val normalized = normalizeBottomBarLabelItemId(tabId)
+        context.settingsDataStore.edit { preferences ->
+            if (normalized.isBlank()) {
+                preferences.remove(startupBottomTabIdPreferencesKey)
+            } else {
+                preferences[startupBottomTabIdPreferencesKey] = normalized
+            }
+        }
+    }
+
     private val keyVideoCompanionEnabled = booleanPreferencesKey("video_companion_enabled")
     private val keyVideoCompanionSplitFraction = floatPreferencesKey("video_companion_split_fraction")
 

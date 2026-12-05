@@ -15,6 +15,7 @@ internal object StartupRecovery {
     private const val PENDING = "pending"
     private const val ATTEMPT_AT = "attempt_at"
     private const val RECOVERY = "recovery"
+    private const val USER_LEFT = "user_left"
     private val buildKey: String
         get() = "${BuildConfig.VERSION_CODE}/${BuildConfig.BUILD_TYPE}/${BuildConfig.BUILD_COMMIT_SHA}"
 
@@ -30,6 +31,7 @@ internal object StartupRecovery {
         val decision = resolveStartupRecovery(
             previousAttempts = prefs.getInt(ATTEMPTS, 0),
             previousAttemptPending = prefs.getBoolean(PENDING, false),
+            previousUserLeft = prefs.getBoolean(USER_LEFT, false),
             recoveryLatched = prefs.getBoolean(RECOVERY, false),
             sameBuild = prefs.getString(BUILD, null) == buildKey,
             previousAttemptAt = prefs.getLong(ATTEMPT_AT, 0),
@@ -43,9 +45,23 @@ internal object StartupRecovery {
             .putInt(ATTEMPTS, if (decision.recover) decision.failedAttempts else decision.failedAttempts + 1)
             .putBoolean(PENDING, !decision.recover)
             .putBoolean(RECOVERY, decision.recover)
+            .putBoolean(USER_LEFT, false)
             .putLong(ATTEMPT_AT, now)
             .commit()
         Logger.recordStartupStage(if (decision.recover) "recovery_entered" else "application_start")
+    }
+
+    /**
+     * 用户主动离开(Home/最近任务/划掉)。必须同步落盘：划掉后台会直接 force-stop，
+     * 进程来不及走 onStop，只能靠这里留下"这次不是启动失败"的证据。
+     */
+    fun markUserLeave(context: Context) {
+        if (isRecoveryMode) return
+        runCatching {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putBoolean(USER_LEFT, true)
+                .commit()
+        }
     }
 
     fun prepareRetry(context: Context) {

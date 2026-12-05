@@ -1,5 +1,6 @@
 package com.android.purebilibili.feature.video.screen
 
+import com.android.purebilibili.core.store.TabletCommentPanelWidthPreset
 import com.android.purebilibili.core.store.TabletSecondaryDefaultTab
 import com.android.purebilibili.data.model.response.Dimension
 import com.android.purebilibili.data.model.response.Page
@@ -121,6 +122,41 @@ class LargeScreenVideoLayoutPolicyTest {
         assertTrue(metrics.sidePaneWidthDp in 280f..425f)
         assertEquals(1280f - metrics.sidePaneWidthDp, metrics.playerWidthDp, 0.5f)
         assertEquals(metrics.playerWidthDp / (16f / 9f), metrics.playerHeightDp, 1f)
+    }
+
+    @Test
+    fun commentWidthPresetsResizeLandscapeSidePaneAndPlayer() {
+        val metrics = TabletCommentPanelWidthPreset.entries.map { preset ->
+            resolveLargeScreenVideoMetrics(
+                windowWidthDp = 1280f,
+                windowHeightDp = 800f,
+                isVerticalVideo = false,
+                commentWidthPreset = preset,
+            )
+        }
+        assertTrue(metrics.zipWithNext().all { (narrower, wider) ->
+            narrower.sidePaneWidthDp < wider.sidePaneWidthDp
+        })
+        metrics.forEach {
+            assertEquals(LargeScreenVideoLayoutMode.Landscape, it.mode)
+            assertEquals(1280f, it.sidePaneWidthDp + it.playerWidthDp, 0.01f)
+            assertEquals(it.playerWidthDp / LARGE_SCREEN_VIDEO_ASPECT_16_9, it.playerHeightDp, 0.01f)
+        }
+    }
+
+    @Test
+    fun widerCommentPaneKeepsFullHeightVerticalPlayerBetweenSidePanes() {
+        val standard = resolveLargeScreenVideoMetrics(1280f, 800f, true, enableVerticalExpand = true)
+        val wide = resolveLargeScreenVideoMetrics(
+            1280f, 800f, true,
+            enableVerticalExpand = true,
+            commentWidthPreset = TabletCommentPanelWidthPreset.ULTRA_WIDE,
+        )
+        assertEquals(LargeScreenVideoLayoutMode.VerticalThreePane, wide.mode)
+        assertEquals(standard.playerWidthDp, wide.playerWidthDp)
+        assertEquals(standard.playerHeightDp, wide.playerHeightDp)
+        assertTrue(wide.sidePaneWidthDp > standard.sidePaneWidthDp)
+        assertTrue(1280f - wide.playerWidthDp - wide.sidePaneWidthDp >= LARGE_SCREEN_VIDEO_MIN_SIDE_PANE_DP)
     }
 
     @Test
@@ -341,6 +377,73 @@ class LargeScreenVideoLayoutPolicyTest {
                 windowHeightDp = 1200f,
                 mode = LargeScreenVideoLayoutMode.Split,
             )
+        )
+    }
+
+    @Test
+    fun supportingInfoIsSurfacedInLandscapeAndThreePaneLeftColumns() {
+        assertTrue(resolveShowSupportingInfoInIntro(LargeScreenVideoLayoutMode.Landscape))
+        assertTrue(resolveShowSupportingInfoInIntro(LargeScreenVideoLayoutMode.VerticalThreePane))
+        assertFalse(resolveShowSupportingInfoInIntro(LargeScreenVideoLayoutMode.AlmostSquare))
+        assertFalse(resolveShowSupportingInfoInIntro(LargeScreenVideoLayoutMode.Split))
+        assertFalse(resolveShowSupportingInfoInIntro(LargeScreenVideoLayoutMode.Phone))
+    }
+
+    @Test
+    fun introSecondaryStreamComplementsRightPaneWithoutDuplication() {
+        // 右栏默认展示相关推荐时，左栏补充热门评论精选
+        assertEquals(
+            LargeScreenIntroSecondaryStream.HotComments,
+            resolveLargeScreenIntroSecondaryStream(
+                showSupportingInfo = true,
+                showRelatedInIntro = false,
+                useThreePaneLayout = false,
+                relatedTabFirstInSecondary = true,
+                detailRelatedVisible = true,
+            ),
+        )
+        // 右栏默认展示评论时，左栏补充推荐视频预览
+        assertEquals(
+            LargeScreenIntroSecondaryStream.RelatedPreview,
+            resolveLargeScreenIntroSecondaryStream(
+                showSupportingInfo = true,
+                showRelatedInIntro = false,
+                useThreePaneLayout = false,
+                relatedTabFirstInSecondary = false,
+                detailRelatedVisible = true,
+            ),
+        )
+        // 隐藏相关推荐时不再左栏补推荐
+        assertEquals(
+            LargeScreenIntroSecondaryStream.None,
+            resolveLargeScreenIntroSecondaryStream(
+                showSupportingInfo = true,
+                showRelatedInIntro = false,
+                useThreePaneLayout = false,
+                relatedTabFirstInSecondary = false,
+                detailRelatedVisible = false,
+            ),
+        )
+        // 三栏布局 / 近似方形（已自带推荐）不重复展示
+        assertEquals(
+            LargeScreenIntroSecondaryStream.None,
+            resolveLargeScreenIntroSecondaryStream(
+                showSupportingInfo = true,
+                showRelatedInIntro = false,
+                useThreePaneLayout = true,
+                relatedTabFirstInSecondary = true,
+                detailRelatedVisible = true,
+            ),
+        )
+        assertEquals(
+            LargeScreenIntroSecondaryStream.None,
+            resolveLargeScreenIntroSecondaryStream(
+                showSupportingInfo = true,
+                showRelatedInIntro = true,
+                useThreePaneLayout = false,
+                relatedTabFirstInSecondary = false,
+                detailRelatedVisible = true,
+            ),
         )
     }
 }

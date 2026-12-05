@@ -135,20 +135,47 @@ class AppTopLevelNavigationPolicyTest {
 
     @Test
     fun systemBackFromRetainedBottomTab_returnsToHomeBeforeFinishingActivity() {
+        val visibleItems = listOf(BottomNavItem.FAVORITE, BottomNavItem.HOME, BottomNavItem.HISTORY)
+        val rootBottomItem = visibleItems[resolveBottomBarBackTargetPage(visibleItems)]
+        assertEquals(BottomNavItem.HOME, rootBottomItem)
         assertEquals(
-            AppSystemBackAction.RETURN_TO_HOME_TAB,
+            AppSystemBackAction.RETURN_TO_ROOT_TAB,
             resolveAppSystemBackAction(
                 isAtMainHostRoot = true,
                 currentBottomItem = BottomNavItem.FAVORITE,
-                homeItem = BottomNavItem.HOME
+                rootBottomItem = rootBottomItem,
             )
         )
+    }
+
+    @Test
+    fun systemBackWhenHomeIsHidden_returnsToFirstConfiguredTabThenReleasesSystemBack() {
+        val visibleItems = resolveVisibleBottomBarItems(listOf("HISTORY", "DYNAMIC", "FAVORITE"))
+        val rootBottomItem = visibleItems[resolveBottomBarBackTargetPage(visibleItems)]
+        assertEquals(BottomNavItem.HISTORY, rootBottomItem)
+
         assertEquals(
-            AppSystemBackAction.RETURN_TO_HOME_TAB,
+            AppSystemBackAction.RETURN_TO_ROOT_TAB,
             resolveAppSystemBackAction(
                 isAtMainHostRoot = true,
+                currentBottomItem = BottomNavItem.FAVORITE,
+                rootBottomItem = rootBottomItem,
+            )
+        )
+        val backAtFirstTab = resolveAppSystemBackAction(
+            isAtMainHostRoot = true,
+            currentBottomItem = BottomNavItem.HISTORY,
+            rootBottomItem = rootBottomItem,
+        )
+        assertEquals(AppSystemBackAction.FINISH_ACTIVITY, backAtFirstTab)
+        assertFalse(shouldInterceptSystemBackForAppAction(backAtFirstTab))
+
+        assertEquals(
+            AppSystemBackAction.NAVIGATE_UP,
+            resolveAppSystemBackAction(
+                isAtMainHostRoot = false,
                 currentBottomItem = BottomNavItem.HISTORY,
-                homeItem = BottomNavItem.HOME
+                rootBottomItem = rootBottomItem,
             )
         )
     }
@@ -157,7 +184,7 @@ class AppTopLevelNavigationPolicyTest {
     fun appBackHandlerInterceptsOnlyAppOwnedBackActions() {
         assertTrue(
             shouldInterceptSystemBackForAppAction(
-                action = AppSystemBackAction.RETURN_TO_HOME_TAB
+                action = AppSystemBackAction.RETURN_TO_ROOT_TAB
             )
         )
         assertFalse(
@@ -197,7 +224,7 @@ class AppTopLevelNavigationPolicyTest {
             resolveAppSystemBackAction(
                 isAtMainHostRoot = false,
                 currentBottomItem = BottomNavItem.HOME,
-                homeItem = BottomNavItem.HOME
+                rootBottomItem = BottomNavItem.HOME
             )
         )
         assertEquals(
@@ -205,7 +232,7 @@ class AppTopLevelNavigationPolicyTest {
             resolveAppSystemBackAction(
                 isAtMainHostRoot = true,
                 currentBottomItem = BottomNavItem.HOME,
-                homeItem = BottomNavItem.HOME
+                rootBottomItem = BottomNavItem.HOME
             )
         )
     }
@@ -296,6 +323,62 @@ class AppTopLevelNavigationPolicyTest {
                 recoveredBottomRoute = ScreenRoutes.History.route,
                 windowInitialRoute = ScreenRoutes.Profile.route,
                 visibleItems = visibleItems
+            )
+        )
+    }
+
+    @Test
+    fun bottomBarInitialPage_usesStartupBottomRouteOnColdStartAndFallsBackWhenHidden() {
+        val visibleItems = listOf(
+            BottomNavItem.HOME,
+            BottomNavItem.DYNAMIC,
+            BottomNavItem.HISTORY,
+            BottomNavItem.PROFILE
+        )
+
+        assertEquals(
+            ScreenRoutes.Dynamic.route,
+            resolveStartupBottomTabRoute(BottomNavItem.DYNAMIC.name)
+        )
+        assertEquals(null, resolveStartupBottomTabRoute(""))
+        assertEquals(null, resolveStartupBottomTabRoute("UNKNOWN_TAB"))
+
+        // 冷启动时生效：优先级低于 recoveredBottomRoute 与 windowInitialRoute
+        assertEquals(
+            1,
+            resolveBottomBarInitialPage(
+                recoveredBottomRoute = null,
+                windowInitialRoute = null,
+                visibleItems = visibleItems,
+                startupBottomRoute = ScreenRoutes.Dynamic.route
+            )
+        )
+        assertEquals(
+            3,
+            resolveBottomBarInitialPage(
+                recoveredBottomRoute = null,
+                windowInitialRoute = ScreenRoutes.Profile.route,
+                visibleItems = visibleItems,
+                startupBottomRoute = ScreenRoutes.Dynamic.route
+            )
+        )
+        assertEquals(
+            2,
+            resolveBottomBarInitialPage(
+                recoveredBottomRoute = ScreenRoutes.History.route,
+                windowInitialRoute = null,
+                visibleItems = visibleItems,
+                startupBottomRoute = ScreenRoutes.Dynamic.route
+            )
+        )
+        // 所选启动页若已被隐藏，回退到底栏首位
+        assertEquals(
+            0,
+            resolveBottomBarInitialPage(
+                recoveredBottomRoute = null,
+                windowInitialRoute = null,
+                visibleItems = visibleItems,
+                startupBottomRoute = ScreenRoutes.Favorite.route
             )
         )
     }
@@ -895,6 +978,26 @@ class AppTopLevelNavigationPolicyTest {
         assertTrue(shouldPreserveProfileStackForShortcut(ScreenRoutes.Inbox.route))
         assertTrue(shouldPreserveProfileStackForShortcut(ScreenRoutes.Following.route))
         assertTrue(shouldPreserveProfileStackForShortcut(ScreenRoutes.Following.createRoute(123L)))
+    }
+
+    @Test
+    fun homeForegroundRefreshRequiresTheHomeWindowEvenWhenHomeIsAtTheTopOfItsStack() {
+        assertFalse(
+            shouldAllowHomeForegroundRefreshForRoute(
+                topKey = BiliPaiNavKey.MainHost,
+                selectedItem = BottomNavItem.HOME,
+                feedPaneVisible = true,
+                officialVideoChildActive = true,
+            )
+        )
+        assertTrue(
+            shouldAllowHomeForegroundRefreshForRoute(
+                topKey = BiliPaiNavKey.MainHost,
+                selectedItem = BottomNavItem.HOME,
+                feedPaneVisible = true,
+                officialVideoChildActive = false,
+            )
+        )
     }
 
     @Test

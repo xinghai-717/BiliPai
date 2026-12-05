@@ -1,5 +1,6 @@
 package com.android.purebilibili.feature.dynamic
 
+import com.android.purebilibili.app.StatusBarScrollableContent
 import com.android.purebilibili.feature.video.ui.components.commentThreadNavigationBlur
 import com.android.purebilibili.core.util.animateScrollToTop
 
@@ -10,13 +11,7 @@ import com.android.purebilibili.core.ui.ContainerLevel
 import com.android.purebilibili.core.ui.AppSpacingTokens
 
 import android.net.Uri
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -107,16 +102,17 @@ import com.android.purebilibili.feature.dynamic.components.dynamicInlineCommentI
 import com.android.purebilibili.feature.dynamic.components.RepostDialog
 import com.android.purebilibili.feature.dynamic.components.shareDynamicLink
 import com.android.purebilibili.feature.settings.rememberSettingsNavigationConfiguration
+import com.android.purebilibili.feature.video.ui.components.CommentDockVisibility
+import com.android.purebilibili.feature.video.ui.components.rememberCommentDockBackdrop
+import com.android.purebilibili.feature.video.ui.components.rememberCommentDockVisibilityState
 import com.android.purebilibili.feature.video.ui.components.CommentFraudFeedbackHost
 import com.android.purebilibili.feature.video.ui.components.rememberCommentBarScrollVisible
 import com.android.purebilibili.feature.video.ui.components.replyMenuCallbacks
-import com.android.purebilibili.feature.video.ui.components.resolveBottomInputBarContentBottomPadding
 import com.android.purebilibili.feature.video.ui.components.shouldUseFloatingLiquidBottomInputBar
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import com.android.purebilibili.core.ui.blur.rememberChromeBackdropSource
 import com.android.purebilibili.core.ui.wallpaper.sharedGlobalWallpaperBackground
 
 internal fun resolveDynamicDetailBottomBarColor(
@@ -129,28 +125,29 @@ internal fun resolveDynamicDetailBottomBarColor(
 
 @Composable
 private fun DynamicDetailCommentDock(
-    visible: Boolean,
+    visibilityState: MutableTransitionState<Boolean>,
     floating: Boolean,
+    autoHideOnScroll: Boolean,
+    compact: Boolean?,
     modifier: Modifier = Modifier,
-    content: @Composable (Modifier) -> Unit,
+    content: @Composable (Modifier, (() -> Float)?, Boolean, Boolean) -> Unit,
 ) {
-    val animateDock = !com.android.purebilibili.core.ui.LocalSystemReduceMotion.current &&
-        com.android.purebilibili.core.ui.LocalComponentMotionEnabled.current
-    AnimatedVisibility(
-        visible = visible,
+    CommentDockVisibility(
+        visibilityState = visibilityState,
+        glassEnabled = floating,
+        mergeOnExit = autoHideOnScroll,
         modifier = modifier.fillMaxWidth().imePadding(),
-        enter = if (animateDock) slideInVertically(initialOffsetY = { it }) + fadeIn() else EnterTransition.None,
-        exit = if (animateDock) slideOutVertically(targetOffsetY = { it }) + fadeOut() else ExitTransition.None,
-    ) {
+        compact = compact,
+    ) { barMotion, mergeProgress, interactionsEnabled, actionsEnabled ->
         if (floating) {
             Box(
-                modifier = Modifier
+                modifier = barMotion
                     .fillMaxWidth()
                     .padding(horizontal = AppSpacingTokens.ExtraLarge)
                     .padding(bottom = AppSpacingTokens.Medium),
                 contentAlignment = Alignment.Center,
             ) {
-                content(Modifier.widthIn(max = 360.dp).fillMaxWidth())
+                content(Modifier.widthIn(max = 360.dp).fillMaxWidth(), mergeProgress, interactionsEnabled, actionsEnabled)
             }
         } else {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -167,7 +164,7 @@ private fun DynamicDetailCommentDock(
                             .padding(horizontal = AppSpacingTokens.Large, vertical = AppSpacingTokens.Medium),
                         contentAlignment = Alignment.Center,
                     ) {
-                        content(Modifier.widthIn(max = 420.dp).fillMaxWidth())
+                        content(Modifier.widthIn(max = 420.dp).fillMaxWidth(), null, true, true)
                     }
                 }
             }
@@ -227,21 +224,8 @@ fun DynamicDetailScreen(
     )
     val context = LocalContext.current
     val homeSettings by SettingsManager.getHomeSettings(context)
-        .collectAsStateWithLifecycle(initialValue = HomeSettings())
+        .collectAsStateWithLifecycle(initialValue = remember { SettingsManager.getInitialHomeSettings() })
     val floatingCommentComposer = shouldUseFloatingLiquidBottomInputBar(homeSettings.commentBarGlassEnabled)
-    // Only scrolling content captures this backdrop. The comment controls remain sibling
-    // overlays, matching video detail and preventing a RenderNode backdrop cycle.
-    // Record a complete viewport, including its background. Capturing only the transparent
-    // LazyColumn leaves sparse glyph/image bounds as filter input; edge-clamped sampling
-    // can then stretch those bounds into rectangular bands inside the glass.
-    // The composer stays outside this source to prevent sampling itself.
-    val detailCommentSource = if (floatingCommentComposer) rememberChromeBackdropSource() else null
-    val detailCommentBackdrop = detailCommentSource?.backdrop
-    val detailCommentSourceModifier = if (detailCommentSource != null) {
-        detailCommentSource.modifier.sharedGlobalWallpaperBackground(MaterialTheme.colorScheme.background)
-    } else {
-        Modifier
-    }
     val gifImageLoader = context.imageLoader
     val defaultDetailImageLayout by SettingsManager.getDynamicDetailImageLayout(context)
         .collectAsStateWithLifecycle(
@@ -299,9 +283,12 @@ fun DynamicDetailScreen(
     val dynamicAdaptiveInfo = com.android.purebilibili.core.util.LocalAppWindowAdaptiveInfo.current
     val useSplitLayout = LocalWindowSizeClass.current.shouldUseSplitLayout || dynamicAdaptiveInfo.shouldAvoidHinge
     val activeCommentListState = if (useSplitLayout) commentListState else detailListState
-    val commentBarVisible = rememberCommentBarScrollVisible(
-        autoHideOnScroll = rememberSettingsNavigationConfiguration().bottomBarVisibilityMode ==
-            SettingsManager.BottomBarVisibilityMode.SCROLL_HIDE,
+    val bottomBarMode = rememberSettingsNavigationConfiguration().bottomBarVisibilityMode
+    val autoHideCommentBar = bottomBarMode == SettingsManager.BottomBarVisibilityMode.SCROLL_HIDE
+    val compactCommentBar = floatingCommentComposer && homeSettings.linkedDockMergeOnScrollEnabled &&
+        bottomBarMode == SettingsManager.BottomBarVisibilityMode.ALWAYS_VISIBLE
+    val commentBarExpanded = rememberCommentBarScrollVisible(
+        autoHideOnScroll = autoHideCommentBar || compactCommentBar,
         scrollSourceKey = activeCommentListState,
         scrollPositionProvider = {
             activeCommentListState.firstVisibleItemIndex to activeCommentListState.firstVisibleItemScrollOffset
@@ -309,18 +296,23 @@ fun DynamicDetailScreen(
     )
     val detailScrollScope = rememberCoroutineScope()
     val snackbarHostState = remember { androidx.compose.material3.SnackbarHostState() }
+    val bulletinController = com.android.purebilibili.core.ui.components.LocalAppBulletinController.current
     val showFeedback: (String) -> Unit = { feedbackMessage ->
         if (feedbackMessage.isNotBlank()) {
-            detailScrollScope.launch {
-                snackbarHostState.currentSnackbarData?.dismiss()
-                snackbarHostState.showSnackbar(
-                    message = feedbackMessage,
-                    duration = androidx.compose.material3.SnackbarDuration.Short,
-                )
+            if (bulletinController != null) {
+                bulletinController.show(message = feedbackMessage)
+            } else {
+                detailScrollScope.launch {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    snackbarHostState.showSnackbar(
+                        message = feedbackMessage,
+                        duration = androidx.compose.material3.SnackbarDuration.Short,
+                    )
+                }
             }
         }
     }
-    LaunchedEffect(detailViewModel, snackbarHostState) {
+    LaunchedEffect(detailViewModel, snackbarHostState, bulletinController) {
         detailViewModel.favoriteFeedback.collect { showFeedback(it) }
     }
     var showImagePreview by remember { mutableStateOf(false) }
@@ -328,6 +320,11 @@ fun DynamicDetailScreen(
     var previewInitialIndex by remember { mutableIntStateOf(0) }
     var previewSourceRect by remember { mutableStateOf<ImagePreviewSourceAnchor?>(null) }
     var previewTextContent by remember { mutableStateOf<ImagePreviewTextContent?>(null) }
+    StatusBarScrollableContent(
+        activeCommentListState,
+        enabled = !subReplyState.visible && !showImagePreview && showRepostDialog == null &&
+            pendingReport == null && editingAction == null && pendingMessageShare == null && reactionItem == null,
+    )
     LaunchedEffect(commentsRefreshError) {
         commentsRefreshError?.let { message ->
             showFeedback(message)
@@ -349,7 +346,9 @@ fun DynamicDetailScreen(
             alpha = if (uiState is DynamicDetailUiState.Loading) 1f else contentRevealAlpha.value
         },
         snackbarHost = {
-            com.android.purebilibili.core.ui.components.AppSnackbarHost(hostState = snackbarHostState)
+            if (bulletinController == null) {
+                com.android.purebilibili.core.ui.components.AppSnackbarHost(hostState = snackbarHostState)
+            }
         },
         blurContentReady = uiState !is DynamicDetailUiState.Loading,
         topBar = {
@@ -693,15 +692,27 @@ fun DynamicDetailScreen(
                 val isOpusFavorite = if (!state.isPreview && opusId != null) {
                     state.item.modules.module_stat?.favorite?.takeUnless { it.hidden }?.status
                 } else null
+                val commentDockVisibility = rememberCommentDockVisibilityState(
+                    visible = !autoHideCommentBar || commentBarExpanded,
+                )
+                // Record the scrolling viewport with its background. The dock samples it from a sibling layer.
+                val detailCommentSource = if (floatingCommentComposer) {
+                    rememberCommentDockBackdrop(commentDockVisibility)
+                } else null
+                val detailCommentSourceModifier = if (detailCommentSource != null) {
+                    detailCommentSource.modifier.sharedGlobalWallpaperBackground(MaterialTheme.colorScheme.background)
+                } else Modifier
                 val commentComposer: @Composable (Modifier) -> Unit = { modifier ->
                     DynamicDetailCommentDock(
                         modifier = modifier,
-                        visible = commentBarVisible,
+                        visibilityState = commentDockVisibility,
                         floating = floatingCommentComposer,
-                    ) { contentModifier ->
+                        autoHideOnScroll = autoHideCommentBar,
+                        compact = if (compactCommentBar) !commentBarExpanded else null,
+                    ) { contentModifier, mergeProgress, interactionsEnabled, actionsEnabled ->
                         DynamicDetailCommentBar(
                             liquidGlassEnabled = floatingCommentComposer,
-                            backdrop = detailCommentBackdrop,
+                            backdrop = detailCommentSource?.backdrop,
                             isLiked = dynamicLiked,
                             repostEnabled = dynamicStats?.forward?.forbidden != true,
                             onComment = interactionViewModel::openCommentComposer,
@@ -713,14 +724,14 @@ fun DynamicDetailScreen(
                             onFavorite = { opusId?.let(detailViewModel::toggleFavorite) },
                             isScrollInProgressProvider = { activeCommentListState.isScrollInProgress },
                             modifier = contentModifier,
+                            mergeProgress = mergeProgress,
+                            mergeTowardStart = compactCommentBar,
+                            interactionsEnabled = interactionsEnabled,
+                            actionsEnabled = actionsEnabled,
                         )
                     }
                 }
-                val commentContentBottomPadding = resolveBottomInputBarContentBottomPadding(
-                    showBar = true,
-                    floatingLiquidGlass = floatingCommentComposer,
-                    showActionButtonsFallback = false,
-                )
+                val commentContentBottomPadding = if (floatingCommentComposer) 112.dp else 96.dp
 
                 Box(
                     modifier = Modifier

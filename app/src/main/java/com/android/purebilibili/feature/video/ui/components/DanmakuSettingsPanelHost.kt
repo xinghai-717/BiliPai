@@ -41,10 +41,12 @@ internal fun DanmakuSettingsPanelHost(
     source: com.android.purebilibili.core.ui.components.AppGlassMenuSource? =
         com.android.purebilibili.core.ui.components.LocalAppGlassMenuSource.current,
     uiStyle: AppUiStyle = AppUiStyle.MATERIAL3,
-    blurContainerOnly: Boolean = false,
+    allowUserDismiss: () -> Boolean = { true },
     content: @Composable (requestDismiss: () -> Unit) -> Unit,
 ) {
     val config = LocalAppThemeConfig.current
+    val useNativeControls = uiStyle == AppUiStyle.MIUIX
+    val blurContainerOnly = isFullscreen && layoutPolicy.anchor == DanmakuSettingsPanelAnchor.End
     val useBlurredNativePanel = blurContainerOnly && config.popupGlassEnabled &&
         android.os.Build.VERSION.SDK_INT >= 33
     if (!blurContainerOnly && com.android.purebilibili.core.ui.components.AppGlassMenu(
@@ -61,9 +63,10 @@ internal fun DanmakuSettingsPanelHost(
             maxHeight = layoutPolicy.maxHeightDp.dp,
             modifier = modifier,
             interactiveContent = true,
+            allowUserDismiss = allowUserDismiss,
         ) {
             CompositionLocalProvider(LocalPlayerGlassSettingsSurface provides true) {
-                PlayerNativeMenuTheme(uiStyle) { content(onDismiss) }
+                PlayerNativeMenuTheme(uiStyle, useNativeControls = useNativeControls) { content(onDismiss) }
             }
         }) return
     val offset = remember { mutableFloatStateOf(1f) }
@@ -85,8 +88,12 @@ internal fun DanmakuSettingsPanelHost(
     }
     val dismiss: () -> Unit = {
         if (!closing) {
-            closing = true
-            settle(1f)
+            if (allowUserDismiss()) {
+                closing = true
+                settle(1f)
+            } else {
+                settle(0f)
+            }
         }
     }
     LaunchedEffect(Unit) { settle(0f) }
@@ -144,12 +151,12 @@ internal fun DanmakuSettingsPanelHost(
             LocalDanmakuPanelBlurBackdrop provides backdrop,
             LocalPlayerGlassSettingsSurface provides false,
         ) {
-            PlayerNativeMenuTheme(uiStyle) {
+            PlayerNativeMenuTheme(uiStyle, useNativeControls = useNativeControls) {
                 panel(modifier.zIndex(1f).semantics { paneTitle = "弹幕设置" })
             }
         }
     } else {
-        PlayerNativeMenuTheme(uiStyle) {
+        PlayerNativeMenuTheme(uiStyle, useNativeControls = useNativeControls) {
             Dialog(
                 onDismissRequest = dismiss,
                 properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false),

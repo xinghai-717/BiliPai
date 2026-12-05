@@ -1,5 +1,6 @@
 package com.android.purebilibili.feature.video.screen
 
+import com.android.purebilibili.core.ui.components.rememberContentImageDimFilter
 import com.android.purebilibili.core.ui.AppContentColors
 
 import androidx.compose.foundation.background
@@ -22,6 +23,7 @@ import com.android.purebilibili.core.ui.AdaptiveLoadingIndicator
 import com.android.purebilibili.core.ui.AppShapes
 import com.android.purebilibili.core.ui.ContainerLevel
 import com.android.purebilibili.core.ui.components.AppText
+import com.android.purebilibili.core.util.FormatUtils
 import com.android.purebilibili.feature.space.SpaceUiState
 import com.android.purebilibili.feature.space.SpaceViewModel
 
@@ -59,7 +61,8 @@ internal fun TabletOwnerUploadsPane(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     coil3.compose.AsyncImage(
-                        model = com.android.purebilibili.core.util.FormatUtils.fixImageUrl(video.pic),
+                        colorFilter = rememberContentImageDimFilter(),
+                        model = FormatUtils.fixImageUrl(video.pic),
                         contentDescription = video.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -76,7 +79,12 @@ internal fun TabletOwnerUploadsPane(
                         )
                         Spacer(Modifier.height(4.dp))
                         AppText(
-                            text = "${com.android.purebilibili.core.util.FormatUtils.formatStat(video.play.toLong())}播放 · ${video.comment}评论",
+                            text = buildString {
+                                append("${FormatUtils.formatStat(video.play.toLong())}播放")
+                                video.danmaku?.let { count ->
+                                    append(" · ${FormatUtils.formatStat(count.toLong())}弹幕")
+                                }
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = AppContentColors.secondaryText()
                         )

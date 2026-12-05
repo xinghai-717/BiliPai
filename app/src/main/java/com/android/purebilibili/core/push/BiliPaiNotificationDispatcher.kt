@@ -1,5 +1,6 @@
 package com.android.purebilibili.core.push
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -18,6 +19,7 @@ import com.android.purebilibili.app.CUSTOM_PUSH_MESSAGE_CHANNEL_ID
 import com.android.purebilibili.app.CUSTOM_PUSH_TEST_CHANNEL_ID
 import com.android.purebilibili.app.CUSTOM_PUSH_VIDEO_CHANNEL_ID
 import com.android.purebilibili.app.resolveAppNotificationChannels
+import com.android.purebilibili.core.notification.resolveCurrentAppNotificationSmallIconRes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -62,15 +64,15 @@ object BiliPaiNotificationDispatcher {
         return channel == null || channel.importance != NotificationManager.IMPORTANCE_NONE
     }
 
-    suspend fun dispatch(context: Context, payload: PushPayload): Boolean {
+    suspend fun dispatch(context: Context, payload: PushPayload, fetchImages: Boolean = true): Boolean {
         val appContext = context.applicationContext
         ensureChannels(appContext)
         if (!canPost(appContext, payload.type.channelId)) return false
 
-        val coverBitmap = payload.cover?.let { url ->
+        val coverBitmap = payload.cover?.takeIf { fetchImages }?.let { url ->
             fetchBoundedBitmap(url, COVER_MAX_DIMENSION_PX)
         }
-        val avatarBitmap = payload.avatar?.let { url ->
+        val avatarBitmap = payload.avatar?.takeIf { fetchImages }?.let { url ->
             fetchBoundedBitmap(url, AVATAR_MAX_DIMENSION_PX)
         }
 
@@ -86,8 +88,9 @@ object BiliPaiNotificationDispatcher {
             else -> NotificationCompat.CATEGORY_SOCIAL
         }
 
+        val smallIconRes = resolveCurrentAppNotificationSmallIconRes(appContext)
         val builder = NotificationCompat.Builder(appContext, payload.type.channelId)
-            .setSmallIcon(R.drawable.ic_notification)
+            .setSmallIcon(smallIconRes)
             .setContentTitle(payload.title)
             .setContentText(payload.body)
             .setAutoCancel(true)
@@ -122,6 +125,36 @@ object BiliPaiNotificationDispatcher {
             true
         } catch (_: SecurityException) {
             false
+        }
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    internal suspend fun enrichPostedNotification(context: Context, tag: String, cover: String?, avatar: String?) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val original = manager.activeNotifications.firstOrNull { it.tag == tag } ?: return
+        val coverBitmap = cover?.let { fetchBoundedBitmap(it, COVER_MAX_DIMENSION_PX) }
+        val avatarBitmap = avatar?.let { fetchBoundedBitmap(it, AVATAR_MAX_DIMENSION_PX) }
+        if (coverBitmap == null && avatarBitmap == null) return
+
+        // 图片下载期间通知可能已被点开、清除或替换。
+        val active = manager.activeNotifications.firstOrNull {
+            it.tag == tag && it.id == original.id && it.postTime == original.postTime
+        } ?: return
+        if (!canPost(context, active.notification.channelId)) return
+        val builder = Notification.Builder.recoverBuilder(context, active.notification).setOnlyAlertOnce(true)
+        if (avatarBitmap != null) builder.setLargeIcon(avatarBitmap)
+        if (coverBitmap != null) {
+            builder.setStyle(
+                Notification.BigPictureStyle()
+                    .bigPicture(coverBitmap)
+                    .setBigContentTitle(active.notification.extras.getCharSequence(Notification.EXTRA_TITLE))
+                    .setSummaryText(active.notification.extras.getCharSequence(Notification.EXTRA_TEXT)),
+            )
+        }
+        try {
+            manager.notify(tag, active.id, builder.build())
+        } catch (_: SecurityException) {
+            // 用户可能在检查之后撤回通知权限。
         }
     }
 

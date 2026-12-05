@@ -3,6 +3,7 @@ package com.android.purebilibili.core.network
 
 import android.content.Context
 import com.android.purebilibili.core.network.policy.isHdSignedHomeFeedRequest
+import com.android.purebilibili.core.network.policy.isPhoneSignedHomeFeedRequest
 import com.android.purebilibili.core.network.policy.shouldEnableTrustAllCertificates
 import com.android.purebilibili.core.store.TokenManager
 import com.android.purebilibili.core.store.AccountSessionStore
@@ -319,7 +320,9 @@ interface BilibiliApi {
         @Query("max") max: Long? = null,            //  游标: 上一页最后一条的 oid
         @Query("view_at") viewAt: Long? = null,     //  游标: 上一页最后一条的 view_at
         @Query("business") business: String? = null, //  null=省略该参数
-        @Query("type") type: String? = null         //  all/archive/live/article；null=省略
+        @Query("type") type: String? = null,        //  all/archive/live/article；null=省略
+        @retrofit2.http.Tag session: AccountCookieSession? = null,
+        @retrofit2.http.Header("Cache-Control") cacheControl: String? = null,
     ): HistoryResponse
 
     @GET("x/web-interface/history/search")
@@ -582,7 +585,11 @@ interface BilibiliApi {
     
     //  移动端推荐流 API (需要 access_token + appkey 签名)
     @GET("https://app.bilibili.com/x/v2/feed/index")
-    suspend fun getMobileFeed(@QueryMap params: Map<String, String>, @retrofit2.http.Tag accountSession: AccountCookieSession? = null): MobileFeedResponse
+    suspend fun getMobileFeed(
+        @QueryMap params: Map<String, String>,
+        @retrofit2.http.Tag accountSession: AccountCookieSession? = null,
+        @Header(FORCE_COOKIE_HEADER) cookie: String? = null,
+    ): MobileFeedResponse
 
     // 保留签名使用的百分号编码，避免 Retrofit 二次编码。
     @GET("https://app.bilibili.com/x/v2/feed/index")
@@ -806,16 +813,12 @@ interface BilibiliApi {
     ): SimpleApiResponse
 
 
-    //  [新增] 直播间点赞 (点亮/点赞上报)
+    // 直播间点赞使用签名后的表单参数。
     @retrofit2.http.FormUrlEncoded
-    @retrofit2.http.POST("https://api.live.bilibili.com/xlive/web-ucenter/v1/like/like_report_v3")
+    @retrofit2.http.POST("https://api.live.bilibili.com/xlive/app-ucenter/v1/like_info_v3/like/likeReportV3")
     suspend fun clickLikeLiveRoom(
-        @retrofit2.http.Field("click_time") clickTime: Int = 1, // 点击次数
-        @retrofit2.http.Field("room_id") roomId: Long,
-        @retrofit2.http.Field("uid") uid: Long,        // 当前用户 UID
-        @retrofit2.http.Field("anchor_id") anchorId: Long, // 主播 UID
-        @retrofit2.http.Field("csrf") csrf: String,
-        @retrofit2.http.Field("csrf_token") csrfToken: String
+        @FieldMap signedParams: @JvmSuppressWildcards Map<String, String>,
+        @retrofit2.http.Tag accountSession: AccountCookieSession,
     ): SimpleApiResponse
 
     //  进房上报（登录态，写入直播观看历史；对齐 PiliPlus roomEntryAction）
@@ -946,7 +949,8 @@ interface BilibiliApi {
 
     @GET("https://api.live.bilibili.com/xlive/lottery-interface/v1/lottery/getLotteryInfoWeb")
     suspend fun getLiveLotteryInfo(
-        @Query("roomid") roomId: Long
+        @Query("roomid") roomId: Long,
+        @retrofit2.http.Tag accountSession: AccountCookieSession,
     ): ResponseBody
 
     @GET("https://api.live.bilibili.com/xlive/app-room/v1/dm/interaction/votePanel")
@@ -985,7 +989,10 @@ interface BilibiliApi {
 
 
     @GET("x/player/wbi/playurl")
-    suspend fun getPlayUrl(@QueryMap params: Map<String, String>): PlayUrlResponse
+    suspend fun getPlayUrl(
+        @QueryMap params: Map<String, String>,
+        @retrofit2.http.Tag transportTrace: PlaybackTransportTrace? = null,
+    ): PlayUrlResponse
     
     //  HTML5 降级方案 (无 Referer 鉴权，仅 MP4 格式)
     @GET("x/player/wbi/playurl")
@@ -1465,12 +1472,14 @@ interface BilibiliApi {
         @Query("pn") page: Int = 1
     ): com.android.purebilibili.data.model.response.RelationTagMembersResponse
 
+    @retrofit2.http.Headers("Cache-Control: no-cache, no-store")
     @GET("x/relation/tag")
     suspend fun getRelationTagFollowingUsers(
         @Query("tagid") tagId: Long,
         @Query("order_type") orderType: String = "",
         @Query("ps") pageSize: Int = 100,
-        @Query("pn") page: Int = 1
+        @Query("pn") page: Int = 1,
+        @retrofit2.http.Tag accountSession: AccountCookieSession? = null,
     ): com.android.purebilibili.data.model.response.RelationTagFollowingsResponse
     
     //  [新增] 查询视频是否已收藏
@@ -1591,7 +1600,8 @@ interface BilibiliApi {
         @Query("vmid") vmid: Long,        // 用户 mid
         @Query("pn") pn: Int = 1,         // 页码
         @Query("ps") ps: Int = 50,        // 每页数量（最大 50）
-        @Query("order_type") orderType: String = ""  // 按关注顺序
+        @Query("order_type") orderType: String = "", // 按关注顺序
+        @Header("Cache-Control") cacheControl: String? = null,
     ): FollowingsResponse
     
     // 对齐桌面 PiliPlus FanHttp.fans / Api.fans。
@@ -3682,6 +3692,10 @@ object NetworkModule {
                 val isHdFeedRequest = isHdSignedHomeFeedRequest(
                     url.host, url.encodedPath, url.queryParameter("mobi_app"),
                 )
+                // 手机 App 身份的推荐请求：与 HD 同一形态，只有 app-key 不一样。
+                val isPhoneFeedRequest = isPhoneSignedHomeFeedRequest(
+                    url.host, url.encodedPath, url.queryParameter("mobi_app"),
+                )
                 val usesHdUserAgent = androidHdLoginAppKeyHeader != null || isHdFeedRequest
                 val isSpaceAppRequest = url.host == "app.bilibili.com" &&
                     (url.encodedPath == "/x/v2/space" || url.encodedPath == "/x/v2/space/likearc")
@@ -3722,12 +3736,15 @@ object NetworkModule {
                         .header("app-key", "android64")
                         .header("x-bili-aurora-zone", "sh001")
                 }
-                if (isHdFeedRequest) {
+                if (isHdFeedRequest || isPhoneFeedRequest) {
                     val account = original.tag(AccountCookieSession::class.java)?.seed
                     val mid = account?.get("DedeUserID")
+                    // 与 PiliPlus 首页 App 请求一致：app-key 跟随身份，buvid 用 SPI 签发并已激活的值。
+                    val feedBuvid = TokenManager.buvid3Cache.orEmpty()
+                        .ifBlank { account?.get("buvid3").orEmpty() }
                     builder
-                        .header("app-key", "android64")
-                        .header("buvid", account?.get("buvid3") ?: TokenManager.buvid3Cache.orEmpty())
+                        .header("app-key", if (isHdFeedRequest) "android_hd" else "android64")
+                        .header("buvid", feedBuvid)
                         .header("fp_local", HOME_FEED_FP)
                         .header("fp_remote", HOME_FEED_FP)
                         .header("session_id", HOME_FEED_SESSION_ID)

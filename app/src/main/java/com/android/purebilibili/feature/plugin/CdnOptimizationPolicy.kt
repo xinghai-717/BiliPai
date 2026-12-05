@@ -1,7 +1,10 @@
 package com.android.purebilibili.feature.plugin
 
+import com.android.purebilibili.data.model.response.biliMediaResourcePath
+import com.android.purebilibili.data.model.response.isAkamaiCdnHost
 import com.android.purebilibili.core.player.dash.AdaptiveDashPlaybackSource
 import com.android.purebilibili.plugin.sdk.PlaybackCdnCandidate
+import com.android.purebilibili.plugin.sdk.PlaybackCdnCandidateSource
 
 import java.net.URI
 import java.security.MessageDigest
@@ -67,22 +70,21 @@ internal fun sortAuthorizedCdnCandidates(
     )
 }
 
+internal fun isRiskyPlaybackCdnCandidate(candidate: PlaybackCdnCandidate): Boolean =
+    isRiskyCdnUrl(candidate.videoUrl) || candidate.audioUrl?.let(::isRiskyCdnUrl) == true
+
 internal fun sortSafeSignedPlaybackCandidates(
     candidates: List<PlaybackCdnCandidate>,
     healthByHost: Map<String, CdnCandidateHealth>,
-    pinnedHost: String? = null
-): List<PlaybackCdnCandidate> {
-    val normalizedPin = pinnedHost?.lowercase()?.takeIf { it.isNotBlank() }
-    return candidates.sortedWith(
-        compareByDescending<PlaybackCdnCandidate> {
-            hostFromCdnUrl(it.videoUrl).equals(normalizedPin, ignoreCase = true)
-        }.thenBy {
-            isRiskyCdnUrl(it.videoUrl) || it.audioUrl?.let(::isRiskyCdnUrl) == true
-        }.thenByDescending {
-            scoreCdnCandidate(healthByHost[hostFromCdnUrl(it.videoUrl)])
+    measuredHost: String? = null,
+): List<PlaybackCdnCandidate> = candidates.sortedWith(
+    compareBy(::isRiskyPlaybackCdnCandidate)
+        .thenByDescending { scoreCdnCandidate(healthByHost[hostFromCdnUrl(it.videoUrl)]) }
+        .thenByDescending {
+            it.source == PlaybackCdnCandidateSource.ORIGINAL &&
+                !isRiskyPlaybackCdnCandidate(it) && hostFromCdnUrl(it.videoUrl).equals(measuredHost, ignoreCase = true)
         }
-    )
-}
+)
 
 internal fun buildPlaybackCdnCacheKeys(
     candidates: List<PlaybackCdnCandidate>,
@@ -140,18 +142,17 @@ internal fun rebindAdaptiveDashSourceForCdnSelection(
     }
 
     val targetVideoHost = hostFromCdnUrl(selectedVideoUrl).takeIf {
-        it.isNotBlank() &&
-            isHostPortableCdnUrl(selectedVideoUrl) &&
-            isHostPortableCdnUrl(originalVideoUrl) &&
-            !it.equals(hostFromCdnUrl(originalVideoUrl), ignoreCase = true)
+        it.isNotBlank() && it != hostFromCdnUrl(originalVideoUrl)
     }
+    val canRewriteVideoHost = isHostPortableCdnUrl(selectedVideoUrl) && isHostPortableCdnUrl(originalVideoUrl)
 
     val updatedVideoTracks = source.videoTracks.map { track ->
         val validUrl = track.getValidUrl()
         val rewrittenUrl = when {
             validUrl == originalVideoUrl -> selectedVideoUrl
-            targetVideoHost != null && isHostPortableCdnUrl(validUrl) ->
-                rewriteBilivideoHost(validUrl, targetVideoHost) ?: validUrl
+            targetVideoHost != null -> resolveSiblingCdnUrl(
+                validUrl, track.baseUrl, track.backupUrl.orEmpty(), targetVideoHost, canRewriteVideoHost,
+            )
             else -> validUrl
         }
         if (rewrittenUrl != validUrl && validUrl.isNotBlank()) {
@@ -178,21 +179,21 @@ internal fun rebindAdaptiveDashSourceForCdnSelection(
 
     val targetAudioHost = if (audioChanged) {
         hostFromCdnUrl(selectedAudioUrl!!).takeIf {
-            it.isNotBlank() &&
-                isHostPortableCdnUrl(selectedAudioUrl) &&
-                isHostPortableCdnUrl(originalAudioUrl!!) &&
-                !it.equals(hostFromCdnUrl(originalAudioUrl), ignoreCase = true)
+            it.isNotBlank() && it != hostFromCdnUrl(originalAudioUrl!!)
         }
     } else {
         null
     }
+    val canRewriteAudioHost = audioChanged &&
+        isHostPortableCdnUrl(selectedAudioUrl!!) && isHostPortableCdnUrl(originalAudioUrl!!)
 
     val updatedAudioTracks = source.audioTracks.map { track ->
         val validUrl = track.getValidUrl()
         val rewrittenUrl = when {
             audioChanged && validUrl == originalAudioUrl -> selectedAudioUrl!!
-            targetAudioHost != null && isHostPortableCdnUrl(validUrl) ->
-                rewriteBilivideoHost(validUrl, targetAudioHost) ?: validUrl
+            targetAudioHost != null -> resolveSiblingCdnUrl(
+                validUrl, track.baseUrl, track.backupUrl.orEmpty(), targetAudioHost, canRewriteAudioHost,
+            )
             else -> validUrl
         }
         if (rewrittenUrl != validUrl && validUrl.isNotBlank()) {
@@ -214,6 +215,25 @@ internal fun rebindAdaptiveDashSourceForCdnSelection(
     )
 }
 
+private fun resolveSiblingCdnUrl(
+    currentUrl: String,
+    baseUrl: String,
+    backups: List<String>,
+    host: String,
+    canRewriteHost: Boolean,
+): String {
+    if (hostFromCdnUrl(currentUrl) == host) return currentUrl
+    val nativeUrl = (sequenceOf(baseUrl) + backups.asSequence()).firstOrNull {
+        hostFromCdnUrl(it) == host && !isRiskyCdnUrl(it)
+    }
+    if (nativeUrl != null) return nativeUrl
+    return if (canRewriteHost && isHostPortableCdnUrl(currentUrl)) {
+        rewriteBilivideoHost(currentUrl, host) ?: currentUrl
+    } else {
+        currentUrl
+    }
+}
+
 /** 常规镜像也可能通过 os=mcdn 标记资源来源，只看域名会漏判。 */
 internal fun isRiskyCdnUrl(url: String): Boolean {
     val uri = runCatching { URI(url) }.getOrNull() ?: return true
@@ -222,10 +242,10 @@ internal fun isRiskyCdnUrl(url: String): Boolean {
         (uri.port != -1 && uri.port != 80 && uri.port != 443)
 }
 
-/** /upgcxcode 可跨 host 复用签名；/v1/resource 是 PCDN/BCache 专用路径。 */
+/** 支持换域名的普通 /upgcxcode 地址。 */
 internal fun isHostPortableCdnUrl(url: String): Boolean {
-    val path = runCatching { URI(url).rawPath.orEmpty() }.getOrDefault("")
-    return path.startsWith("/upgcxcode/") && !path.startsWith("/v1/resource/")
+    val uri = runCatching { URI(url) }.getOrNull() ?: return false
+    return uri.rawPath.orEmpty().startsWith("/upgcxcode/") && !isAkamaiCdnHost(uri.host.orEmpty())
 }
 
 internal fun isRiskyCdnHost(host: String): Boolean {
@@ -260,7 +280,7 @@ internal fun resolveCdnPrefetchSegmentCount(bufferedDurationMs: Long): Int {
  * is intentionally part of the key so video and audio paths can never share cache spans.
  */
 internal fun buildCdnTrackCacheKey(trackId: String, url: String): String {
-    val path = runCatching { URI(url).rawPath.orEmpty() }.getOrDefault("")
+    val path = biliMediaResourcePath(url) ?: url
     val digest = MessageDigest.getInstance("SHA-256")
         .digest((trackId + '\u0000' + path).toByteArray())
         .take(12)

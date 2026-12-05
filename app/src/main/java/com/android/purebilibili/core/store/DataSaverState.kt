@@ -16,7 +16,10 @@ internal class DataSaverState private constructor(context: Context) {
     private val connectivity = requireNotNull(context.getSystemService(ConnectivityManager::class.java))
     private val handler = Handler(Looper.getMainLooper())
     private var mode = SettingsManager.getDataSaverModeSync(context)
+    @Volatile
     private var defaultNetwork = connectivity.activeNetwork
+    val currentNetwork: Network?
+        get() = defaultNetwork
     @Volatile private var capabilities = connectivity.getNetworkCapabilities(defaultNetwork)
     private val cellular: Boolean
         get() = capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
@@ -24,6 +27,13 @@ internal class DataSaverState private constructor(context: Context) {
     /** 播放器创建只读取当前快照，不在入场组合中重复查询系统服务。 */
     val isOnWifi: Boolean
         get() = capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+
+    /** 仅在纯 Wi-Fi（非蜂窝）下成立的只读快照，避免主线程重复触发 ConnectivityManager Binder IPC。 */
+    val isOnWifiWithoutCellular: Boolean
+        get() = capabilities?.let {
+            it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                !it.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+        } == true
     private val activeState = mutableStateOf(resolveActive())
     val active: State<Boolean> = activeState
 

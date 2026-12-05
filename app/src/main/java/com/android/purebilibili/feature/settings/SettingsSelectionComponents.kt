@@ -15,12 +15,13 @@ import com.android.purebilibili.core.ui.components.AppSingleChoicePreference
 internal fun <T> SettingsSingleChoicePreference(
     title: String,
     options: List<AppSegmentOption<T>>,
-    selectedValue: T,
+    selectedValue: T?,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     enabled: Boolean = true,
     icon: ImageVector? = null,
     iconTint: Color = AppContentColors.accent(),
+    leadingContent: (@Composable () -> Unit)? = null,
     /** 可选的每项前导视觉，例如色彩风格的三色小样；各材质菜单共用前导内容槽。 */
     optionLeading: (@Composable (T) -> Unit)? = null,
     onSelectionChange: (T) -> Unit,
@@ -41,6 +42,7 @@ internal fun <T> SettingsSingleChoicePreference(
         subtitle = subtitle,
         enabled = enabled,
         iconTint = iconTint,
+        leadingContent = leadingContent,
         optionLeading = optionLeading,
     )
 }

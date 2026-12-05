@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -24,12 +25,12 @@ import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
 import com.android.purebilibili.core.ui.AppSurfaceTokens
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Dp
@@ -38,8 +39,6 @@ import androidx.compose.ui.util.fastCoerceIn
 import kotlin.math.abs
 import androidx.compose.ui.util.lerp
 import androidx.compose.ui.zIndex
-import com.android.purebilibili.core.ui.effect.FusedCapsulesShape
-import com.android.purebilibili.core.ui.effect.fusedCapsulesLens
 import com.android.purebilibili.feature.home.components.liquid.InnerShadow
 import com.android.purebilibili.feature.home.components.liquid.innerShadow
 import com.android.purebilibili.feature.home.components.liquid.lens
@@ -93,122 +92,6 @@ internal fun rememberBiliPaiGravityHighlight(
             )
         }
     }
-}
-
-/** 当 LinkedBottomDock 已绘制双胶囊融合玻璃外壳时，子胶囊跳过各自独立外壳避免双重模糊与接缝。 */
-internal val LocalLinkedDockFusedGlassActive = androidx.compose.runtime.staticCompositionLocalOf { false }
-
-/**
- * 液态玻璃专属：将底栏导航胶囊与相邻搜索圆钮融合为同一块连续液态玻璃外壳（SDF 凹颈桥接 + 连续折射 + 统一高光与阴影）。
- */
-@Composable
-internal fun Modifier.biliPaiFusedDockShell(
-    backdrop: Backdrop,
-    containerColor: Color,
-    leftWidthPx: Float,
-    leftHeightPx: Float,
-    leftCenterYPx: Float,
-    rightLeftPx: Float,
-    rightWidthPx: Float,
-    rightHeightPx: Float,
-    rightCenterYPx: Float,
-    fusionRadiusPx: Float,
-    liquidGlassTuning: LiquidGlassTuning = resolveLiquidGlassTuning(progress = 0.5f),
-    darkTheme: Boolean? = null,
-): Modifier {
-    val isDark = darkTheme ?: com.android.purebilibili.core.ui.isAppInDarkTheme()
-    val density = LocalDensity.current
-    val materialBlur = rememberMaterialBackdropBlur(liquidGlassTuning)
-    val samplingBackdrop = com.android.purebilibili.core.ui.blur.rememberContinuousBackdrop(backdrop)
-    val fusedShape = remember(
-        leftWidthPx, leftHeightPx, leftCenterYPx,
-        rightLeftPx, rightWidthPx, rightHeightPx, rightCenterYPx,
-        fusionRadiusPx,
-    ) {
-        FusedCapsulesShape(
-            leftWidthPx = leftWidthPx,
-            leftHeightPx = leftHeightPx,
-            leftCenterYPx = leftCenterYPx,
-            rightLeftPx = rightLeftPx,
-            rightWidthPx = rightWidthPx,
-            rightHeightPx = rightHeightPx,
-            rightCenterYPx = rightCenterYPx,
-            fusionRadiusPx = fusionRadiusPx,
-        )
-    }
-    val shapeBlock = remember(fusedShape) { { fusedShape } }
-    val surfaceColor = containerColor.copy(alpha = liquidGlassTuning.surfaceAlpha)
-    val readabilityScrimColor = if (isDark) Color.Black else Color.White
-    val scrimAlpha = liquidGlassTuning.contentReadabilityScrimAlpha
-    val distortionScale = liquidGlassTuning.contentDistortionScale.coerceIn(0f, 1.8f)
-    val blurRadiusPx = with(density) { liquidGlassTuning.backdropBlurRadius.dp.toPx() }
-    val refractionHeightPx = with(density) { (liquidGlassTuning.refractionHeight * distortionScale).dp.toPx() }
-    val refractionAmountPx = with(density) { (liquidGlassTuning.refractionAmount * distortionScale).dp.toPx() }
-    val smoothK = (fusionRadiusPx * 1.15f).coerceAtLeast(with(density) { 10.dp.toPx() })
-
-    return this
-        .dropShadow(
-            shape = fusedShape,
-            shadow = Shadow(
-                radius = 10.dp,
-                color = Color.Black,
-                alpha = if (isDark) 0.2f else 0.1f,
-            ),
-        )
-        .drawBackdrop(
-            backdrop = samplingBackdrop,
-            shape = shapeBlock,
-            effects = {
-                if (top.yukonga.miuix.kmp.material.isRuntimeShaderSupported() &&
-                    refractionHeightPx > 0f && refractionAmountPx > 0f
-                ) {
-                    padding = maxOf(padding, refractionAmountPx)
-                }
-                vibrancy(liquidGlassTuning.saturation)
-                materialBlur(blurRadiusPx)
-                fusedCapsulesLens(
-                    leftWidthPx = leftWidthPx,
-                    leftHeightPx = leftHeightPx,
-                    leftCenterYPx = leftCenterYPx,
-                    rightLeftPx = rightLeftPx,
-                    rightWidthPx = rightWidthPx,
-                    rightHeightPx = rightHeightPx,
-                    rightCenterYPx = rightCenterYPx,
-                    smoothK = smoothK,
-                    refractionHeight = refractionHeightPx,
-                    refractionAmount = refractionAmountPx,
-                    chromaticAberration = liquidGlassTuning.shellChromaticAberrationAmount,
-                )
-            },
-            onDrawFront = {
-                val rimOutline = fusedShape.createOutline(size, layoutDirection, this)
-                drawOutline(
-                    outline = rimOutline,
-                    brush = androidx.compose.ui.graphics.Brush.verticalGradient(
-                        colors = if (isDark) {
-                            listOf(
-                                Color.White.copy(alpha = 0.34f),
-                                Color.White.copy(alpha = 0.08f),
-                                Color.White.copy(alpha = 0.22f),
-                            )
-                        } else {
-                            listOf(
-                                Color.White.copy(alpha = 0.72f),
-                                Color.Black.copy(alpha = 0.08f),
-                                Color.White.copy(alpha = 0.45f),
-                            )
-                        }
-                    ),
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 0.9.dp.toPx()),
-                )
-            },
-            onDrawSurface = {
-                drawRect(surfaceColor)
-                if (scrimAlpha > 0f) {
-                    drawRect(readabilityScrimColor.copy(alpha = scrimAlpha))
-                }
-            },
-        )
 }
 
 /**
@@ -531,8 +414,7 @@ internal fun DrawScope.drawHomeIndicatorSurface(
 internal fun Modifier.floatingDockIndicatorOptics(
     backdrop: Backdrop,
     shape: Shape,
-    width: Dp,
-    height: Dp,
+    thickness: Dp,
     shellExtent: Dp,
     tuning: LiquidGlassTuning,
     darkTheme: Boolean,
@@ -547,7 +429,6 @@ internal fun Modifier.floatingDockIndicatorOptics(
     // 玻璃入口显式关闭缝隙遮罩；共享默认值保留原生调用行为。
     gapOnlyDispersion: Boolean = true,
 ): Modifier {
-    val thickness = if (vertical) width.value else height.value
     val latestProgress = androidx.compose.runtime.rememberUpdatedState(progressProvider)
     val latestScaleX = androidx.compose.runtime.rememberUpdatedState(scaleXProvider)
     val latestScaleY = androidx.compose.runtime.rememberUpdatedState(scaleYProvider)
@@ -558,7 +439,7 @@ internal fun Modifier.floatingDockIndicatorOptics(
     val effects = remember(thickness, tuning, shellExtent, vertical, gapOnlyDispersion) {
         val block: BackdropEffectScope.() -> Unit = {
             homeIndicatorLens(
-                restHeightDp = thickness,
+                restHeightDp = thickness.value,
                 progress = latestProgress.value(),
                 tuning = tuning,
                 shellHeightDp = shellExtent.value,
@@ -590,7 +471,7 @@ internal fun Modifier.floatingDockIndicatorOptics(
         block
     }
     val shadowBlock = remember(thickness) {
-        val opticalScale = homeIndicatorOpticalScale(thickness)
+        val opticalScale = homeIndicatorOpticalScale(thickness.value)
         val block: () -> InnerShadow? = {
             val progress = latestProgress.value()
             if (progress <= 0.001f) null else InnerShadow(
@@ -618,64 +499,68 @@ internal fun Modifier.floatingDockIndicatorOptics(
  */
 @Composable
 internal fun BoxScope.BiliPaiFloatingDockIndicator(
-    visible: Boolean,
-    translationXPx: Float,
-    panelOffsetPx: Float,
-    width: Dp,
+    translationXPxProvider: () -> Float,
+    panelOffsetPxProvider: () -> Float,
+    widthProvider: () -> Dp,
     height: Dp,
     dockHeight: Dp = height * 64f / 56f,
     gapOnlyDispersion: Boolean = true,
     combinedBackdrop: Backdrop?,
-    pressProgress: Float,
-    scaleX: Float,
-    scaleY: Float,
-    velocity: Float,
+    pressProgressProvider: () -> Float,
+    scaleXProvider: () -> Float,
+    scaleYProvider: () -> Float,
     isDark: Boolean,
     shape: Shape = CircleShape,
     alignment: Alignment = Alignment.CenterStart,
     liquidGlassTuning: LiquidGlassTuning = resolveLiquidGlassTuning(progress = 0.5f),
     highlightEnabled: Boolean = true,
     wobbleEnabled: Boolean = false,
-    wobblePosition: Float = 0f,
-    wobbleSelection: Int? = null,
+    wobblePositionProvider: () -> Float,
+    wobbleSelectionProvider: () -> Int,
     wobbleLastIndex: Int = -1,
     wobbleEdgeInset: Dp = 4.dp,
-    wobbleCanSettle: Boolean = true,
+    wobbleCanSettle: () -> Boolean,
     wobbleInteracting: Boolean = false,
     wobbleSelectionMotionActive: Boolean? = null,
 ) {
-    if (!visible) return
-    val canRecoil = wobbleCanSettle
     val wobble = rememberLiquidIndicatorWobble(
         enabled = wobbleEnabled,
         geometryKey = wobbleLastIndex,
-        canSettle = { canRecoil },
-        selectionKey = { wobbleSelection },
+        canSettle = wobbleCanSettle,
+        selectionKey = wobbleSelectionProvider,
         interactionActive = { wobbleInteracting },
         selectionMotionActive = { wobbleSelectionMotionActive },
-    ) { wobblePosition }
-    val recoilStretch: () -> Float = {
-        com.android.purebilibili.core.ui.animation.resolveLiquidIndicatorRecoilStretch(
-            wobble.value, !wobbleInteracting && canRecoil,
-        )
+        position = wobblePositionProvider,
+    )
+    val recoilStretch by remember(wobble, wobbleInteracting, wobbleCanSettle) {
+        derivedStateOf {
+            if (!wobble.enabled || wobbleInteracting) 0f else {
+                com.android.purebilibili.core.ui.animation.resolveLiquidIndicatorRecoilStretch(
+                    wobble.value, wobbleCanSettle(),
+                )
+            }
+        }
     }
     val recoilDirection = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
     val gravityGate = com.android.purebilibili.core.ui.rememberDecorativeAnimationGate()
+    val highlightVisible by remember(pressProgressProvider) {
+        derivedStateOf(androidx.compose.runtime.structuralEqualityPolicy()) { pressProgressProvider() > 0.001f }
+    }
     val pillHighlight = rememberBiliPaiGravityHighlight(
         extraDegrees = 90f,
-        active = highlightEnabled && combinedBackdrop != null && pressProgress > 0.001f && gravityGate.active,
+        active = highlightEnabled && combinedBackdrop != null && highlightVisible && gravityGate.active,
     )
     Box(
         modifier = Modifier
             .align(alignment)
             .graphicsLayer {
-                translationX = translationXPx + panelOffsetPx +
+                translationX = translationXPxProvider() + panelOffsetPxProvider() +
                     com.android.purebilibili.core.ui.animation.liquidWobbleEdgeTranslationPx(
-                        recoilStretch(), wobblePosition, wobbleLastIndex, size.width,
-                        wobbleEdgeInset.toPx(), baseScale = scaleX,
+                        recoilStretch, wobblePositionProvider(), wobbleLastIndex, size.width,
+                        wobbleEdgeInset.toPx(), baseScale = scaleXProvider(),
                     ) * recoilDirection
             }
-            .width(width)
+            .homeTopTabIndicatorWidth(widthProvider)
             .height(height)
             .zIndex(2f)
             .then(gravityGate.modifier)
@@ -684,26 +569,25 @@ internal fun BoxScope.BiliPaiFloatingDockIndicator(
                     Modifier.floatingDockIndicatorOptics(
                         backdrop = combinedBackdrop,
                         shape = shape,
-                        width = width,
-                        height = height,
+                        thickness = height,
                         shellExtent = dockHeight,
                         tuning = liquidGlassTuning,
                         darkTheme = isDark,
-                        progressProvider = { pressProgress },
+                        progressProvider = pressProgressProvider,
                         scaleXProvider = {
                             liquidWobbleScaleX(
-                                com.android.purebilibili.core.ui.animation.LiquidIndicatorMotion.scaleX(scaleX, velocity),
-                                recoilStretch(),
+                                scaleXProvider(),
+                                recoilStretch,
                             )
                         },
                         scaleYProvider = {
                             liquidWobbleScaleY(
-                                resolveFloatingDockIndicatorLayerScaleY(scaleY, velocity),
-                                recoilStretch(),
+                                scaleYProvider(),
+                                recoilStretch,
                             )
                         },
                         highlightProvider = { if (highlightEnabled) pillHighlight.value else null },
-                        highlightAlphaProvider = { pressProgress },
+                        highlightAlphaProvider = pressProgressProvider,
                         gapOnlyDispersion = gapOnlyDispersion,
                     )
                 } else {
@@ -715,8 +599,8 @@ internal fun BoxScope.BiliPaiFloatingDockIndicator(
                     Modifier
                         .then(
                             if (wobble.enabled) Modifier.graphicsLayer {
-                                this.scaleX = liquidWobbleScaleX(1f, recoilStretch())
-                                this.scaleY = liquidWobbleScaleY(1f, recoilStretch())
+                                this.scaleX = liquidWobbleScaleX(1f, recoilStretch)
+                                this.scaleY = liquidWobbleScaleY(1f, recoilStretch)
                             } else Modifier
                         )
                         .then(
@@ -732,4 +616,11 @@ internal fun BoxScope.BiliPaiFloatingDockIndicator(
                 }
             )
     )
+}
+
+/** The visible capsule and its drag target use the same width during layout. */
+internal fun Modifier.homeTopTabIndicatorWidth(width: () -> Dp): Modifier = layout { measurable, constraints ->
+    val widthPx = width().roundToPx().coerceIn(constraints.minWidth, constraints.maxWidth)
+    val placeable = measurable.measure(constraints.copy(minWidth = widthPx, maxWidth = widthPx))
+    layout(widthPx, placeable.height) { placeable.placeRelative(0, 0) }
 }

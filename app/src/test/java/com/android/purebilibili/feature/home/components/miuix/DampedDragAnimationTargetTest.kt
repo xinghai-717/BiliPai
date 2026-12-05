@@ -120,6 +120,7 @@ class DampedDragAnimationTargetTest {
         useMiuixIndicatorMotion: Boolean = false,
         trackingMode: DampedDragTrackingMode = DampedDragTrackingMode.SPRING,
         onStopped: () -> Unit = {},
+        dampDragReleaseScale: Boolean = false,
     ) =
         DampedDragAnimation(
             animationScope = scope,
@@ -133,7 +134,39 @@ class DampedDragAnimationTargetTest {
             onDragStarted = {},
             onDragStopped = { onStopped() },
             onDrag = { _, _ -> },
+            dampDragReleaseScale = dampDragReleaseScale,
         )
+
+    @Test
+    fun `direct glass drag updates before a frame and springs only on landing`() = runTest {
+        val clock = BroadcastFrameClock()
+        withContext(clock) {
+            val animation = createAnimation(
+                this,
+                useMiuixIndicatorMotion = true,
+                trackingMode = DampedDragTrackingMode.DIRECT,
+            )
+            animation.beginDrag(Offset.Zero)
+            animation.dragBySlotExtent(90f, 100f)
+            assertEquals(0.9f, animation.value, 0.0001f)
+            animation.dragBySlotExtent(-20f, 100f)
+            assertEquals(0.7f, animation.value, 0.0001f)
+
+            assertEquals(1, animation.settleSelection())
+            assertEquals(0.7f, animation.value, 0.0001f)
+            var previousPosition = animation.value
+            repeat(90) { frame ->
+                testScheduler.runCurrent()
+                clock.sendFrame(frame * 16_000_000L)
+                testScheduler.runCurrent()
+                val position = animation.value
+                assertTrue(position >= previousPosition - 0.0001f && position <= 1.0001f)
+                previousPosition = position
+            }
+            assertEquals(1f, animation.value, 0.001f)
+            animation.cancelDrag()
+        }
+    }
 
     @Test
     fun `glass indicator follows spring even when native control requests direct tracking`() = runTest {
@@ -180,6 +213,39 @@ class DampedDragAnimationTargetTest {
             assertEquals(1f, animation.scaleX, 0.001f)
             assertEquals(1f, animation.scaleY, 0.001f)
             assertEquals(0f, animation.pressProgress, 0.001f)
+        }
+    }
+
+    @Test
+    fun `glass drag with a separate landing recoil restores scale without overshoot`() = runTest {
+        val clock = BroadcastFrameClock()
+        withContext(clock) {
+            val animation = createAnimation(
+                this,
+                useMiuixIndicatorMotion = true,
+                dampDragReleaseScale = true,
+            )
+            animation.press()
+            repeat(90) { frame ->
+                testScheduler.runCurrent()
+                clock.sendFrame(frame * 16_000_000L)
+                testScheduler.runCurrent()
+            }
+            assertTrue(animation.scaleX > 1.05f)
+            assertTrue(animation.scaleY > 1.05f)
+
+            animation.updateValue(1f)
+            animation.release(fromDrag = true)
+            repeat(90) { frame ->
+                testScheduler.runCurrent()
+                clock.sendFrame((frame + 90) * 16_000_000L)
+                testScheduler.runCurrent()
+                assertTrue(animation.scaleX >= 1f)
+                assertTrue(animation.scaleY >= 1f)
+            }
+            assertEquals(1f, animation.value, 0.001f)
+            assertEquals(1f, animation.scaleX, 0.001f)
+            assertEquals(1f, animation.scaleY, 0.001f)
         }
     }
 

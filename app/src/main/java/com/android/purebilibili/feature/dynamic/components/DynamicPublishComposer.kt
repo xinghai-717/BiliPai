@@ -12,13 +12,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import com.android.purebilibili.core.ui.components.appCombinedClickable
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.focus.FocusRequester
@@ -39,7 +34,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -54,6 +48,7 @@ import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import android.app.DatePickerDialog
@@ -65,11 +60,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.snapshotFlow
-import kotlin.math.roundToInt
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
@@ -91,6 +83,8 @@ import com.android.purebilibili.core.ui.components.AppTextButton
 import com.android.purebilibili.core.ui.components.AppIcon
 import com.android.purebilibili.core.ui.components.AppIconButton
 import com.android.purebilibili.core.ui.components.AppSurface
+import com.android.purebilibili.core.ui.components.AppImePanelHandoffState
+import com.android.purebilibili.core.ui.components.BindImePanelHandoffObserver
 import com.android.purebilibili.core.util.PickMultipleGalleryVisualMedia
 import com.android.purebilibili.data.model.response.DynamicCreatedReserve
 import com.android.purebilibili.data.model.response.DynamicCreatedVote
@@ -197,54 +191,23 @@ fun DynamicPublishComposer(
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val bodyFocus = remember { FocusRequester() }
-    val density = LocalDensity.current
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
-    val imeInsets = WindowInsets.ime
-    val navigationBarsBottomPx = WindowInsets.navigationBars.getBottom(density)
-    var currentKeyboardHeightDp by remember { mutableIntStateOf(0) }
-    var lastKeyboardHeightDp by remember { mutableIntStateOf(0) }
-    var handoffHoldHeightDp by remember { mutableIntStateOf(0) }
     val customPanelVisible = showEmotePanel || showMorePanel
+    val imeHandoff = remember(configuration.orientation) { AppImePanelHandoffState() }
     val fallbackPanelHeightDp = if (configuration.screenWidthDp >= 600) 300 else 170
-    val panelHeightDp = maxOf(lastKeyboardHeightDp, fallbackPanelHeightDp)
-    val bottomSlotHeightDp = com.android.purebilibili.feature.video.ui.components.resolveCommentBottomSlotHeightDp(
-        showEmojiPanel = customPanelVisible,
-        emojiPanelHeightDp = panelHeightDp,
-        imeHeightDp = currentKeyboardHeightDp,
-        handoffHoldHeightDp = handoffHoldHeightDp,
+    val panelHeightDp = imeHandoff.resolvePanelHeightDp(
+        fallbackHeightDp = fallbackPanelHeightDp,
+        availableHeightDp = configuration.screenHeightDp,
+    )
+    val bottomSlotHeightDp = imeHandoff.resolveSlotHeightDp(
+        showPanel = customPanelVisible,
+        panelHeightDp = panelHeightDp,
+        imeSpaceReservedByHost = true,
     )
     var restoreKeyboard by remember { mutableStateOf(false) }
-    LaunchedEffect(density, imeInsets, navigationBarsBottomPx) {
-        snapshotFlow {
-            with(density) {
-                (imeInsets.getBottom(density) - navigationBarsBottomPx)
-                    .coerceAtLeast(0)
-                    .toDp()
-                    .value
-                    .roundToInt()
-            }
-        }.collect { measuredHeightDp ->
-            currentKeyboardHeightDp = measuredHeightDp
-            if (!customPanelVisible && measuredHeightDp > lastKeyboardHeightDp) {
-                lastKeyboardHeightDp = measuredHeightDp
-            }
-            if (handoffHoldHeightDp > 0 && measuredHeightDp >= handoffHoldHeightDp) {
-                handoffHoldHeightDp = 0
-            }
-        }
-    }
-    LaunchedEffect(handoffHoldHeightDp, customPanelVisible) {
-        if (handoffHoldHeightDp <= 0) return@LaunchedEffect
-        if (customPanelVisible) {
-            handoffHoldHeightDp = 0
-            return@LaunchedEffect
-        }
-        kotlinx.coroutines.delay(350L)
-        handoffHoldHeightDp = 0
-    }
     fun closeCustomPanelForKeyboard(requestFocusAndShow: Boolean = false) {
         if (customPanelVisible) {
-            handoffHoldHeightDp = panelHeightDp
+            imeHandoff.beginHandoffToKeyboard(panelHeightDp)
             showEmotePanel = false
             showMorePanel = false
             restoreKeyboard = requestFocusAndShow
@@ -255,7 +218,7 @@ fun DynamicPublishComposer(
         if (closing) {
             closeCustomPanelForKeyboard(requestFocusAndShow = true)
         } else {
-            handoffHoldHeightDp = 0
+            imeHandoff.clearHandoff()
             restoreKeyboard = false
             focusManager.clearFocus()
             keyboard?.hide()
@@ -281,7 +244,10 @@ fun DynamicPublishComposer(
 
     val canPublish = !submitting &&
         (text.isNotBlank() || imageUris.isNotEmpty() || vote != null || reserve != null)
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { it != SheetValue.Hidden },
+    )
     fun currentDraft(): DynamicPublishDraft = DynamicPublishDraft(
                 text = text,
                 title = title,
@@ -312,7 +278,7 @@ fun DynamicPublishComposer(
     fun requestDismiss() {
         if (submitting || savingDraft) return
         if (customPanelVisible) {
-            handoffHoldHeightDp = 0
+            imeHandoff.clearHandoff()
             restoreKeyboard = false
             showEmotePanel = false
             showMorePanel = false
@@ -323,8 +289,13 @@ fun DynamicPublishComposer(
             reserve?.reserveId != initialDraft.reserveId.takeIf { it > 0L } ||
             topic != initialDraft.topic || privatePublish != initialDraft.private ||
             publishAtSeconds != initialDraft.publishAtSeconds || replyOption != initialDraft.replyOption || richTokens != originalTokens ||
-            unlocatedItems != originalUnlocatedItems
-        if (changed) showDiscardDialog = true else onDismiss()
+            richTextIssues != initialDraft.unresolvedRichTextRanges || unlocatedItems != originalUnlocatedItems
+        if (changed) {
+            keyboard?.hide()
+            showDiscardDialog = true
+        } else {
+            onDismiss()
+        }
     }
 
     // Keep each theme's native modal host and the shared window backdrop policy.
@@ -335,7 +306,13 @@ fun DynamicPublishComposer(
         containerColor = AppSurfaceTokens.background(),
         dragHandle = null,
         dismissOnBackPress = false,
+        sheetGesturesEnabled = false,
     ) {
+        BindImePanelHandoffObserver(
+            state = imeHandoff,
+            active = !submitting,
+            showPanel = customPanelVisible,
+        )
         com.android.purebilibili.core.ui.AppModalSheetNavigationHost(
             dismissOnBackPress = true,
             onDismissRequest = ::requestDismiss,
@@ -381,8 +358,27 @@ fun DynamicPublishComposer(
                         modifier = Modifier.align(Alignment.CenterEnd),
                         shape = AppShapes.container(ContainerLevel.Pill),
                     ) {
-                        AppText(if (submitting) "发布中…" else if (publishAtSeconds != null) "定时发布" else "发布", maxLines = 1)
+                        AppText(
+                            when {
+                                submitting && isEditing -> "保存中…"
+                                submitting -> "发布中…"
+                                isEditing -> "保存"
+                                publishAtSeconds != null -> "定时发布"
+                                else -> "发布"
+                            },
+                            maxLines = 1,
+                        )
                     }
+                }
+
+                errorMessage?.let {
+                    AppText(
+                        text = it,
+                        color = AppContentColors.error(),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp),
+                        maxLines = 2,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
                 }
 
                 Box(
@@ -614,7 +610,6 @@ fun DynamicPublishComposer(
                                 }
                             }
                         }
-                        errorMessage?.let { AppText(it, color = AppContentColors.error()) }
                     }
                 }
 
@@ -760,12 +755,13 @@ fun DynamicPublishComposer(
         )
     }
     if (showDiscardDialog) {
+        val canSaveDraft = draftAccountId != null && !isEditing
         AppAlertDialog(
             onDismissRequest = { if (!savingDraft) showDiscardDialog = false },
-            title = { AppText("保存草稿？") },
+            title = { AppText(if (canSaveDraft) "保存草稿？" else "放弃修改？") },
             text = {
                 Column {
-                    AppText(if (draftAccountId != null && !isEditing) "保存后可在发布入口继续编辑。" else "尚未保存的内容将被丢弃。")
+                    AppText(if (canSaveDraft) "保存后可在发布入口继续编辑。" else "尚未保存的内容将被丢弃。")
                     draftError?.let { AppText(it, color = AppContentColors.error()) }
                     AppTextButton(enabled = !savingDraft, onClick = {
                         if (draftAccountId != null && !isEditing) {

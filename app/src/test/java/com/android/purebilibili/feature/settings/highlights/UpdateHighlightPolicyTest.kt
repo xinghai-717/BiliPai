@@ -107,6 +107,68 @@ class UpdateHighlightPolicyTest {
     }
 
     @Test
+    fun build640OffersAllReleaseHighlightsAfterUpgradeFrom638Or639() {
+        val manual = latestReleaseHighlights(640)
+        assertEquals(9, manual.size)
+        assertTrue(manual.all { it.introducedVersionCode == 640 })
+        assertEquals(latestReleaseHighlights(638), latestReleaseHighlights(639))
+
+        val previousReleaseIds = manual.map { it.id.removeSuffix("_640") + "_639" }.toSet()
+        val histories = listOf(
+            UpdateHighlightHistory(lastVersionCode = 638),
+            UpdateHighlightHistory(lastVersionCode = 639, handledIds = previousReleaseIds),
+        )
+        for (history in histories) {
+            val upgraded = prepareUpdateHighlights(history, 640, isExistingInstall = true)
+            val automatic = resolveAutomaticReleaseHighlights(640, upgraded.pendingIds, AppThemeSettings())
+            assertEquals(manual, automatic)
+        }
+    }
+
+    @Test
+    fun build634ShowsFullReleaseWhenEarlierHighlightsWereAlreadyRead() {
+        val carriedOverIds = listOf(
+            "foldable_hinge_frost_633",
+            "gesture_back_blur_633",
+            "tablet_video_companion_633",
+            "listen_video_audio_polish_633",
+            "card_up_space_shortcut_633",
+        )
+        val fixId = "liquid_switch_edge_tap_634"
+        val upgraded = prepareUpdateHighlights(
+            history = UpdateHighlightHistory(lastVersionCode = 633, handledIds = carriedOverIds.toSet()),
+            currentVersionCode = 634,
+            isExistingInstall = true,
+        )
+        assertEquals(setOf(fixId), upgraded.pendingIds)
+
+        val settings = AppThemeSettings(uiStyle = AppUiStyle.MIUIX)
+        val visible = resolveAutomaticReleaseHighlights(634, upgraded.pendingIds, settings)
+        assertEquals(carriedOverIds + fixId, visible.map { it.id })
+        assertTrue(resolveAutomaticReleaseHighlights(634, emptySet(), settings).isEmpty())
+    }
+
+    @Test
+    fun build635ShowsRelease0113HighlightsAfterUpgradeFrom634() {
+        val expected635Ids = listOf(
+            "foldable_hinge_unfold_fix_635",
+            "foldable_large_screen_parity_635",
+            "player_backdrop_resume_635",
+        )
+        val upgraded = prepareUpdateHighlights(
+            history = UpdateHighlightHistory(lastVersionCode = 634),
+            currentVersionCode = 635,
+            isExistingInstall = true,
+        )
+        assertEquals(expected635Ids.toSet(), upgraded.pendingIds)
+
+        val settings = AppThemeSettings(uiStyle = AppUiStyle.MIUIX)
+        val visible = resolveAutomaticReleaseHighlights(635, upgraded.pendingIds, settings)
+        assertEquals(expected635Ids, visible.map { it.id })
+        assertTrue(resolveAutomaticReleaseHighlights(635, emptySet(), settings).isEmpty())
+    }
+
+    @Test
     fun automaticHighlightsRecognizeNavigation3MainHostHomeTabAndRejectOtherDestinations() {
         assertTrue(
             isHomeRouteForAutomaticHighlights(
@@ -189,5 +251,29 @@ class UpdateHighlightPolicyTest {
         assertEquals("0.10.6", formatDisplayVersionName("0.10.6-debug"))
         assertEquals("0.10.6", formatDisplayVersionName("0.10.6-dev"))
         assertEquals("0.10.6", formatDisplayVersionName("0.10.6"))
+    }
+
+    @Test
+    fun build641OffersReleaseHighlightsWithDistinctIconsAndNoCdnTopics() {
+        val highlights = latestReleaseHighlights(641)
+        assertEquals(7, highlights.size)
+        assertTrue(highlights.all { it.introducedVersionCode == 641 })
+        val icons = highlights.map { it.icon }
+        assertTrue(icons.all { it != null })
+        assertEquals(highlights.size, icons.toSet().size)
+        assertTrue(
+            highlights.none {
+                it.title.contains("cdn", ignoreCase = true) ||
+                    it.description.contains("cdn", ignoreCase = true)
+            }
+        )
+
+        val upgraded = prepareUpdateHighlights(
+            history = UpdateHighlightHistory(lastVersionCode = 640),
+            currentVersionCode = 641,
+            isExistingInstall = true,
+        )
+        val automatic = resolveAutomaticReleaseHighlights(641, upgraded.pendingIds, AppThemeSettings())
+        assertEquals(highlights, automatic)
     }
 }

@@ -6,6 +6,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cronet.CronetDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -13,11 +14,30 @@ import com.android.purebilibili.core.network.CoreDataLog
 import com.android.purebilibili.core.network.CoreNetworkRuntime
 import com.android.purebilibili.core.network.FORCE_COOKIE_HEADER
 import com.android.purebilibili.core.network.NetworkModule
+import com.android.purebilibili.core.network.PlaybackTransportFailure
+import com.android.purebilibili.core.network.PlaybackTransportInfo
+import com.android.purebilibili.core.network.PlaybackTransportRecovery
+import com.android.purebilibili.core.network.PlaybackTransportRecoveryDiagnostics
+import com.android.purebilibili.core.network.PlaybackTransportRecoveryFailure
+import com.android.purebilibili.core.network.PlaybackTransportTrace
 import com.android.purebilibili.core.network.policy.shouldEnableTrustAllCertificates
 import com.android.purebilibili.core.store.NetworkProxyStore
+import com.android.purebilibili.data.repository.videoPlaybackAccountScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.chromium.net.CronetEngine
 import org.chromium.net.CronetProvider
+import org.chromium.net.NetworkException
+import org.chromium.net.UrlRequest
+import okhttp3.Call
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.concurrent.Executor
+import javax.net.ssl.SSLException
 
 object PlaybackHttpDataSourceFactory {
     private const val TAG = "PlaybackHttpDataSource"
@@ -26,29 +46,26 @@ object PlaybackHttpDataSourceFactory {
         NetworkModule.appContext?.let(::createBundledEngine)
     }
 
-    fun create(headers: Map<String, String>): DataSource.Factory {
-        val okHttpFactory = OkHttpDataSource.Factory(NetworkModule.playbackOkHttpClient)
-            .setDefaultRequestProperties(headers)
-        if (headers.keys.any(::isPlaybackCredentialHeader) ||
-            shouldEnableTrustAllCertificates(CoreNetworkRuntime.config.debug)
-        ) {
-            return okHttpFactory
-        }
+    private val mutableHttp3Observed = MutableStateFlow(false)
+    val http3Observed = mutableHttp3Observed.asStateFlow()
 
-        val cronetFactory by lazy {
-            engine?.let {
-                CronetDataSource.Factory(it, callbackExecutor)
-                    .setConnectionTimeoutMs(15_000)
-                    .setReadTimeoutMs(20_000)
-                    .setResetTimeoutOnRedirects(true)
-                    .setDefaultRequestProperties(headers)
-            }
+    fun create(headers: Map<String, String>): DataSource.Factory {
+        val useOnlyOkHttp = headers.keys.any(::isPlaybackCredentialHeader) ||
+            shouldEnableTrustAllCertificates(CoreNetworkRuntime.config.debug)
+        val cronetHeaders by lazy { HttpDataSource.RequestProperties().apply { set(headers) } }
+        fun createOkHttpTransport(): PlaybackTransport {
+            val trace = PlaybackTransportTrace(proxy = "DIRECT")
+            val client = NetworkModule.playbackOkHttpClient
+            val factory = OkHttpDataSource.Factory(Call.Factory { request ->
+                client.newCall(request.newBuilder().tag(PlaybackTransportTrace::class.java, trace).build())
+            }).setDefaultRequestProperties(headers)
+            return PlaybackTransport(factory.createDataSource(), details = { trace.snapshot })
         }
         return DataSource.Factory {
             PlaybackTransportDataSource { request ->
                 // 在 Media3 的加载线程判定当前代理并按需初始化网络引擎。
                 val context = NetworkModule.appContext
-                val useCronet = context != null &&
+                val useCronet = !useOnlyOkHttp && context != null &&
                     canUsePlaybackHttp3(
                         scheme = request.uri.scheme,
                         host = request.uri.host,
@@ -58,9 +75,52 @@ object PlaybackHttpDataSourceFactory {
                     request.uri.userInfo == null &&
                     !NetworkProxyStore.getSync().enabled &&
                     context.getSystemService(ConnectivityManager::class.java)?.defaultProxy == null
-                val factory = if (useCronet) cronetFactory ?: okHttpFactory else okHttpFactory
-                factory.createDataSource()
+                val cronet = if (useCronet) engine else null
+                if (cronet == null) {
+                    createOkHttpTransport()
+                } else {
+                    val source = Http3ReportingDataSource(cronet, cronetHeaders)
+                    PlaybackTransport(source, source::transportInfo, fallback = ::createOkHttpTransport)
+                }
             }
+        }
+    }
+
+    private class Http3ReportingDataSource(
+        engine: CronetEngine,
+        headers: HttpDataSource.RequestProperties,
+    ) : CronetDataSource(
+        engine,
+        callbackExecutor,
+        UrlRequest.Builder.REQUEST_PRIORITY_MEDIUM,
+        15_000,
+        20_000,
+        true, // Reset the connection timeout on a redirect.
+        false,
+        null,
+        headers,
+        null,
+        false,
+        32 * 1024, // Media3's default read buffer.
+    ) {
+        override fun open(dataSpec: DataSpec): Long {
+            val length = super.open(dataSpec)
+            if (!mutableHttp3Observed.value && responseCode in 200..299 &&
+                isNegotiatedHttp3(getCurrentUrlResponseInfo()?.negotiatedProtocol)
+            ) {
+                mutableHttp3Observed.value = true
+            }
+            return length
+        }
+
+        fun transportInfo(): PlaybackTransportInfo {
+            val response = getCurrentUrlResponseInfo()
+            return PlaybackTransportInfo(
+                engine = "Cronet",
+                protocol = response?.negotiatedProtocol,
+                host = response?.url?.let { android.net.Uri.parse(it).host },
+                status = response?.httpStatusCode,
+            )
         }
     }
 
@@ -83,6 +143,9 @@ object PlaybackHttpDataSourceFactory {
     }
 }
 
+internal fun isNegotiatedHttp3(protocol: String?): Boolean =
+    protocol == "h3" || protocol?.startsWith("h3-") == true
+
 internal fun canUsePlaybackHttp3(
     scheme: String?,
     host: String?,
@@ -102,33 +165,105 @@ private fun isPlaybackCredentialHeader(name: String): Boolean =
         name.equals("Authorization", ignoreCase = true) ||
         name.equals("Proxy-Authorization", ignoreCase = true)
 
+internal fun cronetOpenFallbackReason(failure: IOException): String? {
+    val causes = generateSequence<Throwable>(failure) { it.cause }.toList()
+    if (causes.any {
+            it is HttpDataSource.InvalidResponseCodeException ||
+                (it is InterruptedIOException && it !is SocketTimeoutException) ||
+                it is InterruptedException || it is java.util.concurrent.CancellationException
+        }
+    ) return null
+    return when {
+        causes.any { it is UnknownHostException } -> "DNS"
+        causes.any { it is SSLException } -> "TLS"
+        causes.any { it is SocketTimeoutException } -> "timeout"
+        causes.any { it is ConnectException || it is NoRouteToHostException || it is NetworkException } -> "connect"
+        else -> null
+    }
+}
+
+private class PlaybackTransport(
+    val source: DataSource,
+    val details: () -> PlaybackTransportInfo,
+    val fallback: (() -> PlaybackTransport)? = null,
+)
+
 private class PlaybackTransportDataSource(
-    private val createUpstream: (DataSpec) -> DataSource,
+    private val createUpstream: (DataSpec) -> PlaybackTransport,
 ) : DataSource {
     private val listeners = LinkedHashSet<TransferListener>()
-    private var upstream: DataSource? = null
+    private var upstream: PlaybackTransport? = null
 
     override fun addTransferListener(transferListener: TransferListener) {
-        if (listeners.add(transferListener)) upstream?.addTransferListener(transferListener)
+        if (listeners.add(transferListener)) upstream?.source?.addTransferListener(transferListener)
     }
 
     override fun open(dataSpec: DataSpec): Long {
-        val source = createUpstream(dataSpec)
-        listeners.forEach(source::addTransferListener)
-        upstream = source
-        return source.open(dataSpec)
+        val transport = createUpstream(dataSpec)
+        val account = transport.fallback?.let { videoPlaybackAccountScope() }
+        try {
+            return openTransport(transport, dataSpec)
+        } catch (failure: IOException) {
+            val fallbackFactory = transport.fallback ?: throw failure
+            val reason = cronetOpenFallbackReason(failure) ?: throw failure
+            if (account == null || account != videoPlaybackAccountScope() ||
+                Thread.currentThread().isInterrupted || transport.details().status != null
+            ) throw failure
+            try {
+                close()
+            } catch (closeFailure: IOException) {
+                failure.addSuppressed(closeFailure)
+                throw failure
+            }
+            if (Thread.currentThread().isInterrupted || account != videoPlaybackAccountScope()) throw failure
+            val fallback = fallbackFactory()
+            fun record(result: PlaybackTransportRecovery) {
+                if (account != videoPlaybackAccountScope() || Thread.currentThread().isInterrupted) return
+                PlaybackTransportRecoveryDiagnostics.record(
+                    dataSpec.uri.toString(), account, result,
+                )
+            }
+            return try {
+                openTransport(fallback, dataSpec).also {
+                    record(PlaybackTransportRecovery(reason, succeeded = true, transport = fallback.details()))
+                }
+            } catch (fallbackFailure: IOException) {
+                val result = PlaybackTransportRecovery(reason, succeeded = false, transport = fallback.details())
+                fallbackFailure.addSuppressed(failure)
+                fallbackFailure.addSuppressed(PlaybackTransportRecoveryFailure(result))
+                if (fallbackFailure !is InterruptedIOException || fallbackFailure is SocketTimeoutException) {
+                    record(result)
+                }
+                throw fallbackFailure
+            }
+        }
     }
 
-    override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
-        checkNotNull(upstream).read(buffer, offset, length)
+    private fun openTransport(transport: PlaybackTransport, dataSpec: DataSpec): Long {
+        listeners.forEach(transport.source::addTransferListener)
+        upstream = transport
+        return withTransportDetails(transport) { transport.source.open(dataSpec) }
+    }
 
-    override fun getUri() = upstream?.uri
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        val transport = checkNotNull(upstream)
+        return withTransportDetails(transport) { transport.source.read(buffer, offset, length) }
+    }
 
-    override fun getResponseHeaders() = upstream?.responseHeaders.orEmpty()
+    private inline fun <T> withTransportDetails(transport: PlaybackTransport, read: () -> T): T = try {
+        read()
+    } catch (failure: IOException) {
+        failure.addSuppressed(PlaybackTransportFailure(transport.details()))
+        throw failure
+    }
+
+    override fun getUri() = upstream?.source?.uri
+
+    override fun getResponseHeaders() = upstream?.source?.responseHeaders.orEmpty()
 
     override fun close() {
         val source = upstream
         upstream = null
-        source?.close()
+        source?.source?.close()
     }
 }

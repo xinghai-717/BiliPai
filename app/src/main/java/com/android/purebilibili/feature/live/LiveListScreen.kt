@@ -1,5 +1,7 @@
 package com.android.purebilibili.feature.live
 
+import com.android.purebilibili.app.StatusBarScrollToTopHandler
+
 import com.android.purebilibili.navigation3.NavigationControlMotionGroup
 import androidx.compose.foundation.border
 
@@ -633,7 +635,7 @@ internal fun LiveListScreen(
     // 与动态列表共用底栏滚动增量，未激活的 Pager 页面不写入全局状态。
     val navigationSettings by remember(context) {
         com.android.purebilibili.core.store.SettingsManager.getAppNavigationSettings(context)
-    }.collectAsStateWithLifecycle(initialValue = com.android.purebilibili.core.store.AppNavigationSettings())
+    }.collectAsStateWithLifecycle(initialValue = com.android.purebilibili.core.store.SettingsManager.getInitialAppNavigationSettings())
     val chromeScrollOffset = com.android.purebilibili.feature.home.LocalHomeScrollOffset.current
     val feedScrolling = com.android.purebilibili.feature.home.LocalHomeFeedScrollInProgress.current
     val setBottomBarVisible = com.android.purebilibili.core.ui.LocalSetBottomBarVisible.current
@@ -681,6 +683,9 @@ internal fun LiveListScreen(
                 liveGridState.scrollToItem(0)
             }
         }
+    }
+    StatusBarScrollToTopHandler(enabled = isCurrentPage && !embeddedInHome) {
+        coroutineScope.launch { scrollLiveHomeToTop(refreshAtTop = false) }
     }
     LaunchedEffect(scrollToTopRequestId) {
         if (scrollToTopRequestId <= 0) return@LaunchedEffect

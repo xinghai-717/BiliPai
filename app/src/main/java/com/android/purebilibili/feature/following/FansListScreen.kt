@@ -1,5 +1,7 @@
 package com.android.purebilibili.feature.following
 
+import androidx.compose.foundation.lazy.rememberLazyListState
+import com.android.purebilibili.app.StatusBarScrollableContent
 import com.android.purebilibili.navigation3.BiliPaiNavKey
 import com.android.purebilibili.navigation3.rememberSystemWindowNavigationControl
 
@@ -66,6 +68,8 @@ private fun FansListContent(
     modifier: Modifier = Modifier,
 ) {
     var confirmTarget by remember(state.identity) { mutableStateOf<FollowingUser?>(null) }
+    val listState = rememberLazyListState()
+    StatusBarScrollableContent(listState, enabled = confirmTarget == null)
     ImmersiveAppScaffold(
         modifier = modifier,
         topBar = {
@@ -79,11 +83,12 @@ private fun FansListContent(
         },
     ) { padding ->
         AppLazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(bottom = 32.dp),
         ) {
             item { AppText(state.total?.let { "共 $it 位粉丝" } ?: "粉丝数量待加载", modifier = Modifier.padding(16.dp)) }
-            items(state.users, key = { it.mid }) { user ->
+            items(state.users, key = { it.mid }, contentType = { "fan_row" }) { user ->
                 val userControl = rememberSystemWindowNavigationControl(
                     BiliPaiNavKey.Space(user.mid),
                     AppShapes.container(ContainerLevel.Card),
@@ -132,7 +137,7 @@ private fun FansListContent(
                     }
                 }
             }
-            item(key = "page_status") {
+            item(key = "page_status", contentType = "page_status") {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,

@@ -3,6 +3,7 @@ package com.android.purebilibili.feature.settings
 import com.android.purebilibili.core.theme.LocalAppUiStyle
 import com.android.purebilibili.core.theme.AppUiStyle
 import com.android.purebilibili.core.ui.AppContentColors
+import com.android.purebilibili.core.ui.AppSpacingTokens
 
 import com.android.purebilibili.core.ui.components.AppIconButton
 import com.android.purebilibili.core.ui.components.AppIcon
@@ -175,7 +176,7 @@ internal data class SettingsRootCategoryActions(
     val onEasterEggChange: (Boolean) -> Unit,
     val onAutoCheckUpdateChange: (Boolean) -> Unit,
     val onAppUpdateChannelChange: (com.android.purebilibili.core.store.SettingsManager.AppUpdateChannel) -> Unit,
-    val onFeedApiTypeChange: (com.android.purebilibili.core.store.SettingsManager.FeedApiType) -> Unit,
+    val onFeedSourcesChange: (List<com.android.purebilibili.core.store.SettingsManager.FeedSource>) -> Unit,
     val onIncrementalTimelineRefreshChange: (Boolean) -> Unit,
     val onDynamicImagePreviewTextVisibleChange: (Boolean) -> Unit,
     val onDynamicCommentPreviewVisibleChange: (Boolean) -> Unit,
@@ -215,7 +216,7 @@ internal data class SettingsRootCategoryState(
     val buildFingerprintSubtitle: String,
     val versionClickCount: Int,
     val versionClickThreshold: Int,
-    val feedApiType: com.android.purebilibili.core.store.SettingsManager.FeedApiType,
+    val feedSources: List<com.android.purebilibili.core.store.SettingsManager.FeedSource>,
     val incrementalTimelineRefreshEnabled: Boolean,
     val dynamicImagePreviewTextVisible: Boolean,
     val dynamicCommentPreviewVisible: Boolean,
@@ -238,22 +239,30 @@ internal fun SettingsRootCategoryListSection(
     val sleepFadeEnabled by remember(context) {
         com.android.purebilibili.core.store.SettingsManager.getSleepTimerFadeOutEnabled(context)
     }.collectAsStateWithLifecycle(
-        initialValue = com.android.purebilibili.core.store.SettingsManager.getSleepTimerFadeOutEnabledSync(context)
+        initialValue = remember(context) {
+            com.android.purebilibili.core.store.SettingsManager.getSleepTimerFadeOutEnabledSync(context)
+        }
     )
     val sleepFadeDurationSec by remember(context) {
         com.android.purebilibili.core.store.SettingsManager.getSleepTimerFadeDurationSec(context)
     }.collectAsStateWithLifecycle(
-        initialValue = com.android.purebilibili.core.store.SettingsManager.getSleepTimerFadeDurationSecSync(context)
+        initialValue = remember(context) {
+            com.android.purebilibili.core.store.SettingsManager.getSleepTimerFadeDurationSecSync(context)
+        }
     )
     val loudnessEnabled by remember(context) {
         com.android.purebilibili.core.store.SettingsManager.getLoudnessNormalizationEnabled(context)
     }.collectAsStateWithLifecycle(
-        initialValue = com.android.purebilibili.core.store.SettingsManager.getLoudnessNormalizationEnabledSync(context)
+        initialValue = remember(context) {
+            com.android.purebilibili.core.store.SettingsManager.getLoudnessNormalizationEnabledSync(context)
+        }
     )
     val autoPlayEnabled by remember(context) {
         com.android.purebilibili.core.store.SettingsManager.getAutoPlay(context)
     }.collectAsStateWithLifecycle(
-        initialValue = com.android.purebilibili.core.store.SettingsManager.getAutoPlaySync(context)
+        initialValue = remember(context) {
+            com.android.purebilibili.core.store.SettingsManager.getAutoPlaySync(context)
+        }
     )
     val dynamicColorEnabled by remember(context) {
         com.android.purebilibili.core.store.SettingsManager.getDynamicColor(context)
@@ -285,6 +294,7 @@ internal fun SettingsRootCategoryListSection(
                         enabledSceneCount = com.android.purebilibili.core.ui.AppHapticScene.entries.count(themeConfig.hapticSettings::isEnabled),
                         totalSceneCount = com.android.purebilibili.core.ui.AppHapticScene.entries.size,
                         fallbackSubtitle = defaultSubtitle,
+                        hapticTextureLabel = themeConfig.hapticTexture.label,
                     )
                     SettingsRootCategory.PLAYBACK_QUALITY -> resolvePlaybackCategoryHighlightSubtitle(
                         sleepFadeEnabled = sleepFadeEnabled,
@@ -696,8 +706,8 @@ internal fun SettingsRootCategoryContent(
                 SettingsRootCategoryEntranceSection {
                     SettingsDetailGroup(title = "推荐流与动态") {
                         FeedApiSection(
-                            feedApiType = state.feedApiType,
-                            onFeedApiTypeChange = actions.onFeedApiTypeChange,
+                            feedSources = state.feedSources,
+                            onFeedSourcesChange = actions.onFeedSourcesChange,
                             incrementalTimelineRefreshEnabled = state.incrementalTimelineRefreshEnabled,
                             onIncrementalTimelineRefreshChange = actions.onIncrementalTimelineRefreshChange,
                             dynamicImagePreviewTextVisible = state.dynamicImagePreviewTextVisible,
@@ -833,6 +843,7 @@ private fun SettingsAboutCategoryContent(
         }
     }
     val diagnostics: @Composable () -> Unit = {
+        var showFoldableDiagnosticsSheet by remember { mutableStateOf(false) }
         SettingsRootCategoryEntranceSection {
             SettingsDetailGroup(title = "问题排查") {
                 DiagnosticsSection(
@@ -863,7 +874,28 @@ private fun SettingsAboutCategoryContent(
                         ),
                     ),
                 )
+                if (LocalAppUiStyle.current == AppUiStyle.MIUIX) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                } else {
+                    SettingsAdaptiveDivider()
+                }
+                SettingsCardGroup {
+                    SettingsItemAnchor("diagnostics.foldable_unfold_diagnostics") {
+                        SettingClickableItem(
+                            icon = rememberSettingsSemanticIcon(SettingsIconRole.FOLDABLE_UNFOLD_DIAGNOSTICS),
+                            title = stringResource(R.string.animation_title_foldable_unfold_diagnostics),
+                            subtitle = com.android.purebilibili.feature.settings.screen.rememberFoldableDiagnosticsEntrySubtitle(),
+                            onClick = { showFoldableDiagnosticsSheet = true },
+                            iconTint = rememberSettingsSiblingIconTints(1, paletteOffset = 6)[0],
+                        )
+                    }
+                }
             }
+        }
+        if (showFoldableDiagnosticsSheet) {
+            com.android.purebilibili.feature.settings.screen.FoldableUnfoldDiagnosticsSheet(
+                onDismiss = { showFoldableDiagnosticsSheet = false },
+            )
         }
     }
     val help: @Composable () -> Unit = {
@@ -1105,8 +1137,8 @@ fun ReleaseChannelPinnedCard(
 
 @Composable
 fun FeedApiSection(
-    feedApiType: com.android.purebilibili.core.store.SettingsManager.FeedApiType,
-    onFeedApiTypeChange: (com.android.purebilibili.core.store.SettingsManager.FeedApiType) -> Unit,
+    feedSources: List<com.android.purebilibili.core.store.SettingsManager.FeedSource>,
+    onFeedSourcesChange: (List<com.android.purebilibili.core.store.SettingsManager.FeedSource>) -> Unit,
     incrementalTimelineRefreshEnabled: Boolean,
     onIncrementalTimelineRefreshChange: (Boolean) -> Unit,
     dynamicImagePreviewTextVisible: Boolean,
@@ -1125,6 +1157,13 @@ fun FeedApiSection(
     onDynamicTabOrderChange: (List<String>) -> Unit,
 ) {
     ContentDisplayPreferences()
+    if (LocalAppUiStyle.current == AppUiStyle.MIUIX) {
+        Spacer(modifier = Modifier.height(AppSpacingTokens.Medium))
+    }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val clientIdentity by SettingsManager.getClientIdentity(context)
+        .collectAsStateWithLifecycle(initialValue = SettingsManager.getClientIdentitySync(context))
     val siblingTints = rememberSettingsSiblingIconTints(10, paletteOffset = 1)
     val feedIcon = rememberSettingsSemanticIcon(SettingsIconRole.FEED_API)
     val refreshIcon = rememberSettingsSemanticIcon(SettingsIconRole.REFRESH_COUNT)
@@ -1134,14 +1173,30 @@ fun FeedApiSection(
     val topBarCollapseIcon = rememberSettingsSemanticIcon(SettingsIconRole.HEADER_COLLAPSE)
     val commentPreviewIcon = rememberSettingsSemanticIcon(SettingsIconRole.INTERACTION_COMMENT)
     SettingsCardGroup {
-        SettingsSingleChoicePreference(
-            title = "首页推荐来源",
-            subtitle = feedApiType.description,
-            options = resolveFeedApiSegmentOptions(),
-            selectedValue = feedApiType,
+        com.android.purebilibili.feature.settings.FeedSourcePreference(
+            feedSources = feedSources,
+            onFeedSourcesChange = onFeedSourcesChange,
             icon = feedIcon,
             iconTint = siblingTints[0],
-            onSelectionChange = onFeedApiTypeChange,
+        )
+        SettingsAdaptiveDivider()
+        SettingsSingleChoicePreference(
+            title = "客户端身份",
+            subtitle = "${clientIdentity.description}；失败时自动换另一种重试",
+            options = resolveClientIdentitySegmentOptions(),
+            selectedValue = clientIdentity,
+            icon = feedIcon,
+            iconTint = siblingTints[4],
+            onSelectionChange = { identity ->
+                scope.launch {
+                    SettingsManager.setClientIdentity(context, identity)
+                    android.widget.Toast.makeText(
+                        context,
+                        "身份已切换为${identity.label}，下拉刷新后生效",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
         )
         SettingsAdaptiveDivider()
         SettingsItemAnchor("home.incremental_timeline_refresh_enabled") {
@@ -1433,7 +1488,7 @@ internal fun NetworkProxySection() {
     val context = LocalContext.current
     val siblingTints = rememberSettingsSiblingIconTints(2, paletteOffset = 2)
     val proxySettings by NetworkProxyStore.settings.collectAsStateWithLifecycle(
-        initialValue = NetworkProxyStore.getSync(context)
+        initialValue = remember(context) { NetworkProxyStore.getSync(context) }
     )
     var showProxyDialog by remember { mutableStateOf(false) }
 
@@ -2333,9 +2388,9 @@ fun AboutSection(
     SettingsSectionTitle(title = "更新")
     SettingsCardGroup {
         SettingClickableItem(
-            icon = sparklesIcon,
+            icon = rememberSettingsSemanticIcon(SettingsIconRole.CURRENT_RELEASE_NOTES),
             title = "本次更新",
-            subtitle = "随时重复查看当前版本更新要点，一键前往对应区域",
+            subtitle = "查看当前版本的更新说明",
             value = "v$versionName",
             onClick = { showUpdateHighlights = true },
             iconTint = AppContentColors.accent(),
@@ -2508,7 +2563,7 @@ internal val AboutDevelopers = listOf(
         avatarUrl = "https://avatars.githubusercontent.com/u/223883074?v=4"
     ),
     AboutDeveloper("Chenx Dust", "chenx-dust", R.drawable.avatar_chenx_dust),
-    AboutDeveloper("usontong", "usontong", R.drawable.avatar_usontong),
+    AboutDeveloper("usontong", "UsonTong", R.drawable.avatar_usontong),
     AboutDeveloper("Leko", "lekoOwO", R.drawable.avatar_lekoowo),
     AboutDeveloper("TanakaLun", "TanakaLun", R.drawable.avatar_tanakalun),
     AboutDeveloper("Matt Van Horn", "mvanhorn", R.drawable.avatar_mvanhorn),
@@ -2572,7 +2627,32 @@ internal val AboutDevelopers = listOf(
         name = "bugrsix",
         githubLogin = "bugrsix",
         avatarUrl = "https://avatars.githubusercontent.com/u/104134191?v=4"
-    )
+    ),
+    AboutDeveloper(
+        name = "longdaydream40",
+        githubLogin = "longdaydream40",
+        avatarUrl = "https://avatars.githubusercontent.com/u/216629344?v=4"
+    ),
+    AboutDeveloper(
+        name = "Aralc7",
+        githubLogin = "Aralc7",
+        avatarUrl = "https://avatars.githubusercontent.com/u/212843035?v=4"
+    ),
+    AboutDeveloper(
+        name = "Des1d3rium",
+        githubLogin = "Des1d3rium",
+        avatarUrl = "https://avatars.githubusercontent.com/u/43518696?v=4"
+    ),
+    AboutDeveloper(
+        name = "DSQsqblxhq",
+        githubLogin = "DSQsqblxhq",
+        avatarUrl = "https://avatars.githubusercontent.com/u/104306833?v=4"
+    ),
+    AboutDeveloper(
+        name = "Roroca-1",
+        githubLogin = "Roroca-1",
+        avatarUrl = "https://avatars.githubusercontent.com/u/81666000?v=4"
+    ),
 )
 
 @Composable

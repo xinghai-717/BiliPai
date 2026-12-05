@@ -217,9 +217,8 @@ Coin selection interaction and content display/filter behavior referenced agains
 PiliPlus (GPL-3.0): lib/pages/video/pay_coins/view.dart,
 lib/pages/setting/models/extra_settings.dart, lib/models/dynamics/result.dart,
 and lib/grpc/reply.dart. https://github.com/bggRGjQaUbCoE/PiliPlus
-When Blue Snow Maid animation is enabled, the Android implementation retains
-BiliPai's character artwork. The disabled path adapts the coin-selection layout,
-gestures and finite animation timeline from lib/pages/video/pay_coins/view.dart
+The coin-selection layout, gestures and finite animation timeline adapt
+lib/pages/video/pay_coins/view.dart
 at revision 3d0aed958b3b7e59c39c121196f189f429719904, and includes its raster
 assets from assets/images/paycoins/ as drawable-nodpi/coin_toss_*.png:
 ic_22_mario.png, ic_22_gun_sister.png, ic_22_not_enough_pay.png,
@@ -257,6 +256,13 @@ menu renderer, frame adapter and presentation lifecycle are implemented for Bili
 No Glasmio runtime dependency or bundled Apple assets are included.
 Apache-2.0 license text: design-system/src/main/assets/licenses/AndroidLiquidGlass.LICENSE.
 
+Liquid glass value controls:
+AndroidLiquidGlass, Copyright 2025 Kyant, Apache-2.0.
+https://github.com/Kyant0/AndroidLiquidGlass/tree/kmp
+Adapted the catalog's LiquidToggle, LiquidSlider and DampedDragAnimation for
+the application's theme, gesture arbitration, and backdrop recording controls.
+Apache-2.0 license text: design-system/src/main/assets/licenses/AndroidLiquidGlass.LICENSE.
+
 Adjacent navigation/search glass contact reference:
 Glasmio, Copyright 2026 NEORUAA, Apache-2.0.
 https://github.com/NEORUAA/Glasmio/blob/main/glasmio-glass/src/main/java/io/github/neoruaa/glasmio/glass/NavigationNativeUnion.kt
@@ -281,8 +287,10 @@ License retained in artwork/third-party/piliplus/LICENSE.
 Video-card motion behavioral references:
 Official API and demonstration: https://gitee.com/itgsa_sharedviewkit/SharedViewDemo
 Motion parameter observations: device ROM OS4.0.0.16.XPCCNXM, HyperViewScale.
-Official supported-device integration: gsai.sdk:sharedview-kit:1.0.0.5,
-published at http://nexus.itgsa.com:5566/repository/sharedViewKit/.
+Official supported-device integration: gsai.sdk:sharedview-kit:1.0.0.6.
+ITGSA distributes the SDK separately from the Demo's MIT-licensed source.
+Artifact: https://gitee.com/itgsa_sharedviewkit/SharedViewDemo/blob/8a353abbd49ca922ae70253236efab81c68f1c3c/app/libs/sharedview-kit-1.0.0.6.aar
+SHA-256: 3aa639d89ea1d4a5f299f02ca5ea7e1491c36e358677e3988a81563a94a47b24
 The application fallback motion controller is authored locally using Compose animation APIs;
 no decompiled ROM implementation is bundled in the application.
 Rounded-window protocol adapter: locally authored calls to the ROM-provided
@@ -343,3 +351,8 @@ Source: https://chromium.googlesource.com/chromium/src/+/refs/tags/155.0.8059.16
 Google Maven artifact: org.chromium.net:cronet-bundled:500.1.0
 The library's distributed license text, including its bundled dependencies,
 is reproduced in cronet-bundled.LICENSE.
+
+Foldable hinge-driven frosted unfold interaction reference:
+marcoazeem/duo-open (MIT).
+https://github.com/marcoazeem/duo-open
+The in-app Compose RuntimeShader, AGSL frosted refraction shader, hinge angle tracking, and resting auto-clear behavior in BiliPai are implemented independently locally without copying upstream shader source.

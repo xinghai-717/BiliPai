@@ -243,7 +243,8 @@ internal class PortraitVideoEngagementSession(
     fun toggleLike() = submit(PortraitEngagementAction.LIKE) { model.toggleLike() }
     fun toggleFollow() = submit(PortraitEngagementAction.FOLLOW) { model.toggleFollow() }
     fun toggleDislike() = submit(PortraitEngagementAction.DISLIKE) { model.toggleDislike() }
-    fun toggleFavorite() = submit(PortraitEngagementAction.FAVORITE) { model.toggleFavorite() }
+    fun quickSaveFavorite(onSaved: (VideoSubjectSnapshot, Any) -> Unit) =
+        submit(PortraitEngagementAction.FAVORITE) { model.quickSaveFavorite(onSaved) }
     fun openCoinDialog() = submit(PortraitEngagementAction.COIN) { model.openCoinDialog() }
     fun confirmCoins(count: Int, alsoLike: Boolean) {
         if (!model.uiState.value.coinDialogVisible) return
@@ -523,7 +524,7 @@ internal fun PortraitVideoEngagementUi(
         if (state.tripleCelebrationVisible) Box(Modifier.fillMaxSize()) {
             key(state.tripleCelebrationId) {
                 TripleSuccessAnimation(
-                    visible = true, isCompact = true, size = 180.dp,
+                    visible = true,
                     modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 80.dp),
                     onAnimationEnd = { session.model.completeTripleCelebration(state.tripleCelebrationId) },
                 )

@@ -89,7 +89,7 @@ internal object CdnSpeedTest {
 
     fun currentResults(context: Context): List<CdnSpeedResult>? {
         val cached = report.value ?: return null
-        return resultsForNetwork(cached, context.getSystemService(ConnectivityManager::class.java)?.activeNetwork)
+        return resultsForNetwork(cached, com.android.purebilibili.core.store.DataSaverState.get(context).currentNetwork)
     }
 
     fun recommendedPreference(): PlaybackCdnPreference? {
@@ -132,7 +132,9 @@ internal object CdnSpeedTest {
             null
         }
         val sample = data?.dash?.video?.firstOrNull { track ->
-            (listOf(track.baseUrl) + track.backupUrl.orEmpty()).any(::isHostPortableCdnUrl)
+            (listOf(track.baseUrl) + track.backupUrl.orEmpty()).any {
+                isHostPortableCdnUrl(it) || isAkamaiCdnUrl(it)
+            }
         }
         if (sample == null) {
             send(CdnSpeedTestUpdate.Failed("无法获取测速视频流"))
@@ -147,7 +149,13 @@ internal object CdnSpeedTest {
             .sortedByDescending { it.host != null }
             .mapNotNull { preference ->
                 val url = applyPlaybackCdnPreference(candidates, preference).firstOrNull()?.videoUrl
-                    ?.takeIf { !isRiskyCdnUrl(it) && (preference.host == null || preference.host == hostFromCdnUrl(it)) }
+                    ?.takeUnless(::isRiskyCdnUrl)
+                    ?.takeIf {
+                        when (preference) {
+                            PlaybackCdnPreference.AKAMAI -> isAkamaiCdnUrl(it)
+                            else -> preference.host == null || preference.host == hostFromCdnUrl(it)
+                        }
+                    }
                     ?: return@mapNotNull null
                 preference to url
             }
@@ -156,9 +164,7 @@ internal object CdnSpeedTest {
             send(CdnSpeedTestUpdate.Failed("测速视频没有可用线路"))
             return
         }
-        val client = NetworkModule.playbackOkHttpClient.newBuilder()
-            .cache(null)
-            .followRedirects(false)
+        val client = CdnPlaybackDataSource.rangeClient.newBuilder()
             .retryOnConnectionFailure(false)
             .callTimeout(4, TimeUnit.SECONDS)
             .build()

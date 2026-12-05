@@ -1,5 +1,6 @@
 package com.android.purebilibili.feature.video.ui.components
 
+import com.android.purebilibili.app.StatusBarScrollableContent
 import com.android.purebilibili.core.ui.AppContentColors
 
 import android.widget.Toast
@@ -191,6 +192,7 @@ fun CommentSearchSheet(
             containerColor = MaterialTheme.colorScheme.surface,
             modifier = modifier,
         ) {
+            StatusBarScrollableContent(listState, overlay = true)
             // 在弹层窗口内部判断焦点，宿主失焦不应暂停当前可见的搜索窗口。
             val searchWorkActive = com.android.purebilibili.core.ui.rememberVisualWorkActive()
             val searchWorkOwner = remember { Any() }
@@ -442,7 +444,8 @@ fun CommentSearchSheet(
                     ) {
                         items(
                             items = filteredResults,
-                            key = { "${it.reply.rpid}_${it.isSubReply}" }
+                            key = { "${it.reply.rpid}_${it.isSubReply}" },
+                            contentType = { it.isSubReply },
                         ) { entry ->
                             // Keep full item geometry during entry so LazyColumn does not
                             // compose an entire result set as zero-height animation items.
@@ -734,12 +737,16 @@ private fun CommentSearchResultRow(
 private fun CommentSearchAvatar(item: ReplyItem, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val face = item.member.avatar
+    val avatarRequest = remember(context, face) {
+        ImageRequest.Builder(context)
+            .data(FormatUtils.fixImageUrl(face))
+            .size(144, 144)
+            .crossfade(true)
+            .build()
+    }
     Box(modifier = modifier) {
         AsyncImage(
-            model = ImageRequest.Builder(context)
-                .data(FormatUtils.fixImageUrl(face))
-                .crossfade(true)
-                .build(),
+            model = avatarRequest,
             contentDescription = item.member.uname,
             modifier = Modifier
                 .fillMaxSize()

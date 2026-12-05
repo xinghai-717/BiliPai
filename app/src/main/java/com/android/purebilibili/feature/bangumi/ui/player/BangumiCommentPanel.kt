@@ -45,6 +45,7 @@ import com.android.purebilibili.feature.dynamic.components.ImagePreviewSourceAnc
 import com.android.purebilibili.feature.dynamic.components.ImagePreviewTextContent
 import com.android.purebilibili.feature.home.components.biliPaiProgressiveTopBlur
 import com.android.purebilibili.feature.video.screen.VideoCommentTab
+import com.android.purebilibili.feature.video.screen.commentTitleScrollProgress
 import com.android.purebilibili.feature.video.screen.isVideoContentCommentListAtTop
 import com.android.purebilibili.feature.video.screen.rememberVideoCommentHeaderScrollConnection
 import com.android.purebilibili.feature.video.screen.resolveVideoContentTabBarCollapseProgress
@@ -55,6 +56,8 @@ import com.android.purebilibili.feature.video.ui.components.BottomInputBar
 import com.android.purebilibili.feature.video.ui.components.CommentFraudDetectingBanner
 import com.android.purebilibili.feature.video.ui.components.CommentSearchSheet
 import com.android.purebilibili.feature.video.ui.components.VideoCommentFloatingHeader
+import com.android.purebilibili.feature.video.ui.components.commentReplyButtonBottomInset
+import com.android.purebilibili.feature.video.ui.components.rememberVideoCommentBarGlassEnabled
 import com.android.purebilibili.feature.video.ui.components.resolveBottomInputBarContentBottomPadding
 import com.android.purebilibili.feature.video.ui.components.shouldShowVideoCommentBackToTop
 import com.android.purebilibili.feature.video.viewmodel.CommentSortMode
@@ -97,14 +100,15 @@ internal fun BangumiCommentPanel(
     val scope = rememberCoroutineScope()
     val themeConfig = LocalAppThemeConfig.current
     val liquidGlassEnabled = themeConfig.liquidGlassEnabled
+    val commentBarGlassEnabled = rememberVideoCommentBarGlassEnabled()
     val progressiveHeaderEnabled = themeConfig.progressiveTopBlurEnabled && !themeConfig.headerBlurEnabled
     val solidHeaderEnabled = themeConfig.progressiveTopFadeEnabled && !themeConfig.headerBlurEnabled
     val floatingHeader = liquidGlassEnabled || progressiveHeaderEnabled || solidHeaderEnabled
-    val backdropSource = if (liquidGlassEnabled || progressiveHeaderEnabled) {
+    val backdropSource = if (liquidGlassEnabled || progressiveHeaderEnabled || commentBarGlassEnabled) {
         com.android.purebilibili.core.ui.blur.rememberChromeBackdropSource()
     } else null
     val backdrop = backdropSource?.backdrop
-    val needsHaze = !liquidGlassEnabled && (themeConfig.headerBlurEnabled || themeConfig.bottomBarBlurEnabled)
+    val needsHaze = !liquidGlassEnabled && themeConfig.headerBlurEnabled
     val hazeState = if (needsHaze) remember { HazeState() } else null
     val density = LocalDensity.current
     val commentHeaderHeightPx = remember(density, liquidGlassEnabled) {
@@ -121,17 +125,22 @@ internal fun BangumiCommentPanel(
         listState = listState,
         collapsePx = headerCollapsePx,
         maxCollapsePx = commentHeaderHeightProvider,
-        enabled = true,
+        enabled = hideSortDock,
     )
     val titleCollapseProgress = {
-        resolveVideoContentTabBarCollapseProgress(
-            collapsePx = headerCollapsePx.floatValue,
-            maxCollapsePx = commentHeaderHeightPx.floatValue,
-            selectedTabIndex = 1,
-            listAtTop = isVideoContentCommentListAtTop(
-                listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset,
-            ),
-        )
+        val headerHeight = commentHeaderHeightProvider()
+        if (hideSortDock) {
+            resolveVideoContentTabBarCollapseProgress(
+                collapsePx = headerCollapsePx.floatValue,
+                maxCollapsePx = headerHeight,
+                selectedTabIndex = 1,
+                listAtTop = isVideoContentCommentListAtTop(
+                    listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset,
+                ),
+            )
+        } else {
+            listState.commentTitleScrollProgress(headerHeight)
+        }
     }
     val visibleHeaderHeight = {
         val height = commentHeaderHeightPx.floatValue
@@ -161,9 +170,14 @@ internal fun BangumiCommentPanel(
     }
     val bottomPadding = resolveBottomInputBarContentBottomPadding(
         showBar = true,
-        floatingLiquidGlass = liquidGlassEnabled,
+        floatingLiquidGlass = commentBarGlassEnabled,
         showActionButtonsFallback = false,
-    ) + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        replyButtonBottomInset = if (commentBarGlassEnabled) 0.dp else commentReplyButtonBottomInset(),
+    ) + if (commentBarGlassEnabled) {
+        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    } else {
+        0.dp
+    }
 
     val listPadding = remember(density, bottomPadding, topContentInsetPx) {
         videoContentPadding(topContentInsetPx, bottomPadding, density)
@@ -284,6 +298,7 @@ internal fun BangumiCommentPanel(
             }
             BottomInputBar(
                 modifier = Modifier.align(Alignment.BottomCenter),
+                floatingLiquidGlass = commentBarGlassEnabled,
                 isLiked = isLiked,
                 likeStatusKnown = likeStatusKnown,
                 isFavorited = isFavorited,
@@ -293,14 +308,14 @@ internal fun BangumiCommentPanel(
                 onCoinClick = onCoinClick,
                 onShareClick = onShareClick,
                 onCommentClick = onRootCommentClick,
-                backdrop = if (liquidGlassEnabled) backdrop else null,
-                hazeState = hazeState,
+                backdrop = if (commentBarGlassEnabled) backdrop else null,
                 isScrollInProgressProvider = { listState.isScrollInProgress },
                 scrollPositionProvider = { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset },
                 showActionButtons = showActionButtons,
             )
             AppLiquidGlassBackToTopButton(
                 visible = rememberBackToTopButtonEnabled() && showBackToTop,
+                statusBarCanScroll = { !showSearch && listState.canScrollBackward },
                 backdrop = backdrop,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)

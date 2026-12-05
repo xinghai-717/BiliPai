@@ -2,6 +2,8 @@
 
 package com.android.purebilibili.feature.settings
 
+import com.android.purebilibili.app.StatusBarScrollableContent
+
 import com.android.purebilibili.core.theme.SeedPaletteStyle
 import com.android.purebilibili.core.theme.SeedPresetColors
 import com.android.purebilibili.core.theme.SeedPresetColorNames
@@ -316,6 +318,7 @@ fun AppearanceSettingsContent(
         }
     }
     val listState = rememberLazyListState()
+    StatusBarScrollableContent(listState)
     val focusRequest by SettingsSearchFocusController.request.collectAsStateWithLifecycle()
     // Animation Trigger
     val displayModeTint = rememberAdaptiveSemanticIconTint(AppContentColors.accent())
@@ -1426,17 +1429,22 @@ fun AppearanceSettingsContent(
                         AppPreferenceDivider()
 
                         SettingsItemAnchor("appearance.app_ui_scale_preset") {
+                            val useFineTuning = state.appDpiOverridePercent > 0
                             SettingsSingleChoicePreference(
                                 icon = rememberSettingsSemanticIcon(SettingsIconRole.DISPLAY_SCALE),
                                 title = context.getString(R.string.appearance_setting_ui_scale_title),
-                                subtitle = context.getString(R.string.appearance_ui_scale_summary),
+                                subtitle = if (useFineTuning) {
+                                    context.getString(R.string.appearance_ui_scale_fine_tuning_active)
+                                } else {
+                                    context.getString(R.string.appearance_ui_scale_summary)
+                                },
                                 options = resolveAppUiScaleSegmentOptions().map { it.copy(label = context.getString(when (it.value) {
                                     AppUiScalePreset.COMPACT -> R.string.appearance_ui_scale_compact
                                     AppUiScalePreset.STANDARD -> R.string.appearance_ui_scale_standard
                                     AppUiScalePreset.COMFORTABLE -> R.string.appearance_ui_scale_comfortable
                                     AppUiScalePreset.LARGE -> R.string.appearance_ui_scale_large
                                 })) },
-                                selectedValue = state.appUiScalePreset,
+                                selectedValue = state.appUiScalePreset.takeUnless { useFineTuning },
                                 optionLeading = { value -> SettingsOptionPreviewThumb(SettingsOptionPreview.Density(value.densityMultiplier)) },
                                 onSelectionChange = { preset ->
                                     viewModel.setAppUiScalePreset(preset)
@@ -1510,8 +1518,6 @@ fun AppearanceSettingsContent(
                     val splashRandomEnabled by remember(context) { com.android.purebilibili.core.store.SettingsManager.getSplashRandomEnabled(context) }.collectAsStateWithLifecycle(initialValue = false)
                     val splashRandomPoolUris by remember(context) { com.android.purebilibili.core.store.SettingsManager.getSplashRandomPoolUris(context) }.collectAsStateWithLifecycle(initialValue = emptyList())
                     val splashIconAnimationEnabled by remember(context) { com.android.purebilibili.core.store.SettingsManager.getSplashIconAnimationEnabled(context) }.collectAsStateWithLifecycle(initialValue = true)
-                    val startupAnimationStyle by remember(context) { SettingsManager.getStartupAnimationStyle(context) }
-                        .collectAsStateWithLifecycle(initialValue = SettingsManager.getStartupAnimationStyleSync(context))
                     // 复用页面已订阅的开屏壁纸，列表项回收后不重新订阅和回退占位值。
                     val splashWallpaperUri = splashWallpaperFallbackUri
                     val hasSplashWallpaper = !splashWallpaperUri.isNullOrBlank()
@@ -1645,26 +1651,6 @@ fun AppearanceSettingsContent(
                             checked = splashIconAnimationEnabled,
                             onCheckedChange = { viewModel.toggleSplashIconAnimationEnabled(it) },
                             iconTint = AppContentColors.secondaryText()
-                        )
-                    }
-
-                    SettingsItemAnchor("appearance.startup_animation_style") {
-                        SettingsSingleChoicePreference(
-                            icon = rememberSettingsSemanticIcon(SettingsIconRole.SPLASH_ANIMATION_STYLE),
-                            title = context.getString(R.string.appearance_startup_animation_style_title),
-                            subtitle = context.getString(R.string.appearance_startup_animation_style_summary),
-                            options = com.android.purebilibili.core.store.StartupAnimationStyle.entries.map {
-                                AppSegmentOption(
-                                    it,
-                                    context.getString(when (it) {
-                                        com.android.purebilibili.core.store.StartupAnimationStyle.ICON_FLYOUT -> R.string.appearance_startup_animation_icon_flyout
-                                        com.android.purebilibili.core.store.StartupAnimationStyle.BLUE_SNOW_MAID -> R.string.appearance_startup_animation_maid
-                                    }),
-                                )
-                            },
-                            selectedValue = startupAnimationStyle,
-                            enabled = splashIconAnimationEnabled,
-                            onSelectionChange = viewModel::setStartupAnimationStyle
                         )
                     }
 
@@ -2090,6 +2076,8 @@ fun AppearanceSettingsContent(
                 AppPreferenceGroup(segment = AppPreferenceGroupSegment.LAST) {
                     com.android.purebilibili.feature.settings.RecommendRetentionPreference()
                     AppPreferenceDivider(modifier = Modifier.padding(start = 16.dp))
+                    com.android.purebilibili.feature.settings.HomeBackgroundAutoRefreshPreference()
+                    AppPreferenceDivider(modifier = Modifier.padding(start = 16.dp))
                     SettingsItemAnchor("appearance.home_refresh_count") {
                         AppSliderDialogPreference(
                             icon = rememberSettingsSemanticIcon(SettingsIconRole.REFRESH_COUNT),
@@ -2123,6 +2111,20 @@ fun AppearanceSettingsContent(
                                 }
                             },
                             iconTint = AppContentColors.secondaryText()
+                        )
+                    }
+
+                    AppPreferenceDivider(modifier = Modifier.padding(start = 16.dp))
+                    SettingsItemAnchor("appearance.refresh_locator_button_visible") {
+                        AppSwitchPreference(
+                            icon = rememberSettingsSemanticIcon(SettingsIconRole.REFRESH_LOCATOR_BUTTON),
+                            title = settingItemTitle("appearance.refresh_locator_button_visible", context),
+                            subtitle = context.getString(R.string.appearance_refresh_locator_button_description),
+                            checked = homeConfiguration.refreshLocatorButtonVisible,
+                            onCheckedChange = { visible ->
+                                scope.launch { SettingsManager.setRefreshLocatorButtonVisible(context, visible) }
+                            },
+                            iconTint = AppContentColors.secondaryText(),
                         )
                     }
 
@@ -2549,6 +2551,19 @@ fun AppearanceSettingsContent(
                                     }
                                 },
                                 iconTint = AppContentColors.secondaryText()
+                            )
+                        }
+
+                        AppPreferenceDivider(modifier = Modifier.padding(start = 16.dp))
+                        SettingsItemAnchor("appearance.video_card_open_up_space") {
+                            AppSwitchPreference(
+                                icon = rememberSettingsVector(R.drawable.ph_user_24, R.drawable.ms_person_24),
+                                title = settingItemTitle("appearance.video_card_open_up_space", context),
+                                subtitle = context.getString(R.string.appearance_card_open_up_space_summary),
+                                checked = homeConfiguration.videoCardOpenUpSpace,
+                                onCheckedChange = { enabled ->
+                                    scope.launch { SettingsManager.setVideoCardOpenUpSpace(context, enabled) }
+                                },
                             )
                         }
 
@@ -3096,7 +3111,7 @@ private fun resolveDpiOverrideSubtitle(
     val modeLabel = if (currentOverridePercent > 0) {
         context.getString(R.string.appearance_display_scale_current, currentOverridePercent)
     } else {
-        context.getString(R.string.appearance_display_scale_follow_system)
+        context.getString(R.string.appearance_display_scale_use_preset)
     }
     return context.getString(
         R.string.appearance_display_metrics_system,

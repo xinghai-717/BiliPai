@@ -1,6 +1,8 @@
 // 文件路径: feature/video/ui/components/CollectionSheet.kt
 package com.android.purebilibili.feature.video.ui.components
 
+import com.android.purebilibili.app.StatusBarScrollableContent
+
 import com.android.purebilibili.core.util.rememberHapticFeedback
 import com.android.purebilibili.core.util.HapticType
 
@@ -317,7 +319,7 @@ fun CollectionSheet(
                             AppText(
                                 text = "简介",
                                 tapToCopyEnabled = false,
-                                style = MaterialTheme.typography.labelLarge,
+                                style = com.android.purebilibili.core.ui.appSectionLabelTextStyle(),
                                 fontWeight = FontWeight.Bold,
                                 color = AppContentColors.primaryText(),
                                 modifier = Modifier.alignByBaseline()
@@ -340,7 +342,7 @@ fun CollectionSheet(
                         AppText(
                             text = "${ugcSeason.ep_count} 集 · 总播放 ${FormatUtils.formatStat(totalPlays)}",
                             tapToCopyEnabled = false,
-                            style = MaterialTheme.typography.labelLarge,
+                            style = com.android.purebilibili.core.ui.appSectionLabelTextStyle(),
                             fontWeight = FontWeight.Bold,
                             color = AppContentColors.primaryText()
                         )
@@ -393,6 +395,7 @@ fun CollectionSheet(
             }
 
             // ── 视频列表 ──
+            StatusBarScrollableContent(listState, overlay = true)
             LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -478,11 +481,16 @@ internal fun CollectionEpisodeRow(
                     .background(MaterialTheme.colorScheme.surfaceVariant)
             ) {
                 arc?.pic?.takeIf { it.isNotBlank() }?.let { pic ->
-                    AsyncImage(
-                        model = ImageRequest.Builder(LocalContext.current)
+                    val coverContext = LocalContext.current
+                    val coverRequest = remember(coverContext, pic) {
+                        ImageRequest.Builder(coverContext)
                             .data(FormatUtils.resolveVideoCoverUrl(pic, useLowQuality = false))
+                            .size(480, 300)
                             .crossfade(true)
-                            .build(),
+                            .build()
+                    }
+                    AsyncImage(
+                        model = coverRequest,
                         contentDescription = episode.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()

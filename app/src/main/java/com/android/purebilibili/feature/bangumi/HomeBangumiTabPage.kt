@@ -53,6 +53,7 @@ fun HomeBangumiTabPage(
     contentPadding: PaddingValues,
     onBangumiClick: (Long) -> Unit,
     onBangumiEpisodeClick: (Long, Long) -> Unit,
+    homeTopPagerSwipeEnabled: Boolean,
     initialType: Int = 1,
     scrollToTopRequestId: Int = 0,
     viewModel: BangumiHubViewModel = viewModel(),
@@ -67,10 +68,19 @@ fun HomeBangumiTabPage(
     )
     val inHubHome = state.page == BangumiHubPage.HOME
     val snackbarHostState = remember { SnackbarHostState() }
+    val bulletinController = com.android.purebilibili.core.ui.components.LocalAppBulletinController.current
     val handleBack: () -> Unit = { viewModel.consumeBack() }
     LocalNavigationBackHandler(enabled = pageActive && !inHubHome, onBackCompleted = handleBack)
-    LaunchedEffect(viewModel, pageActive) {
-        if (pageActive) viewModel.messages.collect { snackbarHostState.showSnackbar(it) }
+    LaunchedEffect(viewModel, pageActive, bulletinController) {
+        if (pageActive) {
+            viewModel.messages.collect { message ->
+                if (bulletinController != null) {
+                    bulletinController.show(message = message)
+                } else {
+                    snackbarHostState.showSnackbar(message)
+                }
+            }
+        }
     }
     val context = LocalContext.current
     val showPgcTimeline by SettingsManager.getShowPgcTimeline(context)
@@ -112,6 +122,7 @@ fun HomeBangumiTabPage(
                 BangumiHubContent(
                     state = state,
                     channelPagerState = channelPager,
+                    yieldChannelSwipeAtBoundary = homeTopPagerSwipeEnabled,
                     onPrepareChannel = viewModel::prepareHomeChannel,
                     onBangumiClick = onBangumiClick,
                     onEpisodeClick = onBangumiEpisodeClick,
@@ -189,10 +200,12 @@ fun HomeBangumiTabPage(
                 )
             }
         }
-        AppSnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier.align(Alignment.BottomCenter)
-                .padding(bottom = contentPadding.calculateBottomPadding()),
-        )
+        if (bulletinController == null) {
+            AppSnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .padding(bottom = contentPadding.calculateBottomPadding()),
+            )
+        }
     }
 }

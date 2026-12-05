@@ -34,11 +34,13 @@ internal fun VideoDetailSkeletonHandoff(
     }
     Box(modifier) {
         if (retainSkeleton) {
-            // 入场等待只保留静态占位；放行后的扫光继续由原有可见性门控控制。
-            CompositionLocalProvider(
-                LocalVideoSkeletonAnimationAllowed provides
-                    (entryContentReady && LocalVideoSkeletonAnimationAllowed.current),
-            ) { skeleton() }
+            // 正文带有自己的分栏底色，淡入时自然盖住骨架。
+            Box(Modifier.fillMaxSize()) {
+                CompositionLocalProvider(
+                    LocalVideoSkeletonAnimationAllowed provides
+                        (entryContentReady && LocalVideoSkeletonAnimationAllowed.current),
+                ) { skeleton() }
+            }
         }
         if (mountContent) {
             Box(

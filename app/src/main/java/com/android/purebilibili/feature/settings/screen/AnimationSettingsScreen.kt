@@ -1,7 +1,12 @@
 // 文件路径: feature/settings/AnimationSettingsScreen.kt
 package com.android.purebilibili.feature.settings
 
+import com.android.purebilibili.app.StatusBarScrollableContent
+
 import com.android.purebilibili.core.ui.AppContentColors
+import com.android.purebilibili.feature.settings.screen.FoldableUnfoldDiagnosticsSheet
+import com.android.purebilibili.feature.settings.screen.FoldableUnfoldLivePreviewCard
+import com.android.purebilibili.feature.settings.screen.rememberFoldableDiagnosticsEntrySubtitle
 import android.content.Intent
 import androidx.compose.ui.platform.LocalConfiguration
 import com.android.purebilibili.core.ui.findHostActivity
@@ -82,10 +87,14 @@ import kotlin.math.roundToInt
 private fun localizedAnimationSettingTitle(settingId: String): String {
     val titleResId = when (settingId) {
             "animation.ui_entrance_animation_enabled" -> R.string.animation_title_ui_entrance
+            "animation.foldable_unfold_effect_enabled" -> R.string.animation_title_foldable_unfold
+            "animation.foldable_unfold_effect_intensity" -> R.string.animation_title_foldable_unfold_intensity
+            "animation.foldable_unfold_effect_mode" -> R.string.animation_title_foldable_unfold_mode
+            "animation.foldable_unfold_diagnostics" -> R.string.animation_title_foldable_unfold_diagnostics
             "animation.global_drag_feedback_enabled" -> R.string.animation_title_drag_feedback
             "animation.haptic_feedback_enabled" -> R.string.animation_title_haptic
+            HAPTIC_TEXTURE_SETTING_ID -> R.string.animation_title_haptic_texture
             "animation.global_text_tap_copy_enabled" -> R.string.animation_title_tap_copy
-            "animation.maid_lottie_animation_enabled" -> R.string.animation_title_maid
             "animation.card_animation_enabled" -> R.string.animation_title_card_entrance
             "animation.card_transition_enabled" -> R.string.animation_title_card_transition
             "animation.app_navigation_settings.miuix_transition_blur_enabled" -> R.string.animation_title_back_blur
@@ -184,10 +193,12 @@ fun AnimationSettingsContent(
         }
     }
     val listState = rememberLazyListState()
+    StatusBarScrollableContent(listState)
     val focusRequest by SettingsSearchFocusController.request.collectAsStateWithLifecycle()
     LaunchedEffect(focusRequest?.token, state.hapticFeedbackEnabled) {
         val request = focusRequest ?: return@LaunchedEffect
         if (!state.hapticFeedbackEnabled && (request.settingId == HAPTIC_SCENES_SETTING_ID ||
+                request.settingId == HAPTIC_TEXTURE_SETTING_ID ||
                 request.settingId?.startsWith("animation.haptic_scene.") == true)) {
             SettingsSearchFocusController.submit(
                 target = SettingsSearchTarget.ANIMATION,
@@ -220,16 +231,34 @@ fun AnimationSettingsContent(
     }
     val homeConfiguration = rememberSettingsHomeConfiguration()
     val themeConfiguration = com.android.purebilibili.core.ui.LocalAppThemeConfig.current
+    val previewView = androidx.compose.ui.platform.LocalView.current
+    val hapticTexture by remember(context) { SettingsManager.getHapticTexture(context) }
+        .collectAsStateWithLifecycle(initialValue = themeConfiguration.hapticTexture)
     val isLiquidGlassAvailable = shouldAllowHomeChromeLiquidGlass(Build.VERSION.SDK_INT)
     val liquidGlassPreviewImageUri by remember(context) { SettingsManager.getLiquidGlassPreviewImageUri(context) }
         .collectAsStateWithLifecycle(initialValue = null)
     val liquidGlassAdvancedSettings = homeConfiguration.liquidGlassAdvancedSettings
     val uiEntranceAnimationEnabled by remember(context) { SettingsManager.getUiEntranceAnimationEnabled(context) }
         .collectAsStateWithLifecycle(initialValue = themeConfiguration.uiEntranceAnimationEnabled)
+    val foldableUnfoldAdaptiveInfo = LocalAppWindowAdaptiveInfo.current
+    val foldableUnfoldEffectSupported = com.android.purebilibili.core.ui.foldable.rememberFoldableUnfoldEffectSupported(
+        adaptiveInfo = foldableUnfoldAdaptiveInfo,
+    )
+    val foldableUnfoldEffectEnabled by remember(context) { SettingsManager.getFoldableUnfoldEffectEnabled(context) }
+        .collectAsStateWithLifecycle(initialValue = true)
+    val foldableUnfoldEffectIntensity by remember(context) { SettingsManager.getFoldableUnfoldEffectIntensity(context) }
+        .collectAsStateWithLifecycle(
+            initialValue = com.android.purebilibili.core.ui.foldable.FoldableUnfoldFrostIntensity.STANDARD
+        )
+    val foldableUnfoldEffectMode by remember(context) { SettingsManager.getFoldableUnfoldEffectMode(context) }
+        .collectAsStateWithLifecycle(
+            initialValue = com.android.purebilibili.core.ui.foldable.FoldableUnfoldFoldMode.AUTO
+        )
+    var showFoldableDiagnosticsSheet by remember { mutableStateOf(false) }
     val globalDragFeedbackEnabled by remember(context) { SettingsManager.getGlobalDragFeedbackEnabled(context) }
         .collectAsStateWithLifecycle(initialValue = themeConfiguration.globalDragFeedbackEnabled)
-    val maidLottieAnimationEnabled by remember(context) { SettingsManager.getMaidLottieAnimationEnabled(context) }
-        .collectAsStateWithLifecycle(initialValue = false)
+    val externalDragShareEnabled by remember(context) { SettingsManager.getExternalDragShareEnabled(context) }
+        .collectAsStateWithLifecycle(initialValue = true)
     val skeletonBreathingEnabled = com.android.purebilibili.core.ui.skeleton.rememberSkeletonBreathingEnabled()
     val appNavigationSettings = rememberSettingsNavigationConfiguration()
     val transitionWindowConfiguration = LocalConfiguration.current
@@ -343,8 +372,6 @@ fun AnimationSettingsContent(
             item(key = "animation_glass", contentType = "settings_preference_group") {
                 val liquidControlsUseThemeColor by remember(context) { SettingsManager.getLiquidControlsUseThemeColor(context) }
                     .collectAsStateWithLifecycle(initialValue = themeConfiguration.liquidControlsUseThemeColor)
-                val switchThumbMode by remember(context) { SettingsManager.getLiquidSwitchThumbMode(context) }
-                    .collectAsStateWithLifecycle(initialValue = themeConfiguration.liquidSwitchThumbMode)
                 val themeSwitchTransitionController = com.android.purebilibili.core.theme.LocalThemeSwitchTransitionController.current
                 var liquidGlassSwitchAnchorCenter by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Unspecified) }
                 AppPreferenceGroup(segment = AppPreferenceGroupSegment.FIRST) {
@@ -399,16 +426,27 @@ fun AnimationSettingsContent(
                     }
                     AppPreferenceDivider()
                     SettingsItemAnchor("appearance.switch_thumb_mode") {
+                        val settingsSwitchesUseGlass = isLiquidGlassAvailable && themeConfiguration.liquidGlassEnabled
+                        val switchThumbModeAvailable = isLiquidGlassAvailable && (
+                            themeConfiguration.liquidGlassEnabled ||
+                                themeConfiguration.playerGlassEnabled ||
+                                themeConfiguration.popupGlassEnabled
+                            )
                         SettingsSingleChoicePreference(
                             icon = rememberSettingsSemanticIcon(SettingsIconRole.SWITCH_THUMB_MODE),
                             title = settingItemTitle("appearance.switch_thumb_mode"),
-                            subtitle = "选择开关滑块的颜色",
+                            subtitle = stringResource(
+                                when {
+                                    !isLiquidGlassAvailable -> R.string.appearance_liquid_glass_unsupported
+                                    settingsSwitchesUseGlass -> R.string.appearance_switch_thumb_mode_summary
+                                    else -> R.string.appearance_switch_thumb_mode_settings_scene_summary
+                                }
+                            ),
                             options = com.android.purebilibili.core.ui.LiquidSwitchThumbMode.entries.map {
                                 AppSegmentOption(it, it.label)
                             },
-                            selectedValue = switchThumbMode,
-                            // 拇指强制色只作用于液态玻璃开启后的开关；关闭玻璃时不可选。
-                            enabled = state.androidNativeLiquidGlassEnabled && isLiquidGlassAvailable,
+                            selectedValue = themeConfiguration.liquidSwitchThumbMode,
+                            enabled = switchThumbModeAvailable,
                             onSelectionChange = { mode ->
                                 scope.launch { SettingsManager.setLiquidSwitchThumbMode(context, mode) }
                             },
@@ -971,6 +1009,126 @@ fun AnimationSettingsContent(
                                 iconTint = AppContentColors.secondaryText()
                             )
                         }
+                        if (foldableUnfoldEffectSupported) {
+                            AppPreferenceDivider()
+                            SettingsItemAnchor("animation.foldable_unfold_effect_enabled") {
+                                AppSwitchPreference(
+                                    icon = rememberSettingsSemanticIcon(SettingsIconRole.FOLDABLE_UNFOLD_EFFECT),
+                                    title = localizedAnimationSettingTitle("animation.foldable_unfold_effect_enabled"),
+                                    subtitle = stringResource(R.string.animation_foldable_unfold_summary),
+                                    checked = foldableUnfoldEffectEnabled,
+                                    onCheckedChange = { value ->
+                                        scope.launch {
+                                            SettingsManager.setFoldableUnfoldEffectEnabled(context, value)
+                                        }
+                                    },
+                                    iconTint = AppContentColors.secondaryText()
+                                )
+                            }
+                            if (foldableUnfoldEffectEnabled) {
+                                AppPreferenceDivider()
+                                SettingsItemAnchor("animation.foldable_unfold_effect_intensity") {
+                                    SettingsSingleChoicePreference(
+                                        icon = rememberSettingsSemanticIcon(SettingsIconRole.FOLDABLE_UNFOLD_INTENSITY),
+                                        title = localizedAnimationSettingTitle("animation.foldable_unfold_effect_intensity"),
+                                        subtitle = when (foldableUnfoldEffectIntensity) {
+                                            com.android.purebilibili.core.ui.foldable.FoldableUnfoldFrostIntensity.GENTLE ->
+                                                stringResource(R.string.animation_foldable_unfold_intensity_gentle_summary)
+                                            com.android.purebilibili.core.ui.foldable.FoldableUnfoldFrostIntensity.STANDARD ->
+                                                stringResource(R.string.animation_foldable_unfold_intensity_standard_summary)
+                                            com.android.purebilibili.core.ui.foldable.FoldableUnfoldFrostIntensity.RICH ->
+                                                stringResource(R.string.animation_foldable_unfold_intensity_rich_summary)
+                                        },
+                                        options = listOf(
+                                            AppSegmentOption(
+                                                value = com.android.purebilibili.core.ui.foldable.FoldableUnfoldFrostIntensity.GENTLE,
+                                                label = stringResource(R.string.animation_foldable_unfold_intensity_gentle),
+                                                description = stringResource(R.string.animation_foldable_unfold_intensity_gentle_summary),
+                                            ),
+                                            AppSegmentOption(
+                                                value = com.android.purebilibili.core.ui.foldable.FoldableUnfoldFrostIntensity.STANDARD,
+                                                label = stringResource(R.string.animation_foldable_unfold_intensity_standard),
+                                                description = stringResource(R.string.animation_foldable_unfold_intensity_standard_summary),
+                                            ),
+                                            AppSegmentOption(
+                                                value = com.android.purebilibili.core.ui.foldable.FoldableUnfoldFrostIntensity.RICH,
+                                                label = stringResource(R.string.animation_foldable_unfold_intensity_rich),
+                                                description = stringResource(R.string.animation_foldable_unfold_intensity_rich_summary),
+                                            ),
+                                        ),
+                                        selectedValue = foldableUnfoldEffectIntensity,
+                                        onSelectionChange = { intensity ->
+                                            scope.launch {
+                                                SettingsManager.setFoldableUnfoldEffectIntensity(context, intensity)
+                                            }
+                                        },
+                                        iconTint = AppContentColors.secondaryText(),
+                                    )
+                                }
+                                AppPreferenceDivider()
+                                SettingsItemAnchor("animation.foldable_unfold_effect_mode") {
+                                    SettingsSingleChoicePreference(
+                                        icon = rememberSettingsSemanticIcon(SettingsIconRole.FOLDABLE_UNFOLD_MODE),
+                                        title = localizedAnimationSettingTitle("animation.foldable_unfold_effect_mode"),
+                                        subtitle = when (foldableUnfoldEffectMode) {
+                                            com.android.purebilibili.core.ui.foldable.FoldableUnfoldFoldMode.AUTO ->
+                                                stringResource(R.string.animation_foldable_unfold_mode_auto_summary)
+                                            com.android.purebilibili.core.ui.foldable.FoldableUnfoldFoldMode.SYMMETRIC ->
+                                                stringResource(R.string.animation_foldable_unfold_mode_symmetric_summary)
+                                            com.android.purebilibili.core.ui.foldable.FoldableUnfoldFoldMode.SINGLE_LEFT ->
+                                                stringResource(R.string.animation_foldable_unfold_mode_single_left_summary)
+                                            com.android.purebilibili.core.ui.foldable.FoldableUnfoldFoldMode.SINGLE_RIGHT ->
+                                                stringResource(R.string.animation_foldable_unfold_mode_single_right_summary)
+                                        },
+                                        options = listOf(
+                                            AppSegmentOption(
+                                                value = com.android.purebilibili.core.ui.foldable.FoldableUnfoldFoldMode.AUTO,
+                                                label = stringResource(R.string.animation_foldable_unfold_mode_auto),
+                                                description = stringResource(R.string.animation_foldable_unfold_mode_auto_summary),
+                                            ),
+                                            AppSegmentOption(
+                                                value = com.android.purebilibili.core.ui.foldable.FoldableUnfoldFoldMode.SYMMETRIC,
+                                                label = stringResource(R.string.animation_foldable_unfold_mode_symmetric),
+                                                description = stringResource(R.string.animation_foldable_unfold_mode_symmetric_summary),
+                                            ),
+                                            AppSegmentOption(
+                                                value = com.android.purebilibili.core.ui.foldable.FoldableUnfoldFoldMode.SINGLE_LEFT,
+                                                label = stringResource(R.string.animation_foldable_unfold_mode_single_left),
+                                                description = stringResource(R.string.animation_foldable_unfold_mode_single_left_summary),
+                                            ),
+                                            AppSegmentOption(
+                                                value = com.android.purebilibili.core.ui.foldable.FoldableUnfoldFoldMode.SINGLE_RIGHT,
+                                                label = stringResource(R.string.animation_foldable_unfold_mode_single_right),
+                                                description = stringResource(R.string.animation_foldable_unfold_mode_single_right_summary),
+                                            ),
+                                        ),
+                                        selectedValue = foldableUnfoldEffectMode,
+                                        onSelectionChange = { mode ->
+                                            scope.launch {
+                                                SettingsManager.setFoldableUnfoldEffectMode(context, mode)
+                                            }
+                                        },
+                                        iconTint = AppContentColors.secondaryText(),
+                                    )
+                                }
+                                AppPreferenceDivider()
+                                FoldableUnfoldLivePreviewCard(
+                                    intensity = foldableUnfoldEffectIntensity,
+                                    foldMode = foldableUnfoldEffectMode,
+                                    onOpenDiagnostics = { showFoldableDiagnosticsSheet = true },
+                                )
+                            }
+                            AppPreferenceDivider()
+                            SettingsItemAnchor("animation.foldable_unfold_diagnostics") {
+                                AppPreference(
+                                    icon = rememberSettingsSemanticIcon(SettingsIconRole.FOLDABLE_UNFOLD_DIAGNOSTICS),
+                                    title = localizedAnimationSettingTitle("animation.foldable_unfold_diagnostics"),
+                                    subtitle = rememberFoldableDiagnosticsEntrySubtitle(),
+                                    onClick = { showFoldableDiagnosticsSheet = true },
+                                    iconTint = AppContentColors.secondaryText(),
+                                )
+                            }
+                        }
                         AppPreferenceDivider()
                         SettingsItemAnchor("animation.global_drag_feedback_enabled") {
                             AppSwitchPreference(
@@ -980,6 +1138,23 @@ fun AnimationSettingsContent(
                                 checked = globalDragFeedbackEnabled,
                                 onCheckedChange = { value ->
                                     scope.launch { SettingsManager.setGlobalDragFeedbackEnabled(context, value) }
+                                },
+                                iconTint = AppContentColors.secondaryText(),
+                            )
+                        }
+                        AppPreferenceDivider()
+                        SettingsItemAnchor("animation.external_drag_share_enabled") {
+                            AppSwitchPreference(
+                                icon = rememberSettingsSemanticIcon(SettingsIconRole.SETTINGS_SHARE),
+                                title = settingItemTitle("animation.external_drag_share_enabled"),
+                                subtitle = if (externalDragShareEnabled) {
+                                    "允许长按分享卡片或用键鼠拖拽内容至中转站、原子岛与分屏窗口"
+                                } else {
+                                    "关闭后不再从卡片或分享预览发起跨应用系统拖拽"
+                                },
+                                checked = externalDragShareEnabled,
+                                onCheckedChange = { value ->
+                                    scope.launch { SettingsManager.setExternalDragShareEnabled(context, value) }
                                 },
                                 iconTint = AppContentColors.secondaryText(),
                             )
@@ -996,6 +1171,33 @@ fun AnimationSettingsContent(
                             )
                         }
                         if (state.hapticFeedbackEnabled) {
+                            AppPreferenceDivider()
+                            SettingsItemAnchor(HAPTIC_TEXTURE_SETTING_ID) {
+                                SettingsSingleChoicePreference(
+                                    icon = rememberSettingsSemanticIcon(SettingsIconRole.HAPTIC_TEXTURE),
+                                    title = localizedAnimationSettingTitle(HAPTIC_TEXTURE_SETTING_ID),
+                                    subtitle = hapticTexture.description,
+                                    options = com.android.purebilibili.core.ui.AppHapticTexture.entries.map { texture ->
+                                        AppSegmentOption(
+                                            value = texture,
+                                            label = texture.label,
+                                            description = texture.description,
+                                        )
+                                    },
+                                    selectedValue = hapticTexture,
+                                    onSelectionChange = { selected ->
+                                        com.android.purebilibili.core.ui.AppActionHaptics.dispatch {
+                                            com.android.purebilibili.core.ui.performRichHapticFeedback(
+                                                view = previewView,
+                                                pattern = com.android.purebilibili.core.ui.AppRichHapticPattern.ACTION_CONFIRM,
+                                                texture = selected,
+                                            )
+                                        }
+                                        scope.launch { SettingsManager.setHapticTexture(context, selected) }
+                                    },
+                                    iconTint = AppContentColors.secondaryText(),
+                                )
+                            }
                             AppPreferenceDivider()
                             HapticScenePreference(enabled = true)
                         }
@@ -1030,32 +1232,6 @@ fun AnimationSettingsContent(
                                     color = AppContentColors.secondaryText()
                                 )
                             }
-                        }
-                    }
-                }
-            }
-
-            item(key = "animation_maid_lottie_title") {
-                Box(modifier = Modifier.entrance()) {
-                    AppPreferenceSectionTitle(stringResource(R.string.animation_section_maid))
-                }
-            }
-            item(key = "animation_maid_lottie") {
-                Box(modifier = Modifier.entrance()) {
-                    AppPreferenceGroup {
-                        SettingsItemAnchor("animation.maid_lottie_animation_enabled") {
-                            AppSwitchPreference(
-                                icon = rememberSettingsSemanticIcon(SettingsIconRole.ANIMATION),
-                                title = localizedAnimationSettingTitle("animation.maid_lottie_animation_enabled"),
-                                subtitle = stringResource(R.string.animation_maid_summary),
-                                checked = maidLottieAnimationEnabled,
-                                onCheckedChange = { enabled ->
-                                    scope.launch {
-                                        SettingsManager.setMaidLottieAnimationEnabled(context, enabled)
-                                    }
-                                },
-                                iconTint = AppContentColors.secondaryText(),
-                            )
                         }
                     }
                 }
@@ -1173,6 +1349,12 @@ fun AnimationSettingsContent(
                     AppText(stringResource(R.string.common_cancel))
                 }
             },
+        )
+    }
+
+    if (showFoldableDiagnosticsSheet) {
+        FoldableUnfoldDiagnosticsSheet(
+            onDismiss = { showFoldableDiagnosticsSheet = false },
         )
     }
 }

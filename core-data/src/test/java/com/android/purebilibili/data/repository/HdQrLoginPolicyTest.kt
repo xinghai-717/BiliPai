@@ -24,6 +24,19 @@ class HdQrLoginPolicyTest {
     }
 
     @Test
+    fun `phone app QR carries an appkey the passport actually issues credentials for`() {
+        val generation = buildAppQrLoginParams(null, timestampSeconds = 1000)
+        val polling = buildAppQrLoginParams("auth&code", timestampSeconds = 1001)
+        // 只签名不带 appkey 会被 passport 判 -400；旧的 1d8b… 被判 -403（实测）。
+        assertEquals(AppSignUtils.ANDROID64_APP_KEY, generation["appkey"])
+        assertEquals(AppSignUtils.ANDROID64_APP_KEY, polling["appkey"])
+        assertEquals("android", generation["platform"])
+        assertEquals("android", generation["mobi_app"])
+        assertEquals(AppSignUtils.signForAndroid64Login(generation - "sign"), generation)
+        assertFalse(polling.containsKey("mobi_app"))
+    }
+
+    @Test
     fun `HD credentials cannot silently use legacy Android or TV signing`() {
         val hd = buildSignedAppPlayUrlParams(
             "BV-demo", 22, 120, "test-token", TokenManager.ACCESS_TOKEN_PLATFORM_ANDROID_HD,

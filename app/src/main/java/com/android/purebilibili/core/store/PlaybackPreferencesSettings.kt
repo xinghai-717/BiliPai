@@ -10,6 +10,7 @@ internal data class PlaybackPreferencesSettings(
     val audioNowPlayingBarEnabled: Boolean,
     val audioNowPlayingBarImmersiveEnabled: Boolean,
     val audioNowPlayingBarOpensAudioMode: Boolean,
+    val musicPlayerUiStyle: SettingsManager.MusicPlayerUiStyle = SettingsManager.MusicPlayerUiStyle.ALBUM,
     val musicLyricsUiStyle: SettingsManager.MusicLyricsUiStyle,
     val loudnessNormalizationEnabled: Boolean,
     val audioSpectrumEnabled: Boolean,
@@ -17,9 +18,9 @@ internal data class PlaybackPreferencesSettings(
     val wifiQuality: Int,
     val mobileQuality: Int,
     val autoHighestQualityEnabled: Boolean,
-    val directedTrafficEnabled: Boolean,
     val videoCodecPreference: String,
     val videoSecondCodecPreference: String,
     val defaultAudioQuality: Int,
     val dataSaverMode: SettingsManager.DataSaverMode,
+    val superIslandMediaShareEnabled: Boolean = true,
 )

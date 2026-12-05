@@ -1,5 +1,6 @@
 package com.android.purebilibili.feature.web
 
+import com.android.purebilibili.app.StatusBarScrollToTopHandler
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.background
@@ -83,6 +84,7 @@ fun WebViewScreen(
     onMatchClick: ((contestId: Long) -> Unit)? = null,
     onArticleCollectionClick: ((collectionId: Long) -> Unit)? = null,
     onNativeLink: ((url: String) -> Unit)? = null,
+    statusBarOverlay: Boolean = false,
     topBarActions: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -90,6 +92,7 @@ fun WebViewScreen(
     val scrollHaptics = rememberAppHapticFeedback(AppHapticScene.REFRESH)
     // 组合期读取明暗主题，factory 里不能再调用 @Composable。
     val shortReviewReport = remember(url) { isShortReviewReportUrl(url) }
+    val creatorWeeklyReport = remember(url) { isCreatorWeeklyReportUrl(url) }
     val darkTheme = com.android.purebilibili.core.ui.isAppInDarkTheme()
     val webViewBackground = if (darkTheme) 0xFF101010.toInt() else 0xFFFFFFFF.toInt()
     val browserSession = remember(url) { BrowserPageSession() }
@@ -144,6 +147,11 @@ fun WebViewScreen(
     )
     var rendererFailed by remember(url) { mutableStateOf(false) }
     var externalUrl by remember(url) { mutableStateOf<String?>(null) }
+    StatusBarScrollToTopHandler(
+        enabled = externalUrl == null && !rendererFailed,
+        overlay = statusBarOverlay,
+        onScrollToTop = browserSession::scrollToTop,
+    )
     val canNavigateBack = canGoBack && externalUrl == null && !rendererFailed
     val goBack = { if (canNavigateBack) browserSession.goBack() else onBack() }
     com.android.purebilibili.core.ui.LocalNavigationBackHandler(enabled = canNavigateBack) { browserSession.goBack() }
@@ -212,11 +220,13 @@ fun WebViewScreen(
                                 if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.ALGORITHMIC_DARKENING)) {
                                     androidx.webkit.WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, darkTheme && !shortReviewReport)
                                 }
-                                if (mobileUserAgent || shortReviewReport) {
+                                if (mobileUserAgent || shortReviewReport || creatorWeeklyReport) {
                                     settings.userAgentString = MOBILE_USER_AGENT
                                 }
-                                if (shortReviewReport) {
+                                if (shortReviewReport || creatorWeeklyReport) {
                                     settings.useWideViewPort = true
+                                }
+                                if (shortReviewReport) {
                                     settings.loadWithOverviewMode = true
                                 }
 
@@ -392,7 +402,12 @@ fun WebViewScreen(
                                                 }
                                             }
 
-                                            when (val action = resolveWebViewNavigationAction(urlString, hasUserGesture)) {
+                                            when (val action = resolveWebViewNavigationAction(
+                                                urlString = urlString,
+                                                hasUserGesture = hasUserGesture,
+                                                fromCreatorWeeklyReport = creatorWeeklyReport ||
+                                                    isCreatorWeeklyReportUrl(webView?.url.orEmpty()),
+                                            )) {
                                                 is WebViewNavigationAction.OpenExternal -> {
                                                     openExternal(action.url)
                                                     return true
@@ -492,6 +507,7 @@ private class BrowserPageSession {
 
     fun owns(view: WebView): Boolean = active === view
     fun goBack() { active?.goBack() }
+    fun scrollToTop() { active?.scrollPageToTop() }
     fun pause() { active?.onPause() }
     fun resume() { active?.onResume() }
 
@@ -577,6 +593,10 @@ private class BrowserWebView(context: Context) : WebView(context) {
     }
     private var requestedUrl: String? = null
     private var released = false
+
+    fun scrollPageToTop() {
+        if (!released && canScrollVertically(-1)) scrollTo(scrollX, 0)
+    }
 
     fun savePageState(): android.os.Bundle? =
         if (released) null else android.os.Bundle().takeIf { saveState(it) != null }

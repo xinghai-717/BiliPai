@@ -1,10 +1,13 @@
 // 文件路径: data/repository/VideoRepository.kt
 package com.android.purebilibili.data.repository
 
+import kotlinx.coroutines.isActive
+
 import androidx.collection.LruCache
 import com.android.purebilibili.core.cache.PlayUrlCache
 import com.android.purebilibili.core.coroutines.AppScope
 import com.android.purebilibili.core.network.AccountCookieSession
+import com.android.purebilibili.core.network.homeFeedCookieHeader
 import com.android.purebilibili.core.network.AppSignUtils
 import com.android.purebilibili.core.network.NetworkModule
 import com.android.purebilibili.core.network.TokenRefreshHelper
@@ -51,7 +54,13 @@ internal fun shouldStartHomePreload(
 }
 
 internal fun shouldPrimeBuvidForHomePreload(feedApiType: SettingsManager.FeedApiType): Boolean {
-    return feedApiType == SettingsManager.FeedApiType.MOBILE
+    return feedApiType == SettingsManager.FeedApiType.MOBILE ||
+        feedApiType == SettingsManager.FeedApiType.APP
+}
+
+internal fun shouldPrimeBuvidForHomePreload(feedSources: List<SettingsManager.FeedSource>): Boolean {
+    return SettingsManager.FeedSource.MOBILE in feedSources ||
+        SettingsManager.FeedSource.APP in feedSources
 }
 
 internal fun shouldReuseInFlightPreloadForHomeRequest(
@@ -72,6 +81,7 @@ internal data class HomePreloadSession(
     val refreshCount: Int = com.android.purebilibili.core.store.DEFAULT_HOME_REFRESH_COUNT,
     val anonymousWeb: Boolean = false,
     val recommendationScope: String = "",
+    val feedSources: List<SettingsManager.FeedSource> = SettingsManager.resolveFeedSourcesFromLegacyType(feedApiType),
 ) {
     val isConsistent: Boolean
         get() = identity.mid == cachedMid?.takeIf { it > 0L }
@@ -406,56 +416,75 @@ object VideoRepository {
         ensurePlaybackBuvid()
     }
 
-    private fun currentHomePreloadSession() = HomePreloadSession(
-        identity = TokenManager.accountIdentity.value,
-        cachedMid = TokenManager.midCache,
-        sessData = TokenManager.sessDataCache,
-        accessToken = TokenManager.accessTokenCache,
-        accessTokenPlatform = TokenManager.accessTokenPlatformCache,
-        feedApiType = NetworkModule.appContext?.let { SettingsManager.getFeedApiTypeSync(it) }
-            ?: SettingsManager.FeedApiType.WEB,
-        refreshCount = com.android.purebilibili.core.store.DEFAULT_HOME_REFRESH_COUNT,
-        anonymousWeb = com.android.purebilibili.core.network.policy.HomeFeedAnonymizerRuntime.enabled,
-        recommendationScope = recommendationAccountScope(),
-    )
+    private fun currentHomePreloadSession(): HomePreloadSession {
+        val feedSources = NetworkModule.appContext?.let { SettingsManager.getFeedSourcesSync(it) }
+            ?: listOf(SettingsManager.FeedSource.WEB)
+        return HomePreloadSession(
+            identity = TokenManager.accountIdentity.value,
+            cachedMid = TokenManager.midCache,
+            sessData = TokenManager.sessDataCache,
+            accessToken = TokenManager.accessTokenCache,
+            accessTokenPlatform = TokenManager.accessTokenPlatformCache,
+            feedApiType = SettingsManager.deriveLegacyFeedApiType(feedSources),
+            refreshCount = com.android.purebilibili.core.store.DEFAULT_HOME_REFRESH_COUNT,
+            anonymousWeb = com.android.purebilibili.core.network.policy.HomeFeedAnonymizerRuntime.enabled,
+            recommendationScope = recommendationAccountScope(),
+            feedSources = feedSources,
+        )
+    }
 
-    private fun HomePreloadSession.startupFeedKey() =
+    private fun HomePreloadSession.startupFeedKey(wideMobileCovers: Boolean) =
         HomeStartupFeedKey(
             mainAccountMid = identity.mid,
             recommendationScope = recommendationScope,
-            source = feedApiType.name,
+            source = SettingsManager.encodeFeedSources(feedSources),
             anonymousWeb = anonymousWeb,
+            mobileCoverColumn = mobileFeedCoverColumn(wideMobileCovers)
+                .takeIf { SettingsManager.FeedSource.MOBILE in feedSources },
         )
 
-    internal fun currentHomeStartupFeedKey() = currentHomePreloadSession().startupFeedKey()
+    private suspend fun readWideMobileRecommendationCovers(): Boolean =
+        NetworkModule.appContext?.let { context ->
+            usesWideMobileRecommendationCovers(SettingsManager.getHomeFeedCardStyle(context).first())
+        } ?: true
 
-    private val homePreloadState = HomePreloadState<HomeFeedPage>(::currentHomePreloadSession)
+    internal suspend fun currentHomeStartupFeedKey(): HomeStartupFeedKey {
+        val wideMobileCovers = readWideMobileRecommendationCovers()
+        return currentHomePreloadSession().startupFeedKey(wideMobileCovers)
+    }
+
+    private val wideHomePreloadState = HomePreloadState<HomeFeedPage>(::currentHomePreloadSession)
+    private val smallHomePreloadState = HomePreloadState<HomeFeedPage>(::currentHomePreloadSession)
+
+    private fun homePreloadState(wideMobileCovers: Boolean): HomePreloadState<HomeFeedPage> =
+        if (wideMobileCovers) wideHomePreloadState else smallHomePreloadState
 
     // 等待冷启动凭据恢复后再绑定身份，不将已登录账号的预加载误绑定为匿名会话。
     fun preloadHomeData(scope: CoroutineScope = AppScope.ioScope) {
         scope.launch(Dispatchers.IO) { NetworkModule.prewarmHomeHosts() }
         scope.launch(Dispatchers.IO) {
             TokenManager.awaitRestore()
-            homePreloadState.start(this) {
+            val wideMobileCovers = readWideMobileRecommendationCovers()
+            homePreloadState(wideMobileCovers).start(this) {
                 com.android.purebilibili.core.util.Logger.d("VideoRepo", "🚀 Starting home data preload...")
                 try {
-                    val feedApiType = NetworkModule.appContext
-                        ?.let { SettingsManager.getFeedApiTypeSync(it) }
-                        ?: SettingsManager.FeedApiType.WEB
-                    if (shouldPrimeBuvidForHomePreload(feedApiType)) {
+                    val feedSources = NetworkModule.appContext
+                        ?.let { SettingsManager.getFeedSourcesSync(it) }
+                        ?: listOf(SettingsManager.FeedSource.WEB)
+                    if (shouldPrimeBuvidForHomePreload(feedSources)) {
                         // 移动端推荐流可能依赖 buvid 会话，保留预热。
                         ensurePlaybackBuvid()
                     } else {
                         com.android.purebilibili.core.util.Logger.d(
                             "VideoRepo",
-                            "🚀 Skip buvid warmup for WEB home preload"
+                            "🚀 Skip buvid warmup for non-mobile home preload"
                         )
                     }
                     getHomeVideosInternal(
                         idx = 0,
                         refreshCount = com.android.purebilibili.core.store.DEFAULT_HOME_REFRESH_COUNT,
-                        columns = 4,
                         flush = HOME_FEED_FLUSH_DEFAULT,
+                        wideMobileCovers = wideMobileCovers,
                     ).also { result ->
                         com.android.purebilibili.core.util.Logger.d(
                             "VideoRepo",
@@ -660,69 +689,127 @@ object VideoRepository {
     internal suspend fun getHomeFeed(
         idx: Int = 0,
         refreshCount: Int = com.android.purebilibili.core.store.DEFAULT_HOME_REFRESH_COUNT,
-        columns: Int = 4,
         flush: Int = HOME_FEED_FLUSH_DEFAULT,
         hdFeedIndex: Int = idx,
+        sourceCursors: HomeFeedSourceCursors? = null,
+        allowPreload: Boolean = idx == 0 && (sourceCursors == null || sourceCursors.cursors.isEmpty()),
     ): Result<HomeFeedPage> = withContext(Dispatchers.IO) {
         TokenManager.awaitRestore()
+        val wideMobileCovers = readWideMobileRecommendationCovers()
+        val homePreloadState = homePreloadState(wideMobileCovers)
         val session = homePreloadState.captureSession()
-        if (idx == 0) {
+        val startupKey = session.startupFeedKey(wideMobileCovers)
+        if (allowPreload) {
             val preloaded = homePreloadState.consumeOrAwait(session)
             if (preloaded != null) {
                 homePreloadState.ensureCurrent(session)
                 com.android.purebilibili.core.util.Logger.d("VideoRepo", "✅ Using preloaded home data!")
-                return@withContext preloaded.map { it.copy(startupFeedKey = session.startupFeedKey()) }
+                return@withContext preloaded.map { it.copy(startupFeedKey = startupKey) }
             }
         }
-        getHomeVideosInternal(idx, refreshCount, columns, flush, hdFeedIndex).also {
+        getHomeVideosInternal(idx, refreshCount, flush, wideMobileCovers, hdFeedIndex, sourceCursors).also {
             currentCoroutineContext().ensureActive()
             homePreloadState.ensureCurrent(session)
-        }.map { it.copy(startupFeedKey = session.startupFeedKey()) }
+        }.map { it.copy(startupFeedKey = startupKey) }
     }
 
     // [重构] 内部加载逻辑
     private suspend fun getHomeVideosInternal(
         idx: Int,
         refreshCount: Int,
-        columns: Int,
         flush: Int,
+        wideMobileCovers: Boolean,
         hdFeedIndex: Int = idx,
+        sourceCursors: HomeFeedSourceCursors? = null,
     ): Result<HomeFeedPage> {
         try {
-            //  读取推荐流类型设置
             val context = com.android.purebilibili.core.network.NetworkModule.appContext
-            val feedApiType = if (context != null) {
-                com.android.purebilibili.core.store.SettingsManager.getFeedApiTypeSync(context)
+            val orderedSources = (if (context != null) {
+                com.android.purebilibili.core.store.SettingsManager.getFeedSourcesSync(context)
             } else {
-                com.android.purebilibili.core.store.SettingsManager.FeedApiType.WEB
-            }
-            // 条数由调用方按网格列数决定（见 HomeViewModel.resolveHomeFeedPageSize）。
-            
+                listOf(com.android.purebilibili.core.store.SettingsManager.FeedSource.WEB)
+            }).toHomeFeedSources()
+
+            fun cursorFor(source: HomeFeedSource): Int =
+                sourceCursors?.indexFor(source) ?: idx
+
             com.android.purebilibili.core.util.Logger.d(
                 "VideoRepo",
-                " getHomeVideos: feedApiType=$feedApiType, idx=$idx, refreshCount=$refreshCount"
+                " getHomeVideos: sources=$orderedSources, idx=$idx, refreshCount=$refreshCount, cursors=${sourceCursors?.cursors}"
             )
-            
-            return when (feedApiType) {
-                SettingsManager.FeedApiType.MOBILE -> {
-                    val mobileResult = fetchMobileFeed(idx, columns, flush, hdFeedIndex, allowAnonymous = true)
-                    if (mobileResult.getOrNull()?.isNotEmpty() == true) {
-                        Result.success(HomeFeedPage(mobileResult.getOrThrow(), setOf(HomeFeedSource.MOBILE)))
-                    } else {
-                        fetchWebFeed(idx, refreshCount).map {
-                            HomeFeedPage(it, setOf(HomeFeedSource.WEB), "手机端推荐不可用，已使用网页端推荐")
+
+            if (orderedSources.size == 1) {
+                val single = orderedSources.single()
+                val sourceIdx = cursorFor(single)
+                return when (single) {
+                    HomeFeedSource.WEB -> fetchWebFeed(sourceIdx, refreshCount).map {
+                        HomeFeedPage(it, setOf(HomeFeedSource.WEB))
+                    }
+                    HomeFeedSource.DESKTOP -> fetchDesktopFeed(sourceIdx).map {
+                        HomeFeedPage(it, setOf(HomeFeedSource.DESKTOP))
+                    }
+                    HomeFeedSource.APP -> {
+                        val appResult = fetchAppFeed(sourceIdx, flush, hdFeedIndex, wideMobileCovers)
+                        if (appResult.getOrNull()?.isNotEmpty() == true) {
+                            Result.success(HomeFeedPage(appResult.getOrThrow(), setOf(HomeFeedSource.APP)))
+                        } else {
+                            fetchWebFeed(idx, refreshCount).map {
+                                HomeFeedPage(
+                                    videos = it,
+                                    sources = setOf(HomeFeedSource.WEB),
+                                    notice = "App 端推荐不可用，已使用网页端推荐",
+                                    succeededSources = emptySet(),
+                                )
+                            }
+                        }
+                    }
+                    HomeFeedSource.MOBILE -> {
+                        val mobileIndex = sourceCursors?.indexFor(HomeFeedSource.MOBILE) ?: hdFeedIndex
+                        val mobileResult = fetchMobileFeed(
+                            idx = sourceIdx,
+                            flush = flush,
+                            hdFeedIndex = mobileIndex,
+                            wideMobileCovers = wideMobileCovers,
+                            allowAnonymous = true,
+                        )
+                        if (mobileResult.getOrNull()?.isNotEmpty() == true) {
+                            Result.success(HomeFeedPage(mobileResult.getOrThrow(), setOf(HomeFeedSource.MOBILE)))
+                        } else {
+                            fetchWebFeed(idx, refreshCount).map {
+                                HomeFeedPage(
+                                    videos = it,
+                                    sources = setOf(HomeFeedSource.WEB),
+                                    notice = "手机端推荐不可用，已使用网页端推荐",
+                                    succeededSources = emptySet(),
+                                )
+                            }
                         }
                     }
                 }
-                SettingsManager.FeedApiType.MERGED -> coroutineScope {
-                    val web = async { fetchMergedWebFeed(idx, refreshCount) }
-                    // 合并推荐只混入已登录的移动端结果。
-                    val mobile = async { fetchMobileFeed(idx, columns, flush, hdFeedIndex, allowAnonymous = false) }
-                    mergeHomeFeedResults(web.await(), mobile.await())
+            }
+
+            return coroutineScope {
+                val jobs = orderedSources.map { source ->
+                    val sourceIdx = cursorFor(source)
+                    val mobileHdIdx = sourceCursors?.indexFor(HomeFeedSource.MOBILE) ?: hdFeedIndex
+                    source to async {
+                        when (source) {
+                            HomeFeedSource.WEB -> fetchWebFeed(sourceIdx, refreshCount)
+                            HomeFeedSource.DESKTOP -> fetchDesktopFeed(sourceIdx)
+                            HomeFeedSource.APP -> fetchAppFeed(
+                                sourceIdx, flush, mobileHdIdx, wideMobileCovers,
+                            )
+                            HomeFeedSource.MOBILE -> fetchMobileFeed(
+                                idx = sourceIdx,
+                                flush = flush,
+                                hdFeedIndex = mobileHdIdx,
+                                wideMobileCovers = wideMobileCovers,
+                                allowAnonymous = true,
+                            )
+                        }
+                    }
                 }
-                else -> fetchWebFeed(idx, refreshCount).map {
-                    HomeFeedPage(it, setOf(HomeFeedSource.WEB))
-                }
+                mergeOrderedHomeFeedResults(jobs.map { (source, deferred) -> source to deferred.await() })
             }
         } catch (e: CancellationException) {
             throw e
@@ -734,9 +821,12 @@ object VideoRepository {
             )
         }
     }
-    
-    //  Web 端推荐流 (WBI 签名)
-    private suspend fun fetchWebFeed(idx: Int, refreshCount: Int): Result<List<VideoItem>> {
+
+    //  Web / PC 端推荐流共用 WBI 签名与过滤转换
+    private suspend fun fetchWbiFeed(
+        params: Map<String, String>,
+        sourceLabel: String,
+    ): Result<List<VideoItem>> {
         try {
             val cachedKeys = WbiKeyManager.getWbiKeys().getOrNull()
             val navWbiImg = if (cachedKeys == null) api.getNavInfo().data?.wbi_img else null
@@ -746,25 +836,18 @@ object VideoRepository {
             ) ?: throw Exception("无法获取 Key")
             val (imgKey, subKey) = resolvedKeys
 
-            val params = buildHomeWebFeedParams(idx, refreshCount)
             val signedParams = WbiUtils.sign(params, imgKey, subKey)
             val feedResp = SharedContentRepository.recommendationResponse(signedParams)
             if (feedResp.code != 0) {
                 throw ContentRequestException(feedResp.code, resolveBiliApiFriendlyErrorMessage(feedResp.code, feedResp.message))
             }
-            
-            //  [调试] 检查 API 是否返回 dimension 字段
-            feedResp.data?.item?.take(3)?.forEachIndexed { index, item ->
-                com.android.purebilibili.core.util.Logger.d("VideoRepo", 
-                    " 视频[$index]: ${item.title?.take(15)}... dimension=${item.dimension} isVertical=${item.dimension?.isVertical}")
-            }
-            
+
             val rawItems = feedResp.data?.item.orEmpty()
             if (rawItems.isNotEmpty()) {
                 val dropped = rawItems.filter { !it.isSupportedRecommendation }
                 com.android.purebilibili.core.util.Logger.d(
                     "HomeFeed",
-                    "web 原始=${rawItems.size} 丢弃=${dropped.size} " +
+                    "$sourceLabel 原始=${rawItems.size} 丢弃=${dropped.size} " +
                         "原因=" + dropped.groupingBy { item ->
                             when {
                                 item.adInfo != null -> "ad_info"
@@ -778,11 +861,8 @@ object VideoRepository {
             val list = rawItems.filter { it.isSupportedRecommendation }
                 .map { it.toVideoItem() }
                 .filter { it.bvid.isNotEmpty() }
-            
-            //  [调试] 检查转换后的 VideoItem
-            val verticalCount = list.count { it.isVertical }
-            com.android.purebilibili.core.util.Logger.d("VideoRepo", " Web推荐: total=${list.size}, vertical=$verticalCount")
-            
+
+            com.android.purebilibili.core.util.Logger.d("VideoRepo", " ${sourceLabel}推荐: total=${list.size}")
             return Result.success(list)
         } catch (e: CancellationException) {
             throw e
@@ -791,13 +871,192 @@ object VideoRepository {
             return Result.failure(e)
         }
     }
+
+    //  Web 端推荐流 (WBI 签名)
+    private suspend fun fetchWebFeed(idx: Int, refreshCount: Int): Result<List<VideoItem>> =
+        fetchWbiFeed(buildHomeWebFeedParams(idx, refreshCount), "web")
+
+    //  PC 端推荐流（复用 WBI 推荐接口，使用官方 Windows 客户端参数）
+    private suspend fun fetchDesktopFeed(idx: Int): Result<List<VideoItem>> =
+        fetchWbiFeed(buildHomeDesktopFeedParams(idx), "desktop")
     
+    // 「App」来源：请求形态与 PiliPlus 的 App 端点一致——HD 客户端参数（mobi_app=android_i）
+    // 加 Cookie/buvid 身份，不附带 appkey/access_key；参数被拒时回退旧的签名请求。
+    private suspend fun fetchAppFeed(
+        idx: Int,
+        flush: Int,
+        hdFeedIndex: Int,
+        wideMobileCovers: Boolean,
+    ): Result<List<VideoItem>> {
+        TokenManager.awaitRestore()
+        val account = try {
+            com.android.purebilibili.core.network.purposeAccount(com.android.purebilibili.core.store.AccountPurpose.RECOMMENDATION)
+        } catch (e: java.io.IOException) { return Result.failure(e) }
+        // 先补服务端 SPI 签发的 buvid，再建 Cookie 会话，保证 Cookie 与 buvid 头是同一个设备身份。
+        try {
+            com.android.purebilibili.core.network.BuvidManager.ensureBuvid3(account)
+        } catch (e: java.io.IOException) { return Result.failure(e) }
+        val session = if (account != null) {
+            AccountCookieSession.from(account)
+        } else {
+            AccountCookieSession.main()
+        }
+        val toVideos: (com.android.purebilibili.data.model.response.MobileFeedResponse) -> List<VideoItem> = { response ->
+            response.data?.items.orEmpty()
+                .filter { it.isSupportedRecommendation }
+                .map { it.toVideoItem() }
+                .filter { it.bvid.isNotEmpty() }
+        }
+        return try {
+            // PiliPlus 的 idx 从 0 开始：首屏 idx=0 且 pull=true，服务端才会返回"刷新后的推荐池"。
+            // 本项目 idx 从 1 开始计数，这里做一次基准换算，避免首屏永远是"第 2 页"。
+            val serverIdx = (idx - 1).coerceAtLeast(0)
+            val cookieHeader = homeFeedCookieHeader(session)
+            val (token, platform) = if (account != null) {
+                account.accessToken.takeIf { it.isNotBlank() } to account.accessTokenPlatform
+            } else synchronized(TokenManager) {
+                TokenManager.accessTokenCache?.takeIf { it.isNotBlank() } to
+                    TokenManager.accessTokenPlatformCache
+            }
+            // app.bilibili.com 认的是 access_key，Cookie 在这条链路上不承担身份。
+            // 身份必须与签发凭证的 appkey 一致：android→手机 App，android_hd→HD 客户端。
+            if (!token.isNullOrBlank()) {
+                val signedParams = buildSignedFeedParamsForIdentity(
+                    platform, serverIdx, token, wideMobileCovers,
+                )
+                com.android.purebilibili.core.util.Logger.d(
+                    "VideoRepo",
+                    " App推荐请求(签名): idx=${signedParams["idx"]}," +
+                        "flush=${signedParams["flush"]},column=${signedParams["column"]}," +
+                        "mobi_app=${signedParams["mobi_app"]},appkey=${signedParams["appkey"]}," +
+                        "access_key=present,platform=$platform",
+                )
+                val signedResp = api.getMobileFeedEncoded(signedParams, session)
+                if (signedResp.code == 0) {
+                    val list = toVideos(signedResp)
+                    com.android.purebilibili.core.util.Logger.d(
+                        "VideoRepo", " App推荐(签名): total=${list.size}, flush=${signedParams["flush"]}",
+                    )
+                    logPiliPlusFeedSample(list)
+                    return Result.success(list)
+                }
+                com.android.purebilibili.core.util.Logger.d(
+                    "VideoRepo",
+                    " App推荐(签名) rejected: code=${signedResp.code}, msg=${signedResp.message}",
+                )
+                // 当前身份被服务端拒绝时，立刻用另一套客户端身份（不带 access_key）再试一次，
+                // 避免某一种身份整体不可用时首页直接空掉。
+                val fallbackParams = buildFallbackIdentityFeedParams(platform, serverIdx, wideMobileCovers)
+                com.android.purebilibili.core.util.Logger.d(
+                    "VideoRepo",
+                    " App推荐请求(换身份重试): mobi_app=${fallbackParams["mobi_app"]}," +
+                        "appkey=${fallbackParams["appkey"]},access_key=absent",
+                )
+                val fallbackResp = api.getMobileFeedEncoded(fallbackParams, session)
+                if (fallbackResp.code == 0) {
+                    val list = toVideos(fallbackResp)
+                    com.android.purebilibili.core.util.Logger.d(
+                        "VideoRepo", " App推荐(换身份): total=${list.size}, mobi_app=${fallbackParams["mobi_app"]}",
+                    )
+                    logPiliPlusFeedSample(list)
+                    return Result.success(list)
+                }
+                com.android.purebilibili.core.util.Logger.d(
+                    "VideoRepo",
+                    " App推荐(换身份) rejected: code=${fallbackResp.code}, msg=${fallbackResp.message}",
+                )
+            }
+            // 无凭证或签名被拒：退回 PiliPlus 的匿名形态（Cookie + buvid 头）。
+            // 匿名请求同样跟随「客户端身份」设置，否则切换身份后未登录首页仍然是另一种 surface。
+            val anonymousMobiApp = if (
+                NetworkModule.appContext?.let {
+                    SettingsManager.getClientIdentitySync(it) == SettingsManager.ClientIdentity.PHONE_APP
+                } != false
+            ) "android" else com.android.purebilibili.core.network.policy.HD_SIGNED_HOME_FEED_MOBI_APP
+            val params = buildPiliPlusHomeAppFeedParams(
+                serverIdx, wideMobileCovers, HOME_FEED_FLUSH_PULL_UP, anonymousMobiApp,
+            )
+            logPiliPlusFeedRequest(params, cookieHeader)
+            val response = api.getMobileFeed(
+                params,
+                session,
+                cookieHeader,
+            )
+            if (response.code == 0) {
+                val list = toVideos(response)
+                com.android.purebilibili.core.util.Logger.d(
+                    "VideoRepo",
+                    " App推荐(PiliPlus): total=${list.size}, idx=${params["idx"]}, " +
+                        "pull=${params["pull"]}, flush=${params["flush"]}, column=${params["column"]}",
+                )
+                logPiliPlusFeedSample(list)
+                return Result.success(list)
+            }
+            com.android.purebilibili.core.util.Logger.d(
+                "VideoRepo",
+                " App feed (PiliPlus) rejected: code=${response.code}, msg=${response.message}",
+            )
+            // 旧签名参数兜底，避免服务端策略变化后首页空白。
+            val signed = buildSignedHomeAppFeedParams(
+                idx = idx,
+                accessToken = token,
+                platform = platform,
+                flush = flush,
+            ).mapValues { (_, value) -> AppSignUtils.percentEncode(value) }
+            val signedResponse = api.getMobileFeedEncoded(signed, session)
+            if (signedResponse.code != 0) {
+                com.android.purebilibili.core.util.Logger.d(
+                    "VideoRepo",
+                    " App feed fallback: code=${signedResponse.code}, msg=${signedResponse.message}",
+                )
+                return fetchMobileFeed(idx, flush, hdFeedIndex, wideMobileCovers, allowAnonymous = true)
+            }
+            val list = toVideos(signedResponse)
+            com.android.purebilibili.core.util.Logger.d("VideoRepo", " App推荐(签名兜底): total=${list.size}")
+            Result.success(list)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            com.android.purebilibili.core.util.Logger.d("VideoRepo", " App feed exception: ${e.message}")
+            fetchMobileFeed(idx, flush, hdFeedIndex, wideMobileCovers, allowAnonymous = true)
+        }
+    }
+
+    // 诊断用：把实际发出的参数与身份形状写进日志，便于真机定位推荐不对的原因。
+    // 只记录字段名和 buvid3 的长度/后缀，不落任何 Token 明文。
+    private fun logPiliPlusFeedRequest(params: Map<String, String>, cookieHeader: String) {
+        val names = cookieHeader.split(';')
+            .map { it.substringBefore('=').trim() }
+            .filter { it.isNotEmpty() }
+        val buvid3 = cookieHeader.split(';')
+            .firstOrNull { it.substringBefore('=').trim() == "buvid3" }
+            ?.substringAfter('=', "")
+            ?.trim()
+        val buvidShape = when {
+            buvid3.isNullOrBlank() -> "missing"
+            buvid3.endsWith("infoc") -> "len=${buvid3.length},suffixInfoc"
+            else -> "len=${buvid3.length},noInfoc"
+        }
+        com.android.purebilibili.core.util.Logger.d(
+            "VideoRepo",
+            " App推荐请求: idx=${params["idx"]},pull=${params["pull"]},flush=${params["flush"]}," +
+                "column=${params["column"]},mobi_app=${params["mobi_app"]}," +
+                "cookieFields=${names.joinToString(",")},buvid3=$buvidShape",
+        )
+    }
+
+    // 诊断用：首屏前三条标题，用来和官方 App 的推荐流肉眼对照。
+    private fun logPiliPlusFeedSample(list: List<VideoItem>) {
+        val sample = list.take(3).joinToString(" | ") { it.title.take(20) }
+        com.android.purebilibili.core.util.Logger.d("VideoRepo", " App推荐样本: $sample")
+    }
+
     // 推荐凭证在签名前固定；查询参数与账号身份使用同一会话。
     private suspend fun fetchMobileFeed(
         idx: Int,
-        columns: Int,
         flush: Int,
         hdFeedIndex: Int,
+        wideMobileCovers: Boolean,
         allowAnonymous: Boolean,
     ): Result<List<VideoItem>> {
         TokenManager.awaitRestore()
@@ -819,13 +1078,13 @@ object VideoRepository {
         }
         if (token == null) {
             return if (allowAnonymous) {
-                fetchHdMobileFeed(hdFeedIndex, null, session)
+                fetchHdMobileFeed(hdFeedIndex, null, session, wideMobileCovers)
             } else {
                 Result.failure(IllegalStateException("推荐账号需要移动端登录凭证，可重新登录或使用网页推荐"))
             }
         }
         if (platform == TokenManager.ACCESS_TOKEN_PLATFORM_ANDROID_HD) {
-            return fetchHdMobileFeed(hdFeedIndex, token, session)
+            return fetchHdMobileFeed(hdFeedIndex, token, session, wideMobileCovers)
         }
         return try {
             var response = api.getMobileFeed(
@@ -833,8 +1092,8 @@ object VideoRepository {
                     idx = idx,
                     accessToken = token,
                     platform = platform,
-                    columns = columns,
                     flush = flush,
+                    wideMobileCovers = wideMobileCovers,
                 ),
                 session,
             )
@@ -852,8 +1111,8 @@ object VideoRepository {
                                 idx = idx,
                                 accessToken = refreshedToken,
                                 platform = platform,
-                                columns = columns,
                                 flush = flush,
+                                wideMobileCovers = wideMobileCovers,
                             ),
                             session,
                         )
@@ -872,62 +1131,14 @@ object VideoRepository {
         }
     }
 
-    // 合并推荐的 Web 分支与单独 Web 推荐共用请求参数和当前账号 Cookie。
-    private suspend fun fetchMergedWebFeed(idx: Int, refreshCount: Int): Result<List<VideoItem>> {
-        try {
-            val cachedKeys = WbiKeyManager.getWbiKeys().getOrNull()
-            val navWbiImg = if (cachedKeys == null) api.getNavInfo().data?.wbi_img else null
-            val resolvedKeys = resolveHomeFeedWbiKeys(
-                cachedKeys = cachedKeys,
-                navWbiImg = navWbiImg
-            ) ?: throw Exception("无法获取 Key")
-            val (imgKey, subKey) = resolvedKeys
-
-            val params = buildHomeWebFeedParams(idx, refreshCount)
-            val signedParams = WbiUtils.sign(params, imgKey, subKey)
-            val feedResp = SharedContentRepository.recommendationResponse(signedParams)
-            if (feedResp.code != 0) {
-                throw ContentRequestException(feedResp.code, resolveBiliApiFriendlyErrorMessage(feedResp.code, feedResp.message))
-            }
-
-            val rawItems = feedResp.data?.item.orEmpty()
-            if (rawItems.isNotEmpty()) {
-                val dropped = rawItems.filter { !it.isSupportedRecommendation }
-                com.android.purebilibili.core.util.Logger.d(
-                    "HomeFeed",
-                    "mobile 原始=${rawItems.size} 丢弃=${dropped.size} " +
-                        "原因=" + dropped.groupingBy { item ->
-                            when {
-                                item.adInfo != null -> "ad_info"
-                                item.businessInfo != null -> "business_info"
-                                item.cardType == "cm" -> "card_type=cm"
-                                else -> "goto=${item.goto ?: "null"}"
-                            }
-                        }.eachCount(),
-                )
-            }
-            val list = rawItems.filter { it.isSupportedRecommendation }
-                .map { it.toVideoItem() }
-                .filter { it.bvid.isNotEmpty() }
-
-            com.android.purebilibili.core.util.Logger.d("VideoRepo", " Merged Web推荐: total=${list.size}")
-
-            return Result.success(list)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            e.printStackTrace()
-            return Result.failure(e)
-        }
-    }
-
     private suspend fun fetchHdMobileFeed(
         pageIndex: Int,
         accessToken: String?,
         session: AccountCookieSession,
+        wideMobileCovers: Boolean,
     ): Result<List<VideoItem>> {
         try {
-            val params = buildSignedHomeHdCredentialFeedParams(pageIndex, accessToken)
+            val params = buildSignedHomeHdCredentialFeedParams(pageIndex, accessToken, wideMobileCovers = wideMobileCovers)
             val feedResp = api.getMobileFeedEncoded(params, session)
 
             if (feedResp.code != 0) {
@@ -1404,24 +1615,22 @@ object VideoRepository {
             ?.withPreferredCdnTracks()
     }
 
-    /** 自动升级只查询目标高级画质，沿用当前播放账号的 Web Cookie。 */
+    /** 自动升级复用当前播放账号的精确画质查询。 */
     suspend fun getExactPremiumPlayUrl(
         bvid: String,
         cid: Long,
         targetQn: Int,
         audioLang: String? = null
-    ): PlayUrlData? = withContext(Dispatchers.IO) {
-        if (targetQn !in 125..127 || isAppApiCoolingDown()) return@withContext null
-        val payload = try {
-            fetchPlayUrlWithWbiInternal(bvid, cid, targetQn, audioLang)
+    ): PlayUrlData? {
+        if (targetQn !in setOf(125, 126, 127, 129) || isAppApiCoolingDown()) return null
+        return try {
+            getPlayUrlData(bvid, cid, targetQn, audioLang)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
             com.android.purebilibili.core.util.Logger.w("VideoRepo", " Exact quality lookup failed: ${error.message}")
             null
-        } ?: return@withContext null
-        payload.takeIf { hasExactPlayableRequestedTrack(targetQn, it.dash?.video.orEmpty()) }
-            ?.withPreferredCdnTracks()
+        }
     }
 
     /**
@@ -1436,20 +1645,28 @@ object VideoRepository {
         return copy(
             dash = dash.copy(
                 video = dash.video.map { track ->
-                    val preferred = pickNonPcdnUrl(track.baseUrl, track.backupUrl)
+                    val preferred = track.getValidUrl()
                     track.copy(
                         baseUrl = preferred,
                         backupUrl = retainReplacedCdnUrl(retainOriginalUrls, track.baseUrl, preferred, track.backupUrl),
                     )
                 },
-                audio = dash.audio?.map { track ->
-                    val preferred = pickNonPcdnUrl(track.baseUrl, track.backupUrl)
-                    track.copy(
-                        baseUrl = preferred,
-                        backupUrl = retainReplacedCdnUrl(retainOriginalUrls, track.baseUrl, preferred, track.backupUrl),
-                    )
+                audio = dash.audio?.map { rewriteDashAudioCdnTrack(it, retainOriginalUrls) },
+                dolby = dash.dolby?.let { dolby ->
+                    dolby.copy(audio = dolby.audio?.map { rewriteDashAudioCdnTrack(it, retainOriginalUrls) })
+                },
+                flac = dash.flac?.let { flac ->
+                    flac.copy(audio = flac.audio?.let { rewriteDashAudioCdnTrack(it, retainOriginalUrls) })
                 },
             )
+        )
+    }
+
+    private fun rewriteDashAudioCdnTrack(track: DashAudio, retainOriginalUrls: Boolean): DashAudio {
+        val preferred = track.getValidUrl()
+        return track.copy(
+            baseUrl = preferred,
+            backupUrl = retainReplacedCdnUrl(retainOriginalUrls, track.baseUrl, preferred, track.backupUrl),
         )
     }
 
@@ -1459,44 +1676,38 @@ object VideoRepository {
         preferred: String,
         backups: List<String>?,
     ): List<String>? =
-        if (retainOriginalUrls && original.isNotBlank() && original != preferred) {
+        if ((retainOriginalUrls || isBiliMcdnTfResource(original)) && original.isNotBlank() && original != preferred) {
             (backups.orEmpty() + original).distinct()
         } else {
             backups
         }
 
-    /** 从 baseUrl + backupUrl 里挑一个可用的地址，全 PCDN 时换成常规 CDN 域名。 */
-    private fun pickNonPcdnUrl(baseUrl: String, backupUrl: List<String>?): String {
-        val candidates = (listOf(baseUrl) + backupUrl.orEmpty()).filter { it.isNotEmpty() }
-        candidates.firstOrNull { candidate ->
-            !com.android.purebilibili.feature.plugin.isRiskyCdnHost(
-                com.android.purebilibili.feature.plugin.hostFromCdnUrl(candidate)
-            )
-        }?.let { return it }
-        val pcdn = candidates.firstOrNull() ?: return baseUrl
-        return com.android.purebilibili.feature.plugin.rewriteBilivideoHost(
-            pcdn,
-            PREMIUM_UPGRADE_FALLBACK_CDN_HOST,
-        ) ?: pcdn
-    }
-
-    private const val PREMIUM_UPGRADE_FALLBACK_CDN_HOST = "upos-sz-mirrorali.bilivideo.com"
-
     suspend fun getTvCastPlayData(
         aid: Long,
         cid: Long,
-        qn: Int
+        qn: Int,
+        epId: Long = 0L,
+        isBangumi: Boolean = epId > 0L,
     ): PlayUrlData? = withContext(Dispatchers.IO) {
-        if (aid <= 0L || cid <= 0L) return@withContext null
+        val targetObjectId = if (isBangumi && epId > 0L) epId else aid
+        if (targetObjectId <= 0L || cid <= 0L) return@withContext null
 
         try {
+            val tokenPlatform = playbackAccessTokenPlatform()
             val params = buildTvCastPlayUrlParams(
                 aid = aid,
                 cid = cid,
                 qn = qn,
-                accessToken = playbackAccessToken()
+                accessToken = playbackAccessToken(),
+                epId = epId,
+                isBangumi = isBangumi,
+                tokenPlatform = tokenPlatform,
             )
-            val signedParams = AppSignUtils.signForTvLogin(params)
+            val signedParams = when (tokenPlatform) {
+                TokenManager.ACCESS_TOKEN_PLATFORM_ANDROID -> AppSignUtils.signForAndroidApi(params)
+                TokenManager.ACCESS_TOKEN_PLATFORM_ANDROID_HD -> AppSignUtils.signForAndroidHdLogin(params)
+                else -> AppSignUtils.signForTvLogin(params)
+            }
             val response = NetworkModule.playbackApi().getTvPlayUrl(signedParams)
             if (response.code != 0) {
                 com.android.purebilibili.core.util.Logger.w(
@@ -1537,6 +1748,22 @@ object VideoRepository {
         audioLang: String? = null,
         requestKind: PlayUrlRequestKind
     ): PlayUrlFetchResult? {
+        if (targetQn == 129 && requestKind == PlayUrlRequestKind.EXPLICIT) {
+            val scope = videoPlaybackAccountScope()
+            if (isAppApiCoolingDown(currentScope = scope)) return null
+            val token = playbackAccessToken()?.takeIf(String::isNotBlank) ?: return null
+            val response = PlaybackStreamDataSource.appPlayUrl(
+                bvid, cid, targetQn, token, playbackAccessTokenPlatform(), audioLang,
+            )
+            if (scope != videoPlaybackAccountScope()) throw CancellationException("Playback account changed")
+            if (isPlayUrlRiskControlResponse(response.code, !response.data?.vVoucher.isNullOrBlank())) {
+                recordPlayUrlRiskCooldown(currentScope = scope)
+                throw EmptyPlayUrlPayloadException(riskControl = true)
+            }
+            val data = response.data ?: return null
+            if (response.code != 0 || !hasExactPlayableRequestedTrack(targetQn, data.dash?.video.orEmpty())) return null
+            return PlayUrlFetchResult(data, PlayUrlSource.APP)
+        }
         // 激活属于尽力完成的设备预热，超时后沿用当前账号已有 Cookie 取流。
         // 不让预热请求或其互斥锁耗尽整个播放地址加载时限。
         kotlinx.coroutines.withTimeoutOrNull(1_000L) { ensurePlaybackBuvid() }
@@ -1585,9 +1812,7 @@ object VideoRepository {
         val resolvedCid = if (cid > 0L) cid else getVideoInfoOnly(bvid).getOrThrow().cid
         if (resolvedCid <= 0L) return null
         val data = fetchAsGuestFallback(bvid, resolvedCid, qualities = listOf(16, 32))
-        return data?.durl?.firstOrNull()?.let { segment ->
-            (listOf(segment.url) + segment.backupUrl.orEmpty()).firstOrNull { it.isNotBlank() }
-        }
+        return data?.durl?.firstOrNull()?.getValidUrl()?.takeIf { it.isNotBlank() }
     }
     
     //  [新增] 以游客身份获取视频（忽略登录凭证）
@@ -1669,7 +1894,17 @@ object VideoRepository {
         )
 
         val signedParams = WbiUtils.sign(params, imgKey, subKey)
-        val response = NetworkModule.playbackApi().getPlayUrl(signedParams)
+        val transportTrace = com.android.purebilibili.core.network.PlaybackTransportTrace()
+        val accountScope = videoPlaybackAccountScope()
+        val response = try {
+            NetworkModule.playbackApi().getPlayUrl(signedParams, transportTrace)
+        } finally {
+            if (kotlinx.coroutines.currentCoroutineContext().isActive && accountScope == videoPlaybackAccountScope()) {
+                com.android.purebilibili.core.network.PlaybackApiTransportDiagnostics.record(
+                    bvid, cid, accountScope, transportTrace.snapshot,
+                )
+            }
+        }
         
         com.android.purebilibili.core.util.Logger.d("VideoRepo", " PlayUrl response: code=${response.code}, requestedQn=$qn, returnedQuality=${response.data?.quality}")
         com.android.purebilibili.core.util.Logger.d("VideoRepo", " accept_quality=${response.data?.accept_quality}, accept_description=${response.data?.accept_description}")
@@ -1712,9 +1947,9 @@ object VideoRepository {
     
     fun init(context: android.content.Context) {
         AppScope.ioScope.launch {
-            val feedApiType = SettingsManager.getFeedApiTypeSync(context)
-            // WEB 推荐流不依赖设备激活预热，冷启动时优先首页请求。
-            if (shouldPrimeBuvidForHomePreload(feedApiType)) {
+            val feedSources = SettingsManager.getFeedSourcesSync(context)
+            // 仅包含手机端推荐流时预热设备激活，避免纯网页/PC 端冷启动阻塞首页请求。
+            if (shouldPrimeBuvidForHomePreload(feedSources)) {
                 runCatching { ensurePlaybackBuvid() }
             }
             // 使用共享 WbiKeyManager（磁盘恢复已在启动任务中完成），避免再走私有 nav 链路。

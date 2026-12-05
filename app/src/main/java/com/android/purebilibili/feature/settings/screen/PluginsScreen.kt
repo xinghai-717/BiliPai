@@ -1,6 +1,8 @@
 // 文件路径: feature/settings/PluginsScreen.kt
 package com.android.purebilibili.feature.settings
 
+import com.android.purebilibili.app.StatusBarScrollableContent
+
 import com.android.purebilibili.core.ui.AppContentColors
 import com.android.purebilibili.core.ui.components.AppIcon
 import com.android.purebilibili.core.ui.components.AppText
@@ -266,6 +268,7 @@ fun PluginsContent(
     val effectMatchHintsEnabled by effectMatchHintsEnabledFlow
         .collectAsStateWithLifecycle(initialValue = false)
     val listState = rememberLazyListState()
+    StatusBarScrollableContent(listState)
     SettingsBottomBarScrollEffect(listState)
     val contentBottomPadding = LocalBottomBarContentPadding.current + 16.dp
 
@@ -612,70 +615,6 @@ fun PluginsContent(
             extraBottom = contentBottomPadding,
         )
     ) {
-            item(key = "plugin-beta-banner") {
-                AppSurface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 12.dp)
-                        .clip(AppShapes.container(ContainerLevel.Card)),
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        AppIcon(
-                            imageVector = rememberSettingsVector(
-                                R.drawable.ph_sparkle_24,
-                                R.drawable.ms_auto_awesome_24
-                            ),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .padding(top = 2.dp)
-                                .size(20.dp),
-                        )
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                AppText(
-                                    text = "插件与扩展系统处于 Beta 测试阶段",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = AppContentColors.primaryText(),
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
-                                AppSurface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = MaterialTheme.colorScheme.primary,
-                                ) {
-                                    AppText(
-                                        text = "BETA",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                    )
-                                }
-                            }
-                            AppText(
-                                text = "当前 .bpx 扩展、装扮部件与第三方沙盒接口仍在持续演进。所有外部扩展均运行于无登录凭证的隔离沙盒，连续超时或异常达 3 次将自动熔断停用。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = AppContentColors.secondaryText(),
-                            )
-                        }
-                    }
-                }
-            }
-
             if (missingRecommendedPlugins.isNotEmpty()) {
                 item(key = "starter-recommended-bundle") {
                     AppSurface(
@@ -1870,7 +1809,7 @@ fun PluginsContent(
                         preview.manifest.assets.homeProfileVideoBackground != null ||
                         preview.manifest.assets.spaceBackgrounds.isNotEmpty()
                     ) {
-                        AppText("导入方式", style = MaterialTheme.typography.labelLarge)
+                        AppText("导入方式", style = com.android.purebilibili.core.ui.appSectionLabelTextStyle())
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             AppTextButton(onClick = { uiSkinImportMode = UiSkinImportMode.FULL_SKIN }) {
                                 AppText(if (uiSkinImportMode == UiSkinImportMode.FULL_SKIN) "✓ 完整皮肤" else "完整皮肤")
@@ -1999,7 +1938,7 @@ fun PluginsContent(
                     if (isActive) {
                         AppText(
                             text = "顶栏与状态栏明暗策略",
-                            style = MaterialTheme.typography.labelLarge,
+                            style = com.android.purebilibili.core.ui.appSectionLabelTextStyle(),
                             color = AppContentColors.primaryText()
                         )
                         Row(
@@ -2034,7 +1973,7 @@ fun PluginsContent(
                     if (isActive && installed.manifest.surfaces.size > 1) {
                         AppText(
                             text = "生效部件分项开关（与官方装扮部件自由混搭对齐）",
-                            style = MaterialTheme.typography.labelLarge,
+                            style = com.android.purebilibili.core.ui.appSectionLabelTextStyle(),
                             color = AppContentColors.primaryText()
                         )
                         FlowRow(
@@ -2074,7 +2013,7 @@ fun PluginsContent(
                     if (isActive && com.android.purebilibili.core.plugin.skin.UiSkinSurface.COMMENT_CARD in installed.manifest.surfaces) {
                         AppText(
                             text = "评论区装扮粉丝编号（本人评论显示 CO.${uiSkinState.customFanNumber}）",
-                            style = MaterialTheme.typography.labelLarge,
+                            style = com.android.purebilibili.core.ui.appSectionLabelTextStyle(),
                             color = AppContentColors.primaryText()
                         )
                         Row(
@@ -2267,7 +2206,7 @@ fun PluginsContent(
                             Column(modifier = Modifier.weight(1f)) {
                                 AppText(
                                     text = manifest.author.name,
-                                    style = MaterialTheme.typography.labelLarge,
+                                    style = com.android.purebilibili.core.ui.appCompactChipBaseTextStyle(),
                                     fontWeight = FontWeight.SemiBold,
                                     color = AppContentColors.primaryText()
                                 )
@@ -2292,7 +2231,7 @@ fun PluginsContent(
                     // 挂载插槽可视化预览
                     AppText(
                         text = "安装后将原位出现在：",
-                        style = MaterialTheme.typography.labelLarge,
+                        style = com.android.purebilibili.core.ui.appSectionLabelTextStyle(),
                         color = AppContentColors.primaryText()
                     )
                     preview.slotDisplayLabels().forEach { slotText ->
@@ -2306,7 +2245,7 @@ fun PluginsContent(
                     // 最小权限与凭证隔离承诺
                     AppText(
                         text = "沙盒最小权限核验：",
-                        style = MaterialTheme.typography.labelLarge,
+                        style = com.android.purebilibili.core.ui.appSectionLabelTextStyle(),
                         color = AppContentColors.primaryText()
                     )
                     val domains = manifest.permissions.networkDomains
@@ -2323,7 +2262,7 @@ fun PluginsContent(
                     if (requiredSettings.isNotEmpty()) {
                         AppText(
                             text = "初始配置（保存在本机隔离存储）：",
-                            style = MaterialTheme.typography.labelLarge,
+                            style = com.android.purebilibili.core.ui.appSectionLabelTextStyle(),
                             color = AppContentColors.primaryText()
                         )
                         requiredSettings.forEach { field ->
@@ -2498,7 +2437,7 @@ fun PluginsContent(
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             AppText(
                                 text = field.title,
-                                style = MaterialTheme.typography.labelLarge,
+                                style = com.android.purebilibili.core.ui.appSectionLabelTextStyle(),
                                 color = AppContentColors.primaryText(),
                             )
                             field.description?.takeIf { it.isNotBlank() }?.let { desc ->
@@ -3216,7 +3155,7 @@ private fun PluginCapabilityDetailSection(
     ) {
         AppText(
             text = if (showAuthorizationLabels) "权限与用途" else "功能",
-            style = MaterialTheme.typography.labelLarge,
+            style = com.android.purebilibili.core.ui.appSectionLabelTextStyle(),
             color = AppContentColors.accent()
         )
         models.forEach { model ->

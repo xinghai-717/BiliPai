@@ -16,6 +16,7 @@ class PlaybackPreferencesSettingsTest {
         val settings = SettingsManager.mapPlaybackPreferencesSettings(mutablePreferencesOf())
         assertEquals(SettingsManager.MiniPlayerMode.OFF, settings.miniPlayerMode)
         assertTrue(settings.backgroundPlaybackEnabled)
+        assertTrue(settings.superIslandMediaShareEnabled)
         assertTrue(settings.audioNowPlayingBarEnabled)
         assertEquals(80, settings.wifiQuality)
         assertEquals(64, settings.mobileQuality)
@@ -23,6 +24,7 @@ class PlaybackPreferencesSettingsTest {
         assertEquals("avc1", settings.videoSecondCodecPreference)
         assertEquals(DEFAULT_AUDIO_QUALITY_FOLLOW_LAST, settings.defaultAudioQuality)
         assertEquals(SettingsManager.DataSaverMode.MOBILE_ONLY, settings.dataSaverMode)
+        assertEquals(SettingsManager.MusicPlayerUiStyle.ALBUM, settings.musicPlayerUiStyle)
     }
 
     @Test
@@ -31,6 +33,7 @@ class PlaybackPreferencesSettingsTest {
             intPreferencesKey("mini_player_mode") to 3,
             booleanPreferencesKey("stop_playback_on_exit") to true,
             booleanPreferencesKey("background_playback_enabled") to false,
+            booleanPreferencesKey("super_island_media_share_enabled") to false,
             booleanPreferencesKey("audio_now_playing_bar_enabled") to false,
             intPreferencesKey("wifi_default_quality") to 120,
             intPreferencesKey("mobile_default_quality") to 32,
@@ -38,10 +41,12 @@ class PlaybackPreferencesSettingsTest {
             stringPreferencesKey("video_codec_preference") to "av01",
             intPreferencesKey("default_audio_quality") to 30280,
             intPreferencesKey("data_saver_mode") to SettingsManager.DataSaverMode.OFF.value,
+            intPreferencesKey("music_player_ui_style") to SettingsManager.MusicPlayerUiStyle.PODCAST.value,
         ))
         assertEquals(SettingsManager.MiniPlayerMode.IN_APP_AND_SYSTEM_PIP, settings.miniPlayerMode)
         assertTrue(settings.stopPlaybackOnExit)
         assertFalse(settings.backgroundPlaybackEnabled)
+        assertFalse(settings.superIslandMediaShareEnabled)
         assertFalse(settings.audioNowPlayingBarEnabled)
         assertEquals(120, settings.wifiQuality)
         assertEquals(32, settings.mobileQuality)
@@ -49,15 +54,18 @@ class PlaybackPreferencesSettingsTest {
         assertEquals("av01", settings.videoCodecPreference)
         assertEquals(30280, settings.defaultAudioQuality)
         assertEquals(SettingsManager.DataSaverMode.OFF, settings.dataSaverMode)
+        assertEquals(SettingsManager.MusicPlayerUiStyle.PODCAST, settings.musicPlayerUiStyle)
     }
 
     @Test
     fun unsupportedModeValuesKeepExistingFallbacks() {
         val settings = SettingsManager.mapPlaybackPreferencesSettings(mutablePreferencesOf(
             intPreferencesKey("mini_player_mode") to -1,
+            intPreferencesKey("music_player_ui_style") to -1,
             intPreferencesKey("music_lyrics_ui_style") to -1,
         ))
         assertEquals(SettingsManager.MiniPlayerMode.OFF, settings.miniPlayerMode)
+        assertEquals(SettingsManager.MusicPlayerUiStyle.ALBUM, settings.musicPlayerUiStyle)
         assertEquals(SettingsManager.MusicLyricsUiStyle.ARC, settings.musicLyricsUiStyle)
     }
 }

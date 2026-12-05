@@ -1,7 +1,10 @@
 package com.android.purebilibili.feature.video.screen
 
+import com.android.purebilibili.app.StatusBarScrollableContent
+import com.android.purebilibili.data.model.response.SponsorProgressMarker
 import com.android.purebilibili.core.util.animateScrollToTop
 
+import com.android.purebilibili.feature.video.ui.components.rememberCommentDockBackdrop
 import com.android.purebilibili.feature.video.ui.components.commentSectionNotice
 import com.android.purebilibili.navigation.tabSelectedPage
 import com.android.purebilibili.navigation.tabIndicatorPosition
@@ -18,6 +21,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
@@ -130,6 +134,9 @@ import com.android.purebilibili.feature.video.progress.PbpProgressData
 import com.android.purebilibili.feature.video.ui.components.CommentSortHeader
 import com.android.purebilibili.feature.video.ui.components.CommentSearchSheet
 import com.android.purebilibili.feature.video.ui.components.BottomInputBar
+import com.android.purebilibili.feature.video.ui.components.rememberVideoCommentBarGlassEnabled
+import com.android.purebilibili.feature.video.ui.components.commentReplyButtonBottomInset
+import com.android.purebilibili.feature.video.ui.components.resolveBottomInputBarContentBottomPadding
 import com.android.purebilibili.feature.video.ui.components.CollectionRow
 import com.android.purebilibili.feature.video.ui.components.CollectionSheet
 import com.android.purebilibili.feature.video.ui.components.PagesSelector
@@ -223,6 +230,8 @@ internal fun TabletCinemaLayout(
     forceCoverOnlyOnReturn: Boolean = false,
     predictiveBackCancelRecoveryGeneration: Int = 0,
     sponsorContributionState: SponsorContributionUiState = SponsorContributionUiState(),
+    sponsorMarkers: List<SponsorProgressMarker> = emptyList(),
+    sponsorSegmentInfo: List<SponsorProgressMarker> = emptyList(),
     liveSurfaceCardTransitionEnabled: Boolean = true,
     isPlayerSurfaceReady: Boolean = true,
 ) {
@@ -367,6 +376,8 @@ internal fun TabletCinemaLayout(
                     forceCoverOnlyOnReturn = forceCoverOnlyOnReturn,
                     predictiveBackCancelRecoveryGeneration = predictiveBackCancelRecoveryGeneration,
                     sponsorContributionState = sponsorContributionState,
+                    sponsorMarkers = sponsorMarkers,
+                    sponsorSegmentInfo = sponsorSegmentInfo,
                     liveSurfaceCardTransitionEnabled = liveSurfaceCardTransitionEnabled,
                     isPlayerSurfaceReady = isPlayerSurfaceReady,
                 )
@@ -509,6 +520,8 @@ private fun CinemaStagePlayer(
     forceCoverOnlyOnReturn: Boolean,
     predictiveBackCancelRecoveryGeneration: Int,
     sponsorContributionState: SponsorContributionUiState,
+    sponsorMarkers: List<SponsorProgressMarker>,
+    sponsorSegmentInfo: List<SponsorProgressMarker>,
     liveSurfaceCardTransitionEnabled: Boolean = true,
     isPlayerSurfaceReady: Boolean = true,
 ) {
@@ -615,6 +628,8 @@ private fun CinemaStagePlayer(
                         isCoined = engagementState.coinCount > 0,
                         isFavorited = engagementState.isFavorited,
                         sponsorContributionState = sponsorContributionState,
+                        sponsorMarkers = sponsorMarkers,
+                        sponsorSegmentInfo = sponsorSegmentInfo,
                     ),
                     actions = VideoPlayerSectionActions(
                     resolveNextWatch = playbackActions.resolveNextWatch,
@@ -659,10 +674,10 @@ private fun CinemaStagePlayer(
                         onTriple = engagementActions.doTripleAction,
                         onSubtitleTrackSelected = playbackActions.selectSubtitleTrack,
                         onDanmakuInputClick = playbackActions.showDanmakuSendDialog,
-                        onSponsorContributionMarkBoundary = playbackActions.markSponsorContributionBoundary,
+                        onOpenSponsorContributionEditor = playbackActions.openSponsorContributionEditor,
+                        onSponsorSegmentSkip = playbackActions.skipListedSponsorSegment,
                         onSponsorContributionMarkWholeVideo = playbackActions.markWholeVideoAsSponsor,
-                        onSponsorContributionCategoryChange = playbackActions.setSponsorContributionCategory,
-                        onSponsorContributionActionTypeChange = playbackActions.setSponsorContributionActionType,
+                        onSponsorContributionEdit = playbackActions.editSponsorContribution,
                         onSponsorContributionSubmit = playbackActions.submitSponsorContribution,
                         onSponsorContributionCancel = playbackActions.cancelSponsorContribution,
                         onLikeDanmaku = playbackActions.likeDanmaku,
@@ -1466,11 +1481,25 @@ private fun CinemaCommentsPane(
         )
     } else {
         val commentGlassEnabled = com.android.purebilibili.core.ui.LocalAppThemeConfig.current.liquidGlassEnabled
-        val commentChromeBackdropSource = if (commentGlassEnabled) {
-            com.android.purebilibili.core.ui.blur.rememberChromeBackdropSource()
+        val commentBarGlassEnabled = rememberVideoCommentBarGlassEnabled()
+        val commentListBottomPadding = resolveBottomInputBarContentBottomPadding(
+            showBar = true,
+            floatingLiquidGlass = commentBarGlassEnabled,
+            showActionButtonsFallback = false,
+            replyButtonBottomInset = commentReplyButtonBottomInset(),
+            compactCommentButton = true,
+        )
+        var showCommentSearchSheet by remember { mutableStateOf(false) }
+        StatusBarScrollableContent(listState, enabled = !showCommentSearchSheet && !showImagePreview)
+        val commentDockVisibility = remember { MutableTransitionState(true) }
+        val commentChromeBackdropSource = if (commentGlassEnabled || commentBarGlassEnabled) {
+            rememberCommentDockBackdrop(
+                visibilityState = commentDockVisibility,
+                contentReady = commentBarGlassEnabled,
+                otherConsumerVisible = commentGlassEnabled && showCommentSearchSheet,
+            )
         } else null
         val commentChromeBackdrop = commentChromeBackdropSource?.backdrop
-        var showCommentSearchSheet by remember { mutableStateOf(false) }
         Column(modifier = Modifier.fillMaxSize()) {
             CommentSortHeader(
                 count = commentState.replyCount,
@@ -1495,7 +1524,7 @@ private fun CinemaCommentsPane(
                     modifier = Modifier
                         .fillMaxSize()
                         .then(commentChromeBackdropSource?.modifier ?: Modifier),
-                    contentPadding = PaddingValues(bottom = 112.dp)
+                    contentPadding = PaddingValues(bottom = commentListBottomPadding)
                 ) {
             commentSectionNotice(commentState.pageControl)
             commentState.voteCard?.let { card ->
@@ -1628,6 +1657,8 @@ private fun CinemaCommentsPane(
 
             BottomInputBar(
                 modifier = Modifier.align(Alignment.BottomCenter),
+                floatingLiquidGlass = commentBarGlassEnabled,
+                glassVisibilityState = commentDockVisibility,
                 isLiked = engagementState.isLiked,
                 likeStatusKnown = engagementState.likeStatusKnown,
                 isFavorited = engagementState.isFavorited,
@@ -1644,6 +1675,7 @@ private fun CinemaCommentsPane(
                     listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
                 },
                 showActionButtons = false,
+                compactCommentButton = true,
             )
 
             if (showCommentSearchSheet) {
@@ -1732,6 +1764,7 @@ private fun CinemaRelatedPane(
                             val navOptions = buildVideoNavigationOptions(
                                 targetCid = video.cid,
                                 coverUrl = video.pic,
+                                fromRecommendation = true,
                             ) ?: android.os.Bundle.EMPTY
                             onRelatedVideoClick(video.bvid, navOptions)
                         },
@@ -1760,6 +1793,7 @@ private fun CinemaRelatedPane(
         AppLiquidGlassBackToTopButton(
             backdrop = relatedChromeBackdrop,
             visible = backToTopButtonEnabled && showBackToTop,
+            statusBarCanScroll = { listState.canScrollBackward },
             onClick = {
                 scope.launch {
                     listState.animateScrollToTop()

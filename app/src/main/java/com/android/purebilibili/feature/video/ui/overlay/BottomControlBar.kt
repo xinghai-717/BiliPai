@@ -14,6 +14,7 @@ import androidx.compose.material.icons.outlined.FullscreenExit
 import androidx.compose.material.icons.outlined.ViewSidebar
 import com.android.purebilibili.feature.video.screen.LocalTabletTheaterModeController
 import androidx.compose.runtime.*
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -213,6 +214,7 @@ fun BottomControlBar(
     abLoopPointAMs: Long? = null,
     abLoopPointBMs: Long? = null,
     onChapterClick: () -> Unit = {},
+    onChapterSeek: (Long) -> Unit = onSeek,
     onSeekStart: () -> Unit = {},
     onSeekDragStart: (Long) -> Unit = {},
     onSeekDragUpdate: (Long) -> Unit = {},
@@ -233,6 +235,7 @@ fun BottomControlBar(
     onSendDanmakuClick: () -> Unit = {},
     showFullscreenSpeedAction: Boolean = true,
     showFullscreenQualityAction: Boolean = true,
+    onBottomActionOverflow: ((Set<PlayerControlAnchor>) -> Unit)? = null,
 ) {
     val glass = com.android.purebilibili.core.ui.LocalAppThemeConfig.current.liquidGlassEnabled
     // 玻璃时间和文字胶囊对齐圆形按钮；MD3、Miuix 保留原生 30dp 控件高度。
@@ -323,7 +326,7 @@ fun BottomControlBar(
                         modifier = Modifier
                             .align(androidx.compose.ui.Alignment.BottomCenter)
                             .testTag("player_progress")
-                            .wrapContentHeight(androidx.compose.ui.Alignment.Bottom, unbounded = isSeekScrubbing),
+                            .wrapContentHeight(androidx.compose.ui.Alignment.Bottom, unbounded = true),
                     )
                 }
                 PortraitPlaybackControls(
@@ -361,14 +364,20 @@ fun BottomControlBar(
                     WindowInsets(left = 20.dp, right = 20.dp),
                 )
                 val hasSegments = showViewPoints && viewPoints.isNotEmpty()
-                Box(Modifier.windowInsetsPadding(seekInsets).padding(bottom = (if (compactInline) 2 else PILI_PLAYER_PROGRESS_GAP_DP).dp)
-                    .height((if (hasSegments) PILI_PLAYER_CHAPTER_PROGRESS_HEIGHT_DP else PILI_PLAYER_PROGRESS_HEIGHT_DP).dp)) {
+                val progressSlotHeight = if (hasSegments) PILI_PLAYER_CHAPTER_PROGRESS_HEIGHT_DP
+                    else PILI_PLAYER_PROGRESS_HEIGHT_DP
+                val chapterTop = PILI_PLAYER_PROGRESS_TOUCH_HEIGHT_DP - progressSlotHeight
+                Box(
+                    Modifier.windowInsetsPadding(seekInsets)
+                        .padding(bottom = (if (compactInline) 2 else PILI_PLAYER_PROGRESS_GAP_DP).dp)
+                        .height(progressSlotHeight.dp),
+                ) {
                     PlayerControlProgressBar(
                         progressProvider = progressProvider,
                         displayPositionProvider = displayPosition,
                         isSeekScrubbing = isSeekScrubbing,
                         layoutPolicy = progressLayout,
-                        seekAreaHeight = PILI_PLAYER_PROGRESS_HEIGHT_DP.dp,
+                        seekAreaHeight = PILI_PLAYER_PROGRESS_TOUCH_HEIGHT_DP.dp,
                         onSeek = onSeek,
                         onSeekStart = onSeekStart,
                         onSeekDragStart = onSeekDragStart,
@@ -382,27 +391,32 @@ fun BottomControlBar(
                         abLoopPointBMs = abLoopPointBMs,
                         currentChapterProvider = { null },
                         onChapterClick = onChapterClick,
+                        chapterBar = if (hasSegments) ({
+                            PlayerControlViewPointSegments(
+                                progressProvider = progressProvider,
+                                positionProvider = displayPosition,
+                                viewPoints = viewPoints,
+                                onSeek = onChapterSeek,
+                                spacing = 0.dp,
+                                modifier = Modifier.align(androidx.compose.ui.Alignment.TopCenter)
+                                    .padding(top = chapterTop.dp)
+                                    .height(PILI_PLAYER_PROGRESS_HEIGHT_DP.dp)
+                                    .testTag("player_viewpoint_segments"),
+                            )
+                        }) else null,
                         // 进度条槽位固定为 14dp；预览按完整高度向上展开，不能被槽位压缩到按钮区。
                         // 横竖屏与玻璃开关共用该槽位，控件行的位置不随拖动改变。
                         modifier = Modifier
                             .align(androidx.compose.ui.Alignment.BottomCenter)
                             .testTag("player_progress")
-                            .wrapContentHeight(androidx.compose.ui.Alignment.Bottom, unbounded = isSeekScrubbing),
-                    )
-                    PlayerControlViewPointSegments(
-                        progressProvider = progressProvider,
-                        positionProvider = displayPosition,
-                        viewPoints = if (showViewPoints) viewPoints else emptyList(),
-                        onSeek = onSeek,
-                        spacing = 0.dp,
-                        interactive = false,
-                        modifier = Modifier.align(androidx.compose.ui.Alignment.TopCenter).height(PILI_PLAYER_PROGRESS_HEIGHT_DP.dp).testTag("player_viewpoint_segments"),
+                            .wrapContentHeight(androidx.compose.ui.Alignment.Bottom, unbounded = true),
                     )
                 }
                 PiliPlayerBar(
                     groupGlassControls = false,
                     // 竖屏按时间与工具分组收口，两种材质均不将空隙摊到每个按钮之间。
                     distributeActions = !isFullscreen && !compactInline,
+                    onBottomActionOverflow = onBottomActionOverflow,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(PILI_PLAYER_BOTTOM_ROW_HEIGHT_DP.dp)
                         .testTag("player_control_row"),
                     left = {
@@ -511,7 +525,7 @@ fun BottomControlBar(
                             PlayerControlTextAction(
                                 height = controlContentHeight,
                                 text = "${currentSpeed}X", description = "倍速", onClick = onSpeedClick,
-                                modifier = anchor(PlayerControlAnchor.SPEED, "player_speed_action"),
+                                modifier = anchor(PlayerControlAnchor.SPEED, "player_speed_action").layoutId(PlayerControlAnchor.SPEED),
                             )
                         }
                         // 竖屏详情入口共用同一动作，玻璃与原生只由按钮材质决定外观。
@@ -530,7 +544,8 @@ fun BottomControlBar(
                             PlayerControlTextAction(
                                 height = controlContentHeight,
                                 text = currentQualityLabel, description = "画质", onClick = onQualityClick,
-                                modifier = anchor(PlayerControlAnchor.QUALITY, "player_quality_action"),
+                                modifier = anchor(PlayerControlAnchor.QUALITY, "player_quality_action")
+                                    .layoutId(PlayerControlAnchor.QUALITY),
                             )
                         }
                         val theaterController = LocalTabletTheaterModeController.current

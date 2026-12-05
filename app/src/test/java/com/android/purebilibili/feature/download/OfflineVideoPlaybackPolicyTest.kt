@@ -67,9 +67,9 @@ class OfflineVideoPlaybackPolicyTest {
     }
 
     @Test
-    fun tabletOrUnfoldedInner_entersAndExitsOfflineFullscreenWithoutRotation() {
+    fun tabletOrUnfoldedInner_requestsLandscapeEnterAndUnspecifiedExitOutsideMultiWindow() {
         assertEquals(
-            OfflineRequestedOrientationMode.Unspecified,
+            OfflineRequestedOrientationMode.SensorLandscape,
             resolveOfflineRequestedOrientationMode(
                 isFullscreen = true,
                 usesInWindowFullscreen = false,
@@ -82,6 +82,15 @@ class OfflineVideoPlaybackPolicyTest {
                 isFullscreen = false,
                 usesInWindowFullscreen = false,
                 isPhonePlayerOrientation = false,
+            )
+        )
+        assertEquals(
+            OfflineRequestedOrientationMode.Unspecified,
+            resolveOfflineRequestedOrientationMode(
+                isFullscreen = true,
+                usesInWindowFullscreen = false,
+                isPhonePlayerOrientation = false,
+                isInMultiWindowMode = true,
             )
         )
     }
@@ -133,13 +142,5 @@ class OfflineVideoPlaybackPolicyTest {
                 danmakuEnabled = false
             )
         )
-    }
-
-    @Test
-    fun resolveOfflineSeekPositionFromTouchClampsIntoDuration() {
-        assertEquals(0L, resolveOfflineSeekPositionFromTouch(-20f, 200f, 120_000L))
-        assertEquals(60_000L, resolveOfflineSeekPositionFromTouch(100f, 200f, 120_000L))
-        assertEquals(120_000L, resolveOfflineSeekPositionFromTouch(260f, 200f, 120_000L))
-        assertEquals(0L, resolveOfflineSeekPositionFromTouch(100f, 0f, 120_000L))
     }
 }

@@ -57,7 +57,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -68,6 +67,7 @@ import com.android.purebilibili.core.store.SettingsManager
 import com.android.purebilibili.core.store.UpdateHighlightsStore
 import com.android.purebilibili.core.theme.*
 import com.android.purebilibili.core.ui.AppAlertDialog
+import com.android.purebilibili.core.ui.AppChromeSizeTokens
 import com.android.purebilibili.core.ui.AppContentColors
 import com.android.purebilibili.core.ui.AppDialogAction
 import com.android.purebilibili.core.ui.AppModalBottomSheet
@@ -84,6 +84,8 @@ import com.android.purebilibili.core.ui.components.appVerticalScroll as vertical
 import com.android.purebilibili.feature.settings.DarkThemeStyle
 import com.android.purebilibili.feature.settings.DonateDialog
 import com.android.purebilibili.feature.settings.DonationDialogOrigin
+import com.android.purebilibili.feature.settings.SettingsIconRole
+import com.android.purebilibili.feature.settings.rememberSettingsSemanticIcon
 import com.materialkolor.PaletteStyle
 import com.materialkolor.dynamiccolor.ColorSpec
 import kotlinx.coroutines.Dispatchers
@@ -354,7 +356,7 @@ internal fun UpdateHighlightsHost(
                 )
                 AppText(
                     text = "v$displayVersionName",
-                    style = MaterialTheme.typography.labelLarge,
+                    style = com.android.purebilibili.core.ui.appCompactChipBaseTextStyle(),
                     color = secondaryTextColor,
                 )
             }
@@ -376,6 +378,7 @@ internal fun UpdateHighlightsHost(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .weight(1f, fill = false)
                     .heightIn(max = maxScrollHeight)
                     .graphicsLayer {
                         compositingStrategy = CompositingStrategy.Offscreen
@@ -478,7 +481,7 @@ internal fun UpdateHighlightsHost(
                 onClick = ::dismiss,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(46.dp)
+                    .heightIn(min = AppChromeSizeTokens.MinimumTouchTarget)
                     .gentleUpdateHighlightEntrance(
                         index = (features.size + 1).coerceAtMost(6),
                         enabled = entranceEnabled,
@@ -546,7 +549,10 @@ private fun UpdateHighlightListRow(
         modifier = modifier
             .fillMaxWidth()
             .clip(rowShape)
-            .then(if (clickable) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(
+                if (clickable) Modifier.clickable(onClickLabel = feature.actionLabel, onClick = onClick)
+                else Modifier
+            )
             .padding(horizontal = 4.dp, vertical = 12.dp),
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -569,16 +575,12 @@ private fun UpdateHighlightListRow(
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium,
                 color = primaryTextColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
             AppText(
                 text = feature.description,
                 style = MaterialTheme.typography.bodySmall,
                 lineHeight = 18.sp,
                 color = secondaryTextColor,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
             )
             statusHint?.let { hint ->
                 AppText(
@@ -592,7 +594,7 @@ private fun UpdateHighlightListRow(
         if (clickable) {
             AppIcon(
                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                contentDescription = feature.actionLabel,
+                contentDescription = null,
                 tint = secondaryTextColor.copy(alpha = 0.55f),
                 modifier = Modifier
                     .padding(top = 2.dp)
@@ -602,6 +604,7 @@ private fun UpdateHighlightListRow(
     }
 }
 
+@Composable
 private fun resolveUpdateHighlightIcon(feature: UpdateHighlight): ImageVector = when (feature.icon) {
     UpdateHighlightIcon.SPEED -> Icons.Outlined.Speed
     UpdateHighlightIcon.CONTENT_CUT -> Icons.Outlined.EditNote
@@ -619,7 +622,12 @@ private fun resolveUpdateHighlightIcon(feature: UpdateHighlight): ImageVector = 
     UpdateHighlightIcon.PLAY_CIRCLE -> Icons.Outlined.PlayCircle
     UpdateHighlightIcon.HOME -> Icons.Outlined.Home
     UpdateHighlightIcon.TUNE -> Icons.Outlined.Tune
-    UpdateHighlightIcon.AUTO_AWESOME -> Icons.Outlined.AutoAwesome
+    UpdateHighlightIcon.FOLDABLE_HINGE -> rememberSettingsSemanticIcon(SettingsIconRole.FOLDABLE_UNFOLD_EFFECT)
+    UpdateHighlightIcon.PREDICTIVE_BACK_GESTURE -> rememberSettingsSemanticIcon(SettingsIconRole.PREDICTIVE_BACK_GESTURE)
+    UpdateHighlightIcon.VIDEO_COMPANION -> rememberSettingsSemanticIcon(SettingsIconRole.VIDEO_COMPANION)
+    UpdateHighlightIcon.PLAYBACK_QUEUE -> rememberSettingsSemanticIcon(SettingsIconRole.AUTO_PLAY_NEXT)
+    UpdateHighlightIcon.CREATOR_PROFILE -> rememberSettingsSemanticIcon(SettingsIconRole.HOME_UP_AVATAR)
+    UpdateHighlightIcon.TOGGLE_SWITCH -> rememberSettingsSemanticIcon(SettingsIconRole.SWITCH_THUMB_MODE)
     null -> when (feature.action) {
         UpdateHighlightAction.OPEN_DONATE -> Icons.Outlined.FavoriteBorder
         UpdateHighlightAction.OPEN_PLUGINS_SETTINGS -> Icons.Outlined.Speed

@@ -16,7 +16,7 @@ internal enum class BottomBarSelectionAction {
 }
 
 internal enum class AppSystemBackAction {
-    RETURN_TO_HOME_TAB,
+    RETURN_TO_ROOT_TAB,
     NAVIGATE_UP,
     FINISH_ACTIVITY
 }
@@ -97,16 +97,19 @@ internal fun shouldScrollToTopOnBottomBarReselect(item: BottomNavItem): Boolean 
     }
 }
 
+internal fun resolveBottomBarBackTargetPage(visibleItems: List<BottomNavItem>): Int =
+    visibleItems.indexOf(BottomNavItem.HOME).coerceAtLeast(0)
+
 internal fun resolveAppSystemBackAction(
     isAtMainHostRoot: Boolean,
     currentBottomItem: BottomNavItem,
-    homeItem: BottomNavItem = BottomNavItem.HOME
+    rootBottomItem: BottomNavItem,
 ): AppSystemBackAction {
     if (!isAtMainHostRoot) {
         return AppSystemBackAction.NAVIGATE_UP
     }
-    if (currentBottomItem != homeItem) {
-        return AppSystemBackAction.RETURN_TO_HOME_TAB
+    if (currentBottomItem != rootBottomItem) {
+        return AppSystemBackAction.RETURN_TO_ROOT_TAB
     }
     return AppSystemBackAction.FINISH_ACTIVITY
 }
@@ -114,7 +117,7 @@ internal fun resolveAppSystemBackAction(
 internal fun shouldInterceptSystemBackForAppAction(
     action: AppSystemBackAction
 ): Boolean {
-    return action == AppSystemBackAction.RETURN_TO_HOME_TAB
+    return action == AppSystemBackAction.RETURN_TO_ROOT_TAB
 }
 
 internal fun resolveBottomPagerPageForRoute(
@@ -126,20 +129,31 @@ internal fun resolveBottomPagerPageForRoute(
         .takeIf { it >= 0 }
 }
 
+internal fun resolveStartupBottomTabRoute(startupBottomTabId: String): String? {
+    val normalized = startupBottomTabId.trim()
+    if (normalized.isEmpty()) return null
+    return BottomNavItem.entries.find { it.name == normalized }?.route
+}
+
 /**
- * 底栏 Pager 初始页：恢复快照的底栏路由优先；系统卡片窗口的初始内容本身是底栏
- * 目的地时（如头像入口的“我的”），选中项绑定窗口内容身份而非默认首页。
+ * 底栏 Pager 初始页：恢复快照的底栏路由优先；其次是外部/子窗口指定的初始目的地
+ * （如头像入口的“我的”）；冷启动时使用用户配置的默认启动页，最后回退到底栏首位。
  */
 internal fun resolveBottomBarInitialPage(
     recoveredBottomRoute: String?,
     windowInitialRoute: String?,
-    visibleItems: List<BottomNavItem>
+    visibleItems: List<BottomNavItem>,
+    startupBottomRoute: String? = null,
 ): Int {
     recoveredBottomRoute?.let { recovered ->
         visibleItems.indexOfFirst { item -> item.route == recovered }.takeIf { it >= 0 }
     }?.let { return it }
-    return resolveBottomPagerPageForRoute(
+    resolveBottomPagerPageForRoute(
         route = windowInitialRoute,
+        visibleItems = visibleItems,
+    )?.let { return it }
+    return resolveBottomPagerPageForRoute(
+        route = startupBottomRoute,
         visibleItems = visibleItems,
     ) ?: 0
 }
@@ -164,6 +178,14 @@ internal fun shouldPreferInAppBottomPagerOverSystemCardWindow(
         visibleItems = visibleBottomBarItems,
     ) != null
 }
+
+internal fun shouldAllowHomeForegroundRefreshForRoute(
+    topKey: BiliPaiNavKey?,
+    selectedItem: BottomNavItem,
+    feedPaneVisible: Boolean,
+    officialVideoChildActive: Boolean,
+): Boolean = topKey == BiliPaiNavKey.MainHost && selectedItem == BottomNavItem.HOME &&
+    feedPaneVisible && !officialVideoChildActive
 
 internal fun resolveBottomPagerItemForPage(
     page: Int,

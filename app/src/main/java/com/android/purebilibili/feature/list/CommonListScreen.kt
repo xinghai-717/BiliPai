@@ -18,12 +18,22 @@ import com.android.purebilibili.navigation.animatePagerSelection
 import com.android.purebilibili.core.ui.components.videoListItemModifier
 import com.android.purebilibili.feature.home.GridPinchColumnHudPill
 import com.android.purebilibili.feature.common.ListLoadError
+import com.android.purebilibili.feature.download.BatchDownloadReportDialog
+import com.android.purebilibili.feature.download.FeedBatchDownloadModalHost
+import com.android.purebilibili.feature.download.FeedBatchDownloadReport
+import com.android.purebilibili.feature.download.FeedDownloadVideo
+import com.android.purebilibili.feature.download.summarizeBatchDownloadQueueResult
+import com.android.purebilibili.feature.download.supportsBatchVideoDownload
 import com.android.purebilibili.feature.home.rememberFeedGridColumnPreference
 import com.android.purebilibili.feature.home.homeFeedPinchZoom
 import com.android.purebilibili.feature.home.resolveHomeFeedPinchColumnBounds
 import com.android.purebilibili.core.ui.components.AnimatedVideoListItem
 import com.android.purebilibili.core.ui.AppSpacingTokens
 import com.android.purebilibili.core.ui.AppChromeSizeTokens
+import com.android.purebilibili.core.theme.AppUiStyle
+import com.android.purebilibili.core.theme.LocalAppUiStyle
+import com.android.purebilibili.core.ui.LocalAppThemeConfig
+import com.android.purebilibili.core.ui.appTabLabelFontSize
 import com.android.purebilibili.core.ui.AppAlertDialog
 import com.android.purebilibili.core.ui.components.AppAssistChip
 import com.android.purebilibili.core.ui.components.AppButton
@@ -111,10 +121,12 @@ import com.android.purebilibili.core.ui.components.AppText
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Search
+import com.android.purebilibili.core.ui.rememberAppRefreshIcon
 import com.android.purebilibili.core.ui.components.AppFloatingToolbar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -316,7 +328,8 @@ fun CommonListScreen(
     val density = LocalDensity.current
     val showOnlineCount by remember(context) { SettingsManager.getShowCardOnlineCount(context) }.collectAsStateWithLifecycle(initialValue = false
         )
-    val homeSettings by remember(context) { SettingsManager.getHomeSettings(context) }.collectAsStateWithLifecycle(initialValue = com.android.purebilibili.core.store.HomeSettings(),
+    val homeSettings by remember(context) { SettingsManager.getHomeSettings(context) }.collectAsStateWithLifecycle(
+        initialValue = remember { SettingsManager.getInitialHomeSettings() },
         context = kotlin.coroutines.EmptyCoroutineContext
     )
     val gridColumnPreference = rememberFeedGridColumnPreference(
@@ -449,6 +462,40 @@ fun CommonListScreen(
     var pendingFavoriteDetailTransferCopy by rememberSaveable { androidx.compose.runtime.mutableStateOf<Boolean?>(null) }
     var selectedFavoriteDetailTransferFolderId by rememberSaveable { androidx.compose.runtime.mutableStateOf<Long?>(null) }
     var pendingFavoriteDetailRemoveKeys by rememberSaveable { androidx.compose.runtime.mutableStateOf<Set<String>?>(null) }
+    var commonListBatchDownloadRequest by remember {
+        androidx.compose.runtime.mutableStateOf<List<FeedDownloadVideo>?>(null)
+    }
+    var commonListBatchDownloadTitle by remember {
+        androidx.compose.runtime.mutableStateOf<String?>(null)
+    }
+    var commonListBatchDownloadGroupKey by remember {
+        androidx.compose.runtime.mutableStateOf<String?>(null)
+    }
+    var commonListBatchDownloadGroupTitle by remember {
+        androidx.compose.runtime.mutableStateOf<String?>(null)
+    }
+    var commonListBatchDownloadReport by remember {
+        androidx.compose.runtime.mutableStateOf<FeedBatchDownloadReport?>(null)
+    }
+    fun launchCommonListBatchDownload(
+        items: List<com.android.purebilibili.data.model.response.VideoItem>,
+        dialogTitle: String?,
+        groupKeyOverride: String? = null,
+        groupTitleOverride: String? = null,
+    ) {
+        val videos = items
+            .filter { it.supportsBatchVideoDownload() }
+            .distinctBy { it.bvid }
+            .map { FeedDownloadVideo(bvid = it.bvid, title = it.title) }
+        if (videos.isNotEmpty()) {
+            commonListBatchDownloadTitle = dialogTitle
+            commonListBatchDownloadGroupKey = groupKeyOverride
+            commonListBatchDownloadGroupTitle = groupTitleOverride
+            commonListBatchDownloadRequest = videos
+        } else {
+            android.widget.Toast.makeText(context, "当前列表暂无可缓存的视频", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
     LaunchedEffect(state.items, isFavoriteDetailBatchMode, canCopyFavoriteDetailResources, canManageFavoriteDetailResources) {
         if (!canCopyFavoriteDetailResources) {
             isFavoriteDetailBatchMode = false
@@ -546,7 +593,7 @@ fun CommonListScreen(
     val setBottomBarVisible = com.android.purebilibili.core.ui.LocalSetBottomBarVisible.current
     val bottomBarChromeScrollOffset = LocalHomeScrollOffset.current
     val appNavigationSettings by remember(context) { SettingsManager.getAppNavigationSettings(context) }
-        .collectAsStateWithLifecycle(initialValue = com.android.purebilibili.core.store.AppNavigationSettings())
+        .collectAsStateWithLifecycle(initialValue = com.android.purebilibili.core.store.SettingsManager.getInitialAppNavigationSettings())
     val shouldAutoHideBottomBar = com.android.purebilibili.core.ui.shouldAutoHideBottomBarOnScroll(
         visibilityMode = appNavigationSettings.bottomBarVisibilityMode,
     )
@@ -600,7 +647,10 @@ fun CommonListScreen(
             key = "favorite_category:${favoriteSection.name}",
         )
     } else null
-    val favoriteCategoryState = favoriteCategoryViewModel?.uiState?.collectAsStateWithLifecycle()?.value
+    val favoriteCategoryState = favoriteCategoryViewModel?.uiState?.collectAsStateWithLifecycle()?.value?.let { category ->
+        category.takeIf { it.section == favoriteSection }
+            ?: FavoriteCategoryUiState(section = favoriteSection, isLoading = true)
+    }
     val isFavoriteCategorySelectionMode = favoriteCategoryState?.isSelecting == true
     var isFavoriteBatchMode by rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     var selectedFavoriteResourceIds by rememberSaveable { androidx.compose.runtime.mutableStateOf(setOf<Long>()) }
@@ -651,9 +701,10 @@ fun CommonListScreen(
         hasLikedVideosViewModel = likedVideosViewModel != null,
         hasSeasonSeriesDetailViewModel = seasonSeriesDetailViewModel != null
     )
+    val isSeasonCollectionDetail = seasonSeriesDetailViewModel?.isSeasonCollectionDetail == true
     val shouldUseFavoritePlaybackQueue = shouldUseFavoriteExternalPlaylist(
         hasFavoriteViewModel = favoriteViewModel != null,
-        isFavoriteDetail = seasonSeriesDetailViewModel?.isFavoriteDetail == true
+        isFavoriteDetail = seasonSeriesDetailViewModel?.isFavoriteDetail == true && !isSeasonCollectionDetail
     )
     val favoriteContentMode = resolveFavoriteContentMode(
         isFavoritePage = favoriteViewModel != null &&
@@ -758,10 +809,10 @@ fun CommonListScreen(
     ) {
         {
             when {
-                favoriteViewModel != null && isSearchDestination && !isSubscribedBrowse ->
-                    CommonListScrollState.Grid(primaryGridState)
                 favoriteViewModel != null && favoriteSection != FavoriteSection.VIDEO ->
                     CommonListScrollState.Grid(favoriteCategoryGridState)
+                favoriteViewModel != null && isSearchDestination && !isSubscribedBrowse ->
+                    CommonListScrollState.Grid(primaryGridState)
                 isSubscribedBrowse -> CommonListScrollState.List(subscribedFolderListState)
                 // 视频 Tab 是收藏夹卡片列表；不要再跟已废弃的 HorizontalPager 网格状态。
                 favoriteViewModel != null -> CommonListScrollState.List(favoriteFolderListState)
@@ -1404,7 +1455,6 @@ fun CommonListScreen(
                     )
                 } else if (favoriteCategoryViewModel != null && favoriteCategoryState != null) {
                     FavoriteCategoryRoute(
-                        section = favoriteSection,
                         viewModel = favoriteCategoryViewModel,
                         state = favoriteCategoryState,
                         pageActive = isCurrentPage,
@@ -1679,6 +1729,10 @@ fun CommonListScreen(
                                 if (shouldUseFavoritePlaybackQueue) {
                                     playFavoriteVideo(state.items, bvid, cid, coverUrl, null, false)
                                 } else {
+                                    // 直接从合集选集时，结束之前的外部队列，由视频详情的合集负责续播。
+                                    if (isSeasonCollectionDetail && PlaylistManager.isExternalPlaylist.value) {
+                                        PlaylistManager.clearPlaylist()
+                                    }
                                     onVideoClick(bvid, cid, coverUrl, isVertical)
                                 }
                             },
@@ -2035,8 +2089,13 @@ fun CommonListScreen(
                             }
                         },
                         actions = {
+                            val glassActions =
+                                com.android.purebilibili.core.ui.LocalAppThemeConfig.current.liquidGlassEnabled
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(AppSpacingTokens.ExtraSmall + AppSpacingTokens.Micro),
+                                horizontalArrangement = Arrangement.spacedBy(
+                                    if (glassActions) AppSpacingTokens.Small
+                                    else AppSpacingTokens.ExtraSmall + AppSpacingTokens.Micro
+                                ),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 if (!isBatchActionMode) {
@@ -2097,9 +2156,24 @@ fun CommonListScreen(
                                     }
 
                                     if (!isSubscribedBrowse) {
+                                        val currentAccountMid = accountIdentity.mid ?: 0L
+                                        val canRandomBrowseAll = foldersState.any { it.media_count > 0 } && currentAccountMid > 0L
                                         FavoriteFolderOverviewMenu(
                                             busy = isFavoriteManaging,
                                             canSelect = foldersState.isNotEmpty(),
+                                            canRandomBrowse = canRandomBrowseAll,
+                                            onRandomBrowse = onCollectionClick?.let { openCollection ->
+                                                {
+                                                    openCollection(
+                                                        FavoriteCollectionRoute(
+                                                            type = com.android.purebilibili.feature.space.SpaceCollectionDetailType.FAVORITE_RANDOM_ALL.raw,
+                                                            id = 1L,
+                                                            mid = currentAccountMid,
+                                                            title = "随机漫游",
+                                                        )
+                                                    )
+                                                }
+                                            },
                                             onCreate = {
                                                 showCreateFavoriteFolder = true
                                                 favoriteFolderEditorTitle = ""
@@ -2117,6 +2191,50 @@ fun CommonListScreen(
                                             )
                                         }
                                     }
+                                    }
+                                }
+
+                                if (seasonSeriesDetailViewModel?.isRandomAllFavorite == true &&
+                                    !isBatchActionMode
+                                ) {
+                                    AppIconButton(
+                                        enabled = !isFavoriteDetailBusy,
+                                        onClick = {
+                                            seasonSeriesDetailViewModel.loadData()
+                                            coroutineScope.launch {
+                                                primaryGridState.scrollToItem(0)
+                                            }
+                                        },
+                                    ) {
+                                        AppIcon(
+                                            imageVector = rememberAppRefreshIcon(),
+                                            contentDescription = "换一批随机漫游",
+                                        )
+                                    }
+                                }
+
+                                if (seasonSeriesDetailViewModel?.canBatchDownloadCollection == true &&
+                                    !isBatchActionMode
+                                ) {
+                                    val hasDownloadableVideos = remember(state.items) {
+                                        state.items.any { it.supportsBatchVideoDownload() }
+                                    }
+                                    AppIconButton(
+                                        enabled = hasDownloadableVideos && !isFavoriteDetailBusy,
+                                        onClick = {
+                                            val resolvedTitle = seasonSeriesDetailViewModel.collectionGroupTitle.ifBlank { state.title }
+                                            launchCommonListBatchDownload(
+                                                items = state.items,
+                                                dialogTitle = resolvedTitle,
+                                                groupKeyOverride = seasonSeriesDetailViewModel.collectionGroupKey,
+                                                groupTitleOverride = resolvedTitle,
+                                            )
+                                        },
+                                    ) {
+                                        AppIcon(
+                                            imageVector = Icons.Outlined.Download,
+                                            contentDescription = "批量缓存",
+                                        )
                                     }
                                 }
 
@@ -2152,6 +2270,7 @@ fun CommonListScreen(
                                                                 // Only an accepted user sort change starts a new list at the top.
                                                                 if (seasonSeriesDetailViewModel.changeFavoriteDetailSortOrder(order)) {
                                                                     coroutineScope.launch {
+                                                                        SettingsManager.setFavoriteDetailSortOrder(context, order.name)
                                                                         primaryGridState.scrollToItem(0)
                                                                     }
                                                                 }
@@ -2204,6 +2323,16 @@ fun CommonListScreen(
                                                     onClick = { selectedLikedKeys = emptySet(); likedBatchRemove = true; isLikedBatchMode = true },
                                                 ),
                                                 AppWindowAction(
+                                                    label = "批量缓存",
+                                                    enabled = !state.isLoading && !isManagingLikes && state.items.any { it.supportsBatchVideoDownload() },
+                                                    onClick = {
+                                                        launchCommonListBatchDownload(
+                                                            items = state.items,
+                                                            dialogTitle = "赞过的视频",
+                                                        )
+                                                    },
+                                                ),
+                                                AppWindowAction(
                                                     label = "刷新",
                                                     enabled = !state.isLoading,
                                                     onClick = { likedVideosViewModel.loadData() },
@@ -2245,6 +2374,16 @@ fun CommonListScreen(
                                                         label = resolveHistoryPauseActionLabel(isHistoryPaused),
                                                         enabled = !isHistoryManagementBusy,
                                                         onClick = { historyViewModel.toggleHistoryPause() },
+                                                    ),
+                                                    AppWindowAction(
+                                                        label = "批量缓存最近视频",
+                                                        enabled = !isHistoryManagementBusy && visibleHistoryItems.any { it.supportsBatchVideoDownload() },
+                                                        onClick = {
+                                                            launchCommonListBatchDownload(
+                                                                items = visibleHistoryItems,
+                                                                dialogTitle = "历史记录",
+                                                            )
+                                                        },
                                                     ),
                                                     AppWindowAction(
                                                         label = "删除已看记录",
@@ -2318,39 +2457,67 @@ fun CommonListScreen(
                                 AppSegmentOption(value = section, label = section.label)
                             }
                         }
+                        val glassEnabled = LocalAppThemeConfig.current.liquidGlassEnabled
+                        val useNativeMd3Tabs = !glassEnabled && LocalAppUiStyle.current == AppUiStyle.MATERIAL3
+                        val sectionTabHeight = if (useNativeMd3Tabs) {
+                            historyFilterChrome.heightDp.dp
+                        } else {
+                            (historyFilterChrome.heightDp * 0.8f).dp
+                        }
+                        val sectionLabelFontSize = appTabLabelFontSize()
                         AnimatedVisibility(
-                            visible = commonListTabsVisible,
+                            visible = commonListHeaderCollapseMode == CommonListHeaderCollapseMode.ALWAYS_VISIBLE ||
+                                commonListTabsVisible,
                             enter = expandVertically() + fadeIn(),
                             exit = shrinkVertically() + fadeOut(),
                         ) {
-                            AppLiquidAwareTabRow(
-                                // Glass indicator fills the measured slot; native geometry keeps its defaults.
-                                liquidGlassAdaptIndicatorToLabel = !com.android.purebilibili.core.ui.LocalAppThemeConfig.current.liquidGlassEnabled,
-                                role = com.android.purebilibili.core.ui.components.AppTabRowRole.SECONDARY,
-                                options = favoriteSectionOptions,
-                                selectedValue = favoriteSection,
-                                onSelectionChange = { section ->
-                                    if (favoriteSection != section) {
-                                        favoriteCategoryViewModel?.clearSelection()
-                                        genericFavoriteCategoryGridState.requestScrollToItem(0)
-                                        favoriteSection = section
-                                        favoriteBrowseSection = FavoriteBrowseSection.OWNED
-                                        searchQuery = ""
-                                        isFavoriteBatchMode = false
-                                        selectedFavoriteResourceIds = emptySet()
-                                    }
-                                },
-                                scrollable = FavoriteSection.entries.size > 4,
-                                height = (historyFilterChrome.heightDp * 0.8f).dp,
-                                indicatorHeight = (historyFilterChrome.heightDp * 0.8f - 6f).dp,
-                                labelFontSize = com.android.purebilibili.core.ui.appTabLabelFontSize(),
-                                dragSelectionEnabled = historyFilterChrome.dragSelectionEnabled,
-                                tapPressRefractionEnabled = true,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = AppSpacingTokens.Medium),
-                                miuixBackdrop = visibleHeaderBackdrop,
-                            )
+                            Column {
+                                AppLiquidAwareTabRow(
+                                    liquidGlassAdaptIndicatorToLabel = !glassEnabled,
+                                    role = com.android.purebilibili.core.ui.components.AppTabRowRole.SECONDARY,
+                                    options = favoriteSectionOptions,
+                                    selectedValue = favoriteSection,
+                                    onSelectionChange = { section ->
+                                        if (favoriteSection != section) {
+                                            favoriteCategoryViewModel?.clearSelection()
+                                            genericFavoriteCategoryGridState.requestScrollToItem(0)
+                                            favoriteSection = section
+                                            favoriteBrowseSection = FavoriteBrowseSection.OWNED
+                                            searchQuery = ""
+                                            isFavoriteBatchMode = false
+                                            selectedFavoriteResourceIds = emptySet()
+                                        }
+                                    },
+                                    scrollable = FavoriteSection.entries.size > 4,
+                                    height = sectionTabHeight,
+                                    indicatorHeight = sectionTabHeight - 6.dp,
+                                    labelFontSize = sectionLabelFontSize,
+                                    dragSelectionEnabled = historyFilterChrome.dragSelectionEnabled,
+                                    tapPressRefractionEnabled = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = AppSpacingTokens.Medium),
+                                    miuixBackdrop = visibleHeaderBackdrop,
+                                )
+                                if (favoriteCategoryViewModel != null && favoriteCategoryState != null) {
+                                    FavoriteCategoryHeaderFilters(
+                                        state = favoriteCategoryState,
+                                        onPgcStatusSelected = { status ->
+                                            if (status != favoriteCategoryState.pgcStatus) {
+                                                favoriteCategoryViewModel.selectPgcStatus(status)
+                                            } else if (favoriteCategoryState.items.isNotEmpty()) {
+                                                coroutineScope.launch { favoriteCategoryGridState.animateScrollToTop() }
+                                            }
+                                        },
+                                        onPublishedNotesSelected = favoriteCategoryViewModel::selectPublishedNotes,
+                                        modifier = Modifier.padding(top = AppSpacingTokens.Small),
+                                        height = if (useNativeMd3Tabs) sectionTabHeight else
+                                            AppChromeSizeTokens.BottomBarMatchedSegmentedControlHeightDp.dp,
+                                        labelFontSize = if (useNativeMd3Tabs) sectionLabelFontSize else
+                                            androidx.compose.ui.unit.TextUnit.Unspecified,
+                                    )
+                                }
+                            }
                         }
                         Spacer(modifier = Modifier.height(AppSpacingTokens.Small))
                     }
@@ -2511,6 +2678,12 @@ fun CommonListScreen(
 
             AppLiquidGlassBackToTopButton(
                 visible = !isBatchActionMode && rememberBackToTopButtonEnabled() && shouldShowBackToTop,
+                statusBarCanScroll = {
+                    isCurrentPage && !isBatchActionMode && when (val scrollState = activeCommonListScrollState()) {
+                        is CommonListScrollState.Grid -> scrollState.state.canScrollBackward
+                        is CommonListScrollState.List -> scrollState.state.canScrollBackward
+                    }
+                },
                 onClick = {
                     coroutineScope.launch {
                         scrollCommonListToTop()
@@ -2968,6 +3141,31 @@ fun CommonListScreen(
             )
         }
     }
+
+    FeedBatchDownloadModalHost(
+        request = commonListBatchDownloadRequest,
+        dialogTitle = commonListBatchDownloadTitle,
+        groupKeyOverride = commonListBatchDownloadGroupKey,
+        groupTitleOverride = commonListBatchDownloadGroupTitle,
+        onDismissRequest = { commonListBatchDownloadRequest = null },
+        onCompleted = { completed ->
+            if (completed.failures.isNotEmpty()) {
+                commonListBatchDownloadReport = completed
+            } else {
+                android.widget.Toast.makeText(
+                    context,
+                    summarizeBatchDownloadQueueResult(completed.result),
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            }
+        },
+    )
+    commonListBatchDownloadReport?.let { completed ->
+        BatchDownloadReportDialog(
+            report = completed,
+            onDismiss = { commonListBatchDownloadReport = null },
+        )
+    }
 }
 
 @Composable
@@ -3126,11 +3324,11 @@ internal fun CommonListContent(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 headerContent()
-                com.android.purebilibili.core.ui.EmptyState(message = "暂无数据", enableEasterEgg = false)
+                com.android.purebilibili.core.ui.EmptyState(message = "暂无数据")
             }
         } else {
             Box(modifier = emptyViewportModifier, contentAlignment = Alignment.Center) {
-                com.android.purebilibili.core.ui.EmptyState(message = "暂无数据", enableEasterEgg = false)
+                com.android.purebilibili.core.ui.EmptyState(message = "暂无数据")
             }
         }
     } else {
@@ -3202,8 +3400,6 @@ internal fun CommonListContent(
                     )
                     else -> com.android.purebilibili.core.ui.EmptyState(
                         message = "没有找到相关视频",
-                        animation = com.android.purebilibili.core.ui.MaidAnimation.SEARCH_EMPTY,
-                        enableEasterEgg = false,
                     )
                 }
              }
@@ -3537,13 +3733,18 @@ internal fun CommonListContent(
                     itemsIndexed(
                         items = filteredItems,
                         key = { index, _ -> renderKeys[index] },
+                        contentType = { _, item -> if (item.isCollectionResource) "collection_resource" else "video" },
                         span = { _, item -> if (item.isCollectionResource) StaggeredGridItemSpan.FullLine else StaggeredGridItemSpan.SingleLane },
                     ) { index, _ ->
                         renderCard(index, videoListItemModifier(enabled = cardAnimationEnabled))
                     }
                 } else {
                     alignedRows.forEach { row ->
-                        item(key = row.key, span = StaggeredGridItemSpan.FullLine) {
+                        item(
+                            key = row.key,
+                            contentType = if (row.fullWidth) "collection_resource" else "aligned_video_row",
+                            span = StaggeredGridItemSpan.FullLine,
+                        ) {
                             if (row.fullWidth) {
                                 renderCard(row.indices.first, videoListItemModifier(enabled = cardAnimationEnabled))
                             } else {
@@ -3656,6 +3857,7 @@ private fun HistoryArticleCard(
                     .clip(RoundedCornerShape(topStart = AppSpacingTokens.Large + AppSpacingTokens.ExtraSmall, topEnd = AppSpacingTokens.Large + AppSpacingTokens.ExtraSmall))
             ) {
                 PageAwareAsyncImage(
+                    dimInDarkTheme = true,
                     model = article.pic,
                     contentDescription = article.title,
                     modifier = coverModifier,
@@ -3746,8 +3948,6 @@ private fun FavoriteSubscribedFolderList(
                 error != null -> com.android.purebilibili.core.ui.ErrorState(
                     message = error,
                     onRetry = onRetry,
-                    enableEasterEgg = false,
-                    isVisible = allowAutomaticLoadMore,
                 )
                 isLoadingMore || hasMore -> Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -3761,9 +3961,6 @@ private fun FavoriteSubscribedFolderList(
                 }
                 else -> com.android.purebilibili.core.ui.EmptyState(
                     message = if (searchQuery.isNotBlank()) "没有找到相关追更" else "暂无追更合集",
-                    animation = if (searchQuery.isNotBlank()) com.android.purebilibili.core.ui.MaidAnimation.SEARCH_EMPTY
-                        else com.android.purebilibili.core.ui.MaidAnimation.EMPTY,
-                    enableEasterEgg = false,
                 )
             }
         }
@@ -3782,7 +3979,7 @@ private fun FavoriteSubscribedFolderList(
         ),
         verticalArrangement = Arrangement.spacedBy(spacing)
     ) {
-        items(items = visibleFolders, key = { "favorite_subscribed_${resolveSubscribedFavoriteFolderKey(it)}" }) { folder ->
+        items(items = visibleFolders, key = { "favorite_subscribed_${resolveSubscribedFavoriteFolderKey(it)}" }, contentType = { "favorite_subscribed_folder" }) { folder ->
             FavoriteSubscribedFolderRow(
                 folder = folder,
                 action = actions[resolveSubscribedFavoriteFolderKey(folder)]
@@ -3793,7 +3990,7 @@ private fun FavoriteSubscribedFolderList(
             )
         }
         if (error != null) {
-            item(key = "subscribed_load_error") {
+            item(key = "subscribed_load_error", contentType = "subscribed_load_error") {
                 ListLoadError(
                     message = "加载订阅失败：$error",
                     onRetry = onRetry,
@@ -3801,7 +3998,7 @@ private fun FavoriteSubscribedFolderList(
                 )
             }
         } else if (isLoadingMore || (searchQuery.isNotBlank() && hasMore)) {
-            item(key = "subscribed_loading") {
+            item(key = "subscribed_loading", contentType = "subscribed_loading") {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(AppSpacingTokens.Medium),
                     horizontalArrangement = Arrangement.Center,
@@ -3920,6 +4117,7 @@ private fun FavoriteSubscribedFolderPreview(
     ) {
         if (coverUrl != null) {
             PageAwareAsyncImage(
+                dimInDarkTheme = true,
                 model = FormatUtils.fixImageUrl(coverUrl),
                 contentDescription = "$title 最新视频封面",
                 modifier = Modifier.fillMaxSize(),

@@ -85,6 +85,7 @@ fun ExternalMediaPlayerScreen(
     }
     val player = remember(context, dataSourceFactory) {
         ExoPlayer.Builder(context)
+            .setLoadControl(com.android.purebilibili.feature.video.state.createVideoLoadControl(context))
             .setRenderersFactory(
                 androidx.media3.exoplayer.DefaultRenderersFactory(context).withAppVideoDecoderPreference(context)
             )
@@ -274,6 +275,7 @@ fun ExternalMediaPlayerScreen(
                         adaptiveInfo = appWindowAdaptiveInfo,
                     )
             ) {
+                com.android.purebilibili.core.ui.foldable.ReportActiveFoldableSurfaceView(active = true)
                 AndroidView(
                     modifier = Modifier
                         .fillMaxSize(),
@@ -333,14 +335,20 @@ fun ExternalMediaPlayerScreen(
             }
         }
         }
+        val latestExternalMediaSurface = androidx.compose.runtime.rememberUpdatedState(externalMediaSurface)
+        val movableExternalMediaSurface = remember {
+            androidx.compose.runtime.movableContentOf {
+                latestExternalMediaSurface.value()
+            }
+        }
         // 无二级内容的播放器仅避让物理遮挡铰链；软折痕跨整窗，避免半开下半屏留黑。
         if (appWindowAdaptiveInfo.foldingFeature.layoutHinges().any { it.isOccluding }) {
             com.android.purebilibili.core.ui.adaptive.AppHingePaneLayout(
                 modifier = Modifier.fillMaxSize(),
-                primaryContent = externalMediaSurface,
+                primaryContent = movableExternalMediaSurface,
             )
         } else {
-            externalMediaSurface()
+            movableExternalMediaSurface()
         }
     }
 }

@@ -1,5 +1,7 @@
 package com.android.purebilibili.feature.share
 
+import com.android.purebilibili.app.rememberStatusBarLazyListState
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
@@ -207,10 +209,11 @@ internal fun ContentMessageShareSheet(payload: ContentSharePayload, onDismiss: (
                 }
                 AppSearchField(query = state.query, onQueryChange = { state.query = it }, placeholder = "搜索联系人或输入 UID", modifier = Modifier.fillMaxWidth())
                 AppLazyColumn(
+                    state = rememberStatusBarLazyListState(overlay = true),
                     modifier = Modifier.fillMaxWidth().heightIn(max = listHeight),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    items(visible, key = { it.mid }) { user ->
+                    items(visible, key = { it.mid }, contentType = { "message_share_user" }) { user ->
                         val isSelected = user.mid in state.selected
                         Row(
                             modifier = Modifier

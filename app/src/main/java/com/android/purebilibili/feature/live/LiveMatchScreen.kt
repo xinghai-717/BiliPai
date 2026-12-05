@@ -1,5 +1,7 @@
 package com.android.purebilibili.feature.live
 
+import com.android.purebilibili.app.StatusBarScrollableContent
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -124,6 +126,7 @@ private fun LiveMatchContent(
         )
     }
     val gridState = rememberLazyGridState()
+    StatusBarScrollableContent(gridState)
     LaunchedEffect(state.gameId, state.date) { gridState.scrollToItem(0) }
     ImmersiveAppScaffold(
         modifier = modifier,
@@ -246,7 +249,7 @@ private fun LiveMatchContent(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(state.contests, key = { it.id }) { contest ->
+                    items(state.contests, key = { it.id }, contentType = { "match_card" }) { contest ->
                         LiveMatchCard(
                             contest = contest,
                             modifier = Modifier.fillMaxWidth(),

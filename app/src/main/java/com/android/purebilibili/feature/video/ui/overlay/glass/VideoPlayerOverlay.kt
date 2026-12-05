@@ -10,6 +10,7 @@ import com.android.purebilibili.core.ui.AppContentColors
 import com.android.purebilibili.core.ui.components.appElasticPress
 import com.android.purebilibili.core.ui.components.AppIcon
 import com.android.purebilibili.core.ui.components.AppText
+import com.android.purebilibili.core.ui.components.VideoOnlineCountLabel
 import com.android.purebilibili.core.ui.components.AppHorizontalDivider
 import com.android.purebilibili.core.ui.components.AppDropdownMenu
 import com.android.purebilibili.core.ui.components.AppDropdownMenuItem
@@ -242,63 +243,6 @@ internal fun resolveCastDashDurationMs(timelengthMs: Long, dashDurationSec: Int)
     else -> 0L
 }
 
-internal suspend fun resolveCastPlayUrl(
-    context: Context,
-    currentAid: Long,
-    cid: Long,
-    currentQuality: Int,
-    currentVideoUrl: String
-): CastMediaResolution? = withContext(Dispatchers.IO) {
-    val tvData = runCatching {
-        VideoRepository.getTvCastPlayData(aid = currentAid, cid = cid, qn = currentQuality)
-    }.getOrNull()
-
-    if (tvData != null) {
-        val durlUrl = tvData.durl.orEmpty().firstOrNull { it.url.isNotBlank() }?.url
-            ?: tvData.durl.orEmpty().firstNotNullOfOrNull { segment ->
-                segment.backupUrl?.firstOrNull { it.isNotBlank() }
-            }
-        if (!durlUrl.isNullOrBlank()) {
-            return@withContext CastMediaResolution(url = durlUrl, contentType = "video/mp4")
-        }
-
-        val dash = tvData.dash
-        if (dash != null && isCastDashManifestAvailable(dash)) {
-            val selectedVideo = selectCastDashVideo(dash.video, currentQuality.takeIf { it > 0 } ?: 80)
-            val selectedAudio = selectCastDashAudio(dash.audio.orEmpty(), dash.dolby, dash.flac)
-            if (selectedVideo != null && selectedAudio != null) {
-                val proxyVideo = selectedVideo.copy(
-                    baseUrl = LocalProxyServer.getProxyUrl(context, selectedVideo.getValidUrl()),
-                    backupUrl = null
-                )
-                val proxyAudio = selectedAudio.copy(
-                    baseUrl = LocalProxyServer.getProxyUrl(context, selectedAudio.getValidUrl()),
-                    backupUrl = null
-                )
-                val durationMs = resolveCastDashDurationMs(tvData.timelength, dash.duration)
-                val minBufferMs = (dash.minBufferTime * 1000f).toLong().coerceAtLeast(0L)
-                val manifest = buildLocalDashManifest(
-                    durationMs = durationMs,
-                    minBufferTimeMs = minBufferMs,
-                    videoTracks = listOf(proxyVideo),
-                    audioTracks = listOf(proxyAudio)
-                )
-                val manifestUrl = LocalProxyServer.registerDashManifest(context, manifest)
-                return@withContext CastMediaResolution(url = manifestUrl, contentType = LocalProxyServer.DASH_CONTENT_TYPE)
-            }
-        }
-    }
-
-    runCatching {
-        if (currentVideoUrl.isBlank()) return@runCatching null
-        LocalProxyServer.ensureStarted()
-        CastMediaResolution(
-            url = LocalProxyServer.getProxyUrl(context, currentVideoUrl),
-            contentType = "video/mp4"
-        )
-    }.getOrNull()
-}
-
 internal fun resolveInlineVideoOverlayProgressPollingIntervalMs(
     controlsVisible: Boolean,
     isPlaying: Boolean,
@@ -510,6 +454,7 @@ private fun VideoPlayerOverlayContent(
     val videoDuration = state.videoDuration
     val videoTitle = state.videoTitle
     val currentAid = state.currentAid
+    val currentEpId = state.currentEpId
     val currentQuality = state.currentQuality
     val currentVideoUrl = state.currentVideoUrl
     val currentAudioUrl = state.currentAudioUrl
@@ -531,10 +476,8 @@ private fun VideoPlayerOverlayContent(
     val onBottomControlsSizeChanged = actions.onBottomControlsSizeChanged
     val isVip = state.isVip
     val sponsorContributionAvailable = state.sponsorContributionAvailable
-    val sponsorContributionMarking = state.sponsorContributionMarking
-    val onSponsorContributionMarkBoundary = actions.onSponsorContributionMarkBoundary
+    val onOpenSponsorContributionEditor = actions.onOpenSponsorContributionEditor
     val onSponsorContributionMarkWholeVideo = actions.onSponsorContributionMarkWholeVideo
-    val onSponsorContributionCancel = actions.onSponsorContributionCancel
     val danmakuEnabled = state.danmakuEnabled
     val onDanmakuToggle = actions.onDanmakuToggle
     val onDanmakuInputClick = actions.onDanmakuInputClick
@@ -555,6 +498,7 @@ private fun VideoPlayerOverlayContent(
     val danmakuSpeed = state.danmakuSpeed
     val danmakuDisplayArea = state.danmakuDisplayArea
     val danmakuStrokeWidth = state.danmakuStrokeWidth
+    val danmakuTextColor = state.danmakuTextColor
     val danmakuLineHeight = state.danmakuLineHeight
     val danmakuScrollDurationSeconds = state.danmakuScrollDurationSeconds
     val danmakuStaticDurationSeconds = state.danmakuStaticDurationSeconds
@@ -582,6 +526,7 @@ private fun VideoPlayerOverlayContent(
     val onDanmakuSpeedChange = actions.onDanmakuSpeedChange
     val onDanmakuDisplayAreaChange = actions.onDanmakuDisplayAreaChange
     val onDanmakuStrokeWidthChange = actions.onDanmakuStrokeWidthChange
+    val onDanmakuTextColorChange = actions.onDanmakuTextColorChange
     val onDanmakuLineHeightChange = actions.onDanmakuLineHeightChange
     val onDanmakuScrollDurationSecondsChange = actions.onDanmakuScrollDurationSecondsChange
     val onDanmakuStaticDurationSecondsChange = actions.onDanmakuStaticDurationSecondsChange
@@ -839,8 +784,7 @@ private fun VideoPlayerOverlayContent(
         cdnCount,
         player.playbackState,
         player.currentPosition,
-        player.bufferedPosition,
-        player.playerError
+        player.bufferedPosition
     ) {
         val viewport = playerViewportSize
             .takeIf { it.width > 0 && it.height > 0 }
@@ -855,11 +799,6 @@ private fun VideoPlayerOverlayContent(
             cdnIndex = "${currentCdnIndex + 1}/${cdnCount.coerceAtLeast(1)}",
             networkType = NetworkUtils.getNetworkTypeLabel(context),
             forwardBuffer = "${(player.bufferedPosition - player.currentPosition).coerceAtLeast(0L)} ms",
-            lastLoadError = player.playerError?.let { error ->
-                listOf(error.errorCodeName, error.message.orEmpty())
-                    .filter { it.isNotBlank() }
-                    .joinToString(": ")
-            } ?: debugInfo.lastLoadError
         )
     }
     val panelFrameRateLabel = rememberPanelFrameRateLabel(active = sampleInsightDetails)
@@ -918,11 +857,6 @@ private fun VideoPlayerOverlayContent(
                 cdnIndex = "${currentCdnIndex + 1}/${cdnCount.coerceAtLeast(1)}",
                 networkType = NetworkUtils.getNetworkTypeLabel(context),
                 forwardBuffer = "${(player.bufferedPosition - player.currentPosition).coerceAtLeast(0L)} ms",
-                lastLoadError = player.playerError?.let { error ->
-                    listOf(error.errorCodeName, error.message.orEmpty())
-                        .filter { it.isNotBlank() }
-                        .joinToString(": ")
-                } ?: effectiveDebugInfo.lastLoadError
             )
             buildPlaybackDiagnosticReport(
                 title = videoTitle.ifBlank { title },
@@ -1404,6 +1338,15 @@ private fun VideoPlayerOverlayContent(
             onSeekTo?.invoke(safePosition) ?: seekPlayerFromUserAction(player, safePosition)
         }
     }
+    val commitChapterSeek: (Long) -> Unit = { position ->
+        val chapterSeek = actions.onChapterSeekTo
+        if (chapterSeek == null || (activeCastPlugin != null && pluginPlaybackState.value.isActive)) {
+            commitSeek(position)
+        } else {
+            chapterSeek(position.coerceAtLeast(0L))
+        }
+    }
+
 
     Box(
         modifier = Modifier
@@ -1613,6 +1556,7 @@ private fun VideoPlayerOverlayContent(
                         LocalVideoProgressScrubbingConfig provides VideoProgressScrubbingConfig(
                             fineScrubbingEnabled = overlaySettings.progressFineScrubbingEnabled,
                             snapAndOriginCancelEnabled = overlaySettings.progressSnapAndOriginCancelEnabled,
+                            relativeDragEnabled = overlaySettings.progressRelativeDragEnabled,
                         )
                     ) {
                     key(player, bvid, cid) {
@@ -1631,6 +1575,7 @@ private fun VideoPlayerOverlayContent(
                         togglePlayPause()
                     },
                     onSeek = commitSeek,
+                    onChapterSeek = commitChapterSeek,
                     onSeekStart = onSeekStart,  //  拖动进度条开始时清除弹幕
                     onSeekDragStart = onSeekDragStart,
                     onSeekDragUpdate = onSeekDragUpdate,
@@ -1670,10 +1615,8 @@ private fun VideoPlayerOverlayContent(
                     onToggleFullscreen = onToggleFullscreen,
                     //  [新增] 竖屏模式弹幕和清晰度控制
                     sponsorContributionAvailable = sponsorContributionAvailable,
-                    sponsorContributionMarking = sponsorContributionMarking,
-                    onSponsorContributionMarkBoundary = onSponsorContributionMarkBoundary,
+                    onOpenSponsorContributionEditor = onOpenSponsorContributionEditor,
                     onSponsorContributionMarkWholeVideo = onSponsorContributionMarkWholeVideo,
-                    onSponsorContributionCancel = onSponsorContributionCancel,
                     danmakuEnabled = danmakuEnabled,
                     onDanmakuToggle = onDanmakuToggle,
                     onDanmakuSettingsClick = {
@@ -1798,48 +1741,56 @@ private fun VideoPlayerOverlayContent(
             )
         }
 
-        // --- 3.5 🔒 [新增] 屏幕锁定按钮 (仅全屏模式) ---
-        if (isFullscreen && (showFullscreenLockButton || isScreenLocked)) {
-            AnimatedVisibility(
-                visible = isVisible && !danmakuComposerVisible,  // 锁定后按控制栏状态自动隐藏
-                enter = fadeIn(OverlayControlFadeSpec),
-                exit = fadeOut(OverlayControlFadeSpec),
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = overlayVisualPolicy.lockButtonEndPaddingDp.dp)
-            ) {
-                FullscreenLockButton(
-                    visualState = fullscreenLockButtonState,
-                    onClick = onLockToggle,
-                    cornerRadiusDp = overlayVisualPolicy.lockButtonCornerRadiusDp,
-                    iconSizeDp = overlayVisualPolicy.lockIconSizeDp,
-                )
-            }
+        // 悬停态将左右锁屏与截图键下沉到下半屏触控区，避开水平折痕并与居中播放键同轴。
+        val sideButtonsHostModifier = if (tabletopUpperHeight != null) {
+            Modifier.fillMaxSize().padding(top = tabletopUpperHeight, bottom = 72.dp)
+        } else {
+            Modifier.fillMaxSize()
         }
+        Box(modifier = sideButtonsHostModifier) {
+            // --- 3.5 🔒 [新增] 屏幕锁定按钮 (仅全屏模式) ---
+            if (isFullscreen && (showFullscreenLockButton || isScreenLocked)) {
+                AnimatedVisibility(
+                    visible = isVisible && !danmakuComposerVisible,  // 锁定后按控制栏状态自动隐藏
+                    enter = fadeIn(OverlayControlFadeSpec),
+                    exit = fadeOut(OverlayControlFadeSpec),
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = overlayVisualPolicy.lockButtonEndPaddingDp.dp)
+                ) {
+                    FullscreenLockButton(
+                        visualState = fullscreenLockButtonState,
+                        onClick = onLockToggle,
+                        cornerRadiusDp = overlayVisualPolicy.lockButtonCornerRadiusDp,
+                        iconSizeDp = overlayVisualPolicy.lockIconSizeDp,
+                    )
+                }
+            }
 
-        if (isFullscreen && showFullscreenScreenshotButton) {
-            AnimatedVisibility(
-                visible = isVisible && !danmakuComposerVisible,
-                enter = fadeIn(OverlayControlFadeSpec),
-                exit = fadeOut(OverlayControlFadeSpec),
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(start = overlayVisualPolicy.lockButtonEndPaddingDp.dp)
-            ) {
-                PlayerControlGlassDock(enabled = true, shape = androidx.compose.foundation.shape.CircleShape) {
-                    AppSurface(
-                        onClick = onCaptureScreenshot,
-                        color = Color.Transparent,
-                        shape = RoundedCornerShape(overlayVisualPolicy.lockButtonCornerRadiusDp.dp),
-                        modifier = Modifier.size(PlayerChromeLayout.CircularButtonSizeDp.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                            AppIcon(
-                                imageVector = Icons.Outlined.Camera,
-                                contentDescription = "截图",
-                                tint = Color.White,
-                                modifier = Modifier.size(overlayVisualPolicy.lockIconSizeDp.dp)
-                            )
+            if (isFullscreen && showFullscreenScreenshotButton) {
+                AnimatedVisibility(
+                    visible = isVisible && !danmakuComposerVisible,
+                    enter = fadeIn(OverlayControlFadeSpec),
+                    exit = fadeOut(OverlayControlFadeSpec),
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = overlayVisualPolicy.lockButtonEndPaddingDp.dp)
+                ) {
+                    PlayerControlGlassDock(enabled = true, shape = androidx.compose.foundation.shape.CircleShape) {
+                        AppSurface(
+                            onClick = onCaptureScreenshot,
+                            color = Color.Transparent,
+                            shape = RoundedCornerShape(overlayVisualPolicy.lockButtonCornerRadiusDp.dp),
+                            modifier = Modifier.size(PlayerChromeLayout.CircularButtonSizeDp.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                AppIcon(
+                                    imageVector = Icons.Outlined.Camera,
+                                    contentDescription = "截图",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(overlayVisualPolicy.lockIconSizeDp.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -2257,6 +2208,7 @@ private fun VideoPlayerOverlayContent(
                 onExportDanmaku = actions.onExportDanmaku,
                 displayArea = danmakuDisplayArea,
                 strokeWidth = danmakuStrokeWidth,
+                textColor = danmakuTextColor,
                 lineHeight = danmakuLineHeight,
                 scrollDurationSeconds = danmakuScrollDurationSeconds,
                 staticDurationSeconds = danmakuStaticDurationSeconds,
@@ -2286,6 +2238,7 @@ private fun VideoPlayerOverlayContent(
                 onSpeedChange = onDanmakuSpeedChange,
                 onDisplayAreaChange = onDanmakuDisplayAreaChange,
                 onStrokeWidthChange = onDanmakuStrokeWidthChange,
+                onTextColorChange = onDanmakuTextColorChange,
                 onLineHeightChange = onDanmakuLineHeightChange,
                 onScrollDurationSecondsChange = onDanmakuScrollDurationSecondsChange,
                 onStaticDurationSecondsChange = onDanmakuStaticDurationSecondsChange,
@@ -2495,7 +2448,7 @@ private fun VideoPlayerOverlayContent(
                 isFullscreen = isFullscreen,
                 viewPoints = viewPoints,
                 progressProvider = displayedProgressProvider,
-                onSeek = commitSeek,
+                onSeek = commitChapterSeek,
                 onDismiss = { showChapterList = false },
                 showViewPoints = showViewPointMarkers,
                 onShowViewPointsChange = onChapterVisibilityChange,
@@ -2613,7 +2566,15 @@ private fun VideoPlayerOverlayContent(
                 onDismissRequest = { showCastDialog = false },
                 onPluginCastDeviceSelected = { plugin, route ->
                     scope.launch {
-                        val resolution = resolveCastPlayUrl(context, currentAid, cid, currentQuality, currentVideoUrl)
+                        val resolution = resolveCastPlayUrl(
+                            context = context,
+                            currentAid = currentAid,
+                            cid = cid,
+                            currentQuality = currentQuality,
+                            currentVideoUrl = currentVideoUrl,
+                            currentEpId = currentEpId,
+                            currentAudioUrl = currentAudioUrl,
+                        )
                         if (resolution == null) {
                             showCastDialog = false
                             android.widget.Toast.makeText(context, "投屏地址解析失败", android.widget.Toast.LENGTH_SHORT).show()
@@ -2624,7 +2585,8 @@ private fun VideoPlayerOverlayContent(
                             url = pluginCastUrl,
                             title = videoTitle,
                             creator = videoOwnerName,
-                            contentType = resolution.contentType
+                            contentType = resolution.contentType,
+                            startPositionMs = player.currentPosition.coerceAtLeast(0L),
                         )
                         val result = plugin.cast(context, route, mediaRequest)
                         showCastDialog = false
@@ -2668,7 +2630,15 @@ private fun VideoPlayerOverlayContent(
                 return@LaunchedEffect
             }
 
-            val resolution = resolveCastPlayUrl(context, currentAid, cid, currentQuality, currentVideoUrl)
+            val resolution = resolveCastPlayUrl(
+                context = context,
+                currentAid = currentAid,
+                cid = cid,
+                currentQuality = currentQuality,
+                currentVideoUrl = currentVideoUrl,
+                currentEpId = currentEpId,
+                currentAudioUrl = currentAudioUrl,
+            )
             if (resolution == null) {
                 android.widget.Toast.makeText(context, "投屏地址解析失败", android.widget.Toast.LENGTH_SHORT).show()
                 return@LaunchedEffect
@@ -2781,14 +2751,16 @@ private fun PortraitTopBar(
                 }
             }
 
-            // 👀 在线人数
             if (onlineCount.isNotEmpty()) {
-                AppText(
-                    text = onlineCount,
-                    color = Color.White.copy(alpha = 0.7f),
-                    fontSize = layoutPolicy.onlineCountFontSp.sp,
-                    fontWeight = FontWeight.Medium
-                )
+                val color = Color.White.copy(alpha = 0.7f)
+                VideoOnlineCountLabel(color = color) {
+                    AppText(
+                        text = onlineCount,
+                        color = color,
+                        fontSize = layoutPolicy.onlineCountFontSp.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
             }
         }
 

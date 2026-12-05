@@ -1,6 +1,8 @@
 // 文件路径: feature/bangumi/BangumiTimelineScreen.kt
 package com.android.purebilibili.feature.bangumi
 
+import com.android.purebilibili.app.rememberStatusBarLazyListState
+
 import com.android.purebilibili.core.ui.AppContentColors
 import com.android.purebilibili.core.ui.components.AppText
 import com.android.purebilibili.core.ui.components.AppHorizontalDivider
@@ -111,7 +113,7 @@ private fun BangumiTimelineScreenSkeleton(modifier: Modifier = Modifier) {
             userScrollEnabled = false,
             modifier = Modifier.fillMaxSize(),
         ) {
-            items(7) {
+            items(7, key = { "timeline_skeleton_$it" }, contentType = { "timeline_skeleton" }) {
                 AppSurface(
                     shape = AppShapes.container(ContainerLevel.Card),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
@@ -195,6 +197,7 @@ private fun TimelineView(
         val episodes = selectedDay?.episodes.orEmpty()
         if (episodes.isNotEmpty()) {
             LazyColumn(
+                state = rememberStatusBarLazyListState(),
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize()

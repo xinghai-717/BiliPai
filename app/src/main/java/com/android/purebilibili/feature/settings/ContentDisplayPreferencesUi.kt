@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.android.purebilibili.core.store.ContentDisplayPreferences
+import com.android.purebilibili.core.store.DataSaverState
 import com.android.purebilibili.core.store.ScrollFeedbackPreset
 import com.android.purebilibili.core.ui.components.AppPreferenceDivider
 import com.android.purebilibili.core.ui.components.AppPreferenceGroup
@@ -31,6 +32,7 @@ internal object ContentDisplaySetting {
     const val PLAYER_CONTROLS_TIMEOUT = "playback.controls_timeout"
     const val DYNAMIC_VISIBILITY_CHECK = "home.dynamic_visibility_check"
     const val KEEP_RECOMMEND = "home.recommend_keep_old_content"
+    const val HOME_BACKGROUND_AUTO_REFRESH = "home.background_auto_refresh_minutes"
 
     fun title(id: String): String = when (id) {
         LIST_QUALITY -> "列表图片质量"
@@ -38,6 +40,7 @@ internal object ContentDisplaySetting {
         DARK_DIM -> "深色模式图片减亮"
         SCROLL_FEEDBACK -> "滑动回弹手感"
         KEEP_RECOMMEND -> "刷新保留旧推荐"
+        HOME_BACKGROUND_AUTO_REFRESH -> "后台返回自动刷新"
         REMEMBER_PLAYER_ADJUSTMENTS -> "播放器内调整保存方式"
         ROTATION_SENSITIVITY -> "旋转灵敏度"
         PLAYER_CONTROLS_TIMEOUT -> "播放控件显示时长"
@@ -53,6 +56,13 @@ internal object ContentDisplaySetting {
         else -> "最高 · 100%"
     }
     fun dimLabel(value: Int) = if (value == 0) "关闭" else "减亮 $value%"
+    fun backgroundAutoRefreshLabel(minutes: Int): String = when (
+        ContentDisplayPreferences.normalizeHomeBackgroundAutoRefreshMinutes(minutes)
+    ) {
+        0 -> "关闭"
+        60 -> "1 小时"
+        else -> "$minutes 分钟"
+    }
 }
 
 @Composable
@@ -60,12 +70,17 @@ internal fun ContentImagePreferences(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings = LocalContentImageSettings.current
+    val dataSaverActive by remember(context) { DataSaverState.get(context).active }
     AppPreferenceGroup(modifier = modifier) {
         SettingsItemAnchor(ContentDisplaySetting.LIST_QUALITY) {
             SettingsSingleChoicePreference(
                 title = ContentDisplaySetting.title(ContentDisplaySetting.LIST_QUALITY),
                 icon = rememberSettingsSemanticIcon(SettingsIconRole.LIST_IMAGE_QUALITY),
-                subtitle = "封面与内容缩略图；省流量模式开启时优先降低图片质量",
+                subtitle = if (dataSaverActive) {
+                    "当前由省流量模式降低封面与缩略图质量，退出省流后恢复所选档位"
+                } else {
+                    "封面与内容缩略图；省流量模式生效时优先降低图片质量"
+                },
                 selectedValue = settings.listQuality,
                 options = listOf(0, 40, 70, 90, 100).map { AppSegmentOption(it, ContentDisplaySetting.qualityLabel(it, false)) },
                 onSelectionChange = { scope.savePreference(context) { ContentDisplayPreferences.setImage(context, ContentDisplayPreferences.listQualityKey, it) } },
@@ -87,7 +102,7 @@ internal fun ContentImagePreferences(modifier: Modifier = Modifier) {
             SettingsSingleChoicePreference(
                 title = ContentDisplaySetting.title(ContentDisplaySetting.DARK_DIM),
                 icon = rememberSettingsSemanticIcon(SettingsIconRole.DARK_IMAGE_DIM),
-                subtitle = "深色主题下减暗封面与内容缩略图，不改变视频、原图和保存文件",
+                subtitle = "深色主题下减暗封面、缩略图和详情正文图片，大图预览与视频保持原亮度",
                 selectedValue = settings.darkDimPercent,
                 options = listOf(0, 10, 20, 30).map { AppSegmentOption(it, ContentDisplaySetting.dimLabel(it)) },
                 onSelectionChange = { scope.savePreference(context) { ContentDisplayPreferences.setImage(context, ContentDisplayPreferences.darkDimKey, it) } },
@@ -109,6 +124,30 @@ internal fun RecommendRetentionPreference(modifier: Modifier = Modifier) {
             icon = rememberSettingsSemanticIcon(SettingsIconRole.RECOMMEND_RETENTION),
             checked = keep,
             onCheckedChange = { scope.savePreference(context) { ContentDisplayPreferences.setKeepRecommend(context, it) } },
+        )
+    }
+}
+
+@Composable
+internal fun HomeBackgroundAutoRefreshPreference(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val minutes by remember(context) { ContentDisplayPreferences.homeBackgroundAutoRefreshMinutes(context) }
+        .collectAsStateWithLifecycle(initialValue = ContentDisplayPreferences.DEFAULT_HOME_BACKGROUND_AUTO_REFRESH_MINUTES)
+    SettingsItemAnchor(ContentDisplaySetting.HOME_BACKGROUND_AUTO_REFRESH, modifier) {
+        SettingsSingleChoicePreference(
+            title = ContentDisplaySetting.title(ContentDisplaySetting.HOME_BACKGROUND_AUTO_REFRESH),
+            icon = rememberSettingsSemanticIcon(SettingsIconRole.HOME_BACKGROUND_AUTO_REFRESH),
+            subtitle = "应用在后台超过设定时长后，回到首页推荐等支持刷新的内容流时自动刷新。从视频详情页返回时保留浏览位置。",
+            selectedValue = minutes,
+            options = listOf(0, 15, 30, 60).map {
+                AppSegmentOption(it, ContentDisplaySetting.backgroundAutoRefreshLabel(it))
+            },
+            onSelectionChange = { selected ->
+                scope.savePreference(context) {
+                    ContentDisplayPreferences.setHomeBackgroundAutoRefreshMinutes(context, selected)
+                }
+            },
         )
     }
 }

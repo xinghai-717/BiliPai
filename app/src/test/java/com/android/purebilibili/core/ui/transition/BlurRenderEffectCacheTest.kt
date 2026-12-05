@@ -23,7 +23,7 @@ class BlurRenderEffectCacheTest {
     }
 
     @Test
-    fun radiusChangesReplaceTheSingleRetainedEffect() {
+    fun radiusChangesKeepOneEffectPerQuantizedRadius() {
         val cache = BlurRenderEffectCache()
         val first = cache.resolve(8f)
         val second = cache.resolve(16f)
@@ -32,10 +32,10 @@ class BlurRenderEffectCacheTest {
         assertNotSame(first, second)
         assertSame(second, cache.resolve(16f))
 
+        // 实现按量化半径分别缓存，回到旧半径时应命中同一实例，而不是重新创建。
         val returned = cache.resolve(8f)
         assertNotNull(returned)
-        assertNotSame(first, returned)
-        assertNotSame(second, returned)
+        assertSame(first, returned)
         assertSame(returned, cache.resolve(8f))
     }
 

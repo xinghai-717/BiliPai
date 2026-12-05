@@ -1,5 +1,6 @@
 package com.android.purebilibili.feature.message.feed
 
+import com.android.purebilibili.app.rememberStatusBarLazyListState
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -19,6 +20,7 @@ import com.android.purebilibili.core.ui.AdaptivePullToRefreshBox
 import com.android.purebilibili.core.ui.rememberAppBackIcon
 import com.android.purebilibili.core.ui.components.*
 import com.android.purebilibili.core.ui.components.AppLazyColumn as LazyColumn
+import com.android.purebilibili.core.util.responsiveContentWidth
 import com.android.purebilibili.data.model.response.MessageLikeDetailItem
 import com.android.purebilibili.data.model.response.MessageLikeDetailCard
 import com.android.purebilibili.data.repository.MessageManagementRepository
@@ -85,13 +87,23 @@ internal fun LikeDetailScreen(cardId: Long, contentLink: String?, onBack: () -> 
     BackHandler(onBack = onBack)
     MessageAppScaffold(topBar = { AppTopBar(title = "点赞详情", navigationIcon = { AppIconButton(onClick = onBack) { AppIcon(rememberAppBackIcon(), "返回") } }) }) { padding ->
         AdaptivePullToRefreshBox(isRefreshing = state.refreshing, onRefresh = model::refresh, indicatorTopInset = padding.calculateTopPadding()) {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
+            LazyColumn(
+                Modifier.fillMaxSize().responsiveContentWidth(),
+                state = rememberStatusBarLazyListState(),
+                contentPadding = padding,
+            ) {
                 state.card?.let { card -> item {
                     AppText("${card.business}：${card.title}", Modifier.fillMaxWidth().clickable(enabled = !contentLink.isNullOrBlank()) { contentLink?.let(onOpenLink) }.padding(16.dp))
                 } }
-                if (state.loading) items(6) { MessageFeedCardSkeleton(Modifier.fillMaxWidth()) }
+                if (state.loading) items(6, key = { "like_skeleton_$it" }, contentType = { "like_skeleton" }) {
+                    MessageFeedCardSkeleton(Modifier.fillMaxWidth())
+                }
                 state.error?.let { error -> item { MessageFeedError(error, onRetry = model::retry, modifier = Modifier.padding(16.dp)) } }
-                items(state.items, key = { it.user?.mid ?: it.likeTime }) { item ->
+                items(
+                    state.items,
+                    key = { item -> item.user?.mid?.let { "like_user_$it" } ?: "like_time_${item.likeTime}" },
+                    contentType = { "like_detail" },
+                ) { item ->
                     Row(Modifier.fillMaxWidth().clickable { item.user?.mid?.takeIf { it > 0 }?.let(onOpenSpace) }.padding(16.dp)) {
                         MessageFeedAvatar(item.user?.avatar.orEmpty())
                         Column(Modifier.padding(start = 12.dp)) {

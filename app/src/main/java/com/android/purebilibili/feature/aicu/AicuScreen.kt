@@ -1,5 +1,7 @@
 package com.android.purebilibili.feature.aicu
 
+import com.android.purebilibili.app.StatusBarScrollableContent
+
 import com.android.purebilibili.core.ui.AppContentColors
 
 import android.content.ClipData
@@ -178,6 +180,9 @@ internal fun AicuScreen(
     var showInformation by remember { mutableStateOf(false) }
     var showTrending by remember { mutableStateOf(false) }
     val loadedPage = state.page
+    val records = loadedPage?.records.orEmpty()
+    fun startsRoomGroup(index: Int): Boolean = state.category == AicuCategory.LIVE_DANMAKU &&
+        (index == 0 || records[index - 1].groupKey != records[index].groupKey)
     val keyboard = LocalSoftwareKeyboardController.current
     val submit = { keyboard?.hide(); onSubmit() }
     AppScaffold(
@@ -213,6 +218,7 @@ internal fun AicuScreen(
                 } else if (state.consent == AicuConsentState.ACCEPTED) {
                     AicuCategoryTabs(state.category, liquidEnabled, onCategoryChange)
                     val listState = rememberLazyListState()
+                    StatusBarScrollableContent(listState)
                     LaunchedEffect(state.category, state.page?.query) { listState.scrollToItem(0) }
                     LazyColumn(
                         state = listState,
@@ -247,10 +253,12 @@ internal fun AicuScreen(
                                 }
                             }
                         }
-                        itemsIndexed(state.page?.records.orEmpty(), key = { index, item -> "${state.category}:${item.id}:${item.groupKey}:$index" }) { index, record ->
-                            val records = state.page?.records.orEmpty()
-                            val showRoom = state.category == AicuCategory.LIVE_DANMAKU && (index == 0 || records[index - 1].groupKey != record.groupKey)
-                            if (showRoom) AppText("${record.roomName.ifBlank { "直播间 ${record.roomId}" }} · ${record.upName}", modifier = Modifier.padding(vertical = 8.dp))
+                        itemsIndexed(
+                            records,
+                            key = { index, item -> "${state.category}:${item.id}:${item.groupKey}:$index" },
+                            contentType = { index, _ -> if (startsRoomGroup(index)) "live_room_record" else state.category },
+                        ) { index, record ->
+                            if (startsRoomGroup(index)) AppText("${record.roomName.ifBlank { "直播间 ${record.roomId}" }} · ${record.upName}", modifier = Modifier.padding(vertical = 8.dp))
                             AicuRecordCard(
                                 record = record,
                                 category = state.category,
@@ -378,7 +386,7 @@ private fun AicuFilters(
             AppOutlinedTextField(state.filter.endDate, { onFilter(state.filter.copy(endDate = it)) }, labelText = "结束日期", placeholderText = "YYYY-MM-DD", singleLine = true, modifier = Modifier.widthIn(min = 140.dp, max = 240.dp).weight(1f))
         }
         if (state.category == AicuCategory.COMMENT) {
-            AppText("评论类型", style = MaterialTheme.typography.labelLarge)
+            AppText("评论类型", style = com.android.purebilibili.core.ui.appSectionLabelTextStyle())
             AicuCommentModeDock(
                 selectedMode = state.filter.commentMode,
                 liquidEnabled = liquidEnabled,
@@ -477,7 +485,7 @@ private fun AicuRecordCard(
                 category == AicuCategory.VIDEO_DANMAKU && progressMs != null -> " · 视频内 ${progressMs / 1000.0} 秒"
                 else -> ""
             }, style = MaterialTheme.typography.bodySmall)
-            if (record.authorName.isNotBlank()) AppText(record.authorName, style = MaterialTheme.typography.labelLarge)
+            if (record.authorName.isNotBlank()) AppText(record.authorName, style = com.android.purebilibili.core.ui.appCompactChipBaseTextStyle())
             RichCommentText(
                 text = record.text.ifBlank { "（正文缺失）" },
                 fontSize = MaterialTheme.typography.bodyLarge.fontSize,
@@ -485,7 +493,7 @@ private fun AicuRecordCard(
                 emoteMap = emoteMap,
                 onUrlClick = onOpenLink,
             )
-            if (target != null && category == AicuCategory.COMMENT && (record.objectType == 12 || (record.rank == 2 && record.rootId.toLongOrNull() == null))) {
+            if (target != null && category == AicuCategory.COMMENT && record.rank == 2 && record.rootId.toLongOrNull() == null) {
                 AppText("缺少完整评论定位信息，将打开原内容。", style = MaterialTheme.typography.bodySmall)
             }
             if (target == null) AppText("暂不支持原生打开此记录，可复制信息。", style = MaterialTheme.typography.bodySmall)

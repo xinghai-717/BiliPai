@@ -168,6 +168,41 @@ class ReplyComponentsPolicyTest {
     }
 
     @Test
+    fun `resolveReplyLikeCountSlot reserves width for both like states`() {
+        // 0 赞未点赞：不显示数字，但为点赞后的 "1" 预留宽度。
+        assertEquals(
+            ReplyLikeCountSlot(shownText = null, reservedTexts = listOf("1")),
+            resolveReplyLikeCountSlot(displayLikeCount = 0, isLiked = false)
+        )
+        // 自己点赞后变成 1：槽位与点赞前一致。
+        assertEquals(
+            ReplyLikeCountSlot(shownText = "1", reservedTexts = listOf("1")),
+            resolveReplyLikeCountSlot(displayLikeCount = 1, isLiked = true)
+        )
+        // 9↔10 进位：两种状态都预留，宽度取较宽者。
+        assertEquals(
+            ReplyLikeCountSlot(shownText = "9", reservedTexts = listOf("9", "10")),
+            resolveReplyLikeCountSlot(displayLikeCount = 9, isLiked = false)
+        )
+        assertEquals(
+            ReplyLikeCountSlot(shownText = "10", reservedTexts = listOf("9", "10")),
+            resolveReplyLikeCountSlot(displayLikeCount = 10, isLiked = true)
+        )
+    }
+
+    @Test
+    fun `resolveReplyLikeCountSlot always contains the shown text`() {
+        for (count in 0..120) {
+            for (liked in listOf(false, true)) {
+                if (liked && count == 0) continue
+                val slot = resolveReplyLikeCountSlot(displayLikeCount = count, isLiked = liked)
+                slot.shownText?.let { assertTrue(it in slot.reservedTexts) }
+                assertTrue(slot.reservedTexts.isNotEmpty())
+            }
+        }
+    }
+
+    @Test
     fun `resolveReplyLocationText normalizes non empty values`() {
         assertEquals("IP归属地：上海", resolveReplyLocationText("IP属地：上海"))
         assertEquals("IP归属地：北京", resolveReplyLocationText("北京"))
@@ -540,6 +575,37 @@ class ReplyComponentsPolicyTest {
         assertEquals(
             BilibiliLinkNavigationAction.NativeTarget(BilibiliNavigationTarget.Video("BV1QasF6mE3w")),
             resolveBilibiliLinkNavigationAction(destination)
+        )
+    }
+
+    @Test
+    fun `resolved rich url title stays clickable when the token is already replaced`() {
+        val columnTitle = "后续专栏标题"
+        val columnUrl = "https://www.bilibili.com/read/cv8905947"
+        val column = buildRichCommentAnnotatedString(
+            text = columnTitle,
+            richUrls = mapOf(columnUrl to ReplyContentUrl(title = columnTitle)),
+        )
+        assertEquals(columnTitle, column.text)
+        val columnDestination = assertNotNull(column.firstCommentLinkTag(RICH_COMMENT_LINK_URL_PREFIX))
+        assertEquals(columnUrl, columnDestination)
+        assertEquals(
+            BilibiliLinkNavigationAction.NativeTarget(BilibiliNavigationTarget.Article(8905947L)),
+            resolveBilibiliLinkNavigationAction(columnDestination),
+        )
+
+        val videoTitle = "视频标题"
+        val videoUrl = "https://www.bilibili.com/video/BV1xx411c7mD"
+        val video = buildRichCommentAnnotatedString(
+            text = videoTitle,
+            richUrls = mapOf(videoUrl to ReplyContentUrl(title = videoTitle)),
+        )
+        assertEquals(videoTitle, video.text)
+        val videoDestination = assertNotNull(video.firstCommentLinkTag(RICH_COMMENT_LINK_URL_PREFIX))
+        assertEquals(videoUrl, videoDestination)
+        assertEquals(
+            BilibiliLinkNavigationAction.NativeTarget(BilibiliNavigationTarget.Video("BV1xx411c7mD")),
+            resolveBilibiliLinkNavigationAction(videoDestination),
         )
     }
 
@@ -1184,6 +1250,39 @@ class ReplyComponentsPolicyTest {
             urlColor = Color.Red
         )
 
+        assertTrue(annotated.getLinkAnnotations(0, annotated.length).isEmpty())
+    }
+
+    @Test
+    fun `buildRichCommentAnnotatedString marks inline cv and rl ids as clickable article urls`() {
+        val annotated = buildRichCommentAnnotatedString(
+            text = "推荐看 cv15386865 和文集 RL123，完整链接 https://www.bilibili.com/read/cv8905947",
+            renderableEmoteKeys = emptySet(),
+            color = Color.Black,
+            timestampColor = Color.Blue,
+            urlColor = Color.Red,
+        )
+        val urls = annotated.getLinkAnnotations(0, annotated.length)
+            .mapNotNull { (it.item as? LinkAnnotation.Clickable)?.tag?.removePrefix(RICH_COMMENT_LINK_URL_PREFIX) }
+        assertEquals(
+            listOf(
+                "https://www.bilibili.com/read/cv15386865",
+                "https://www.bilibili.com/read/readlist/rl123",
+                "https://www.bilibili.com/read/cv8905947",
+            ),
+            urls,
+        )
+    }
+
+    @Test
+    fun `buildRichCommentAnnotatedString ignores invalid or embedded cv and rl tokens`() {
+        val annotated = buildRichCommentAnnotatedString(
+            text = "opencv123 url123 cv0 rl0 acv123x",
+            renderableEmoteKeys = emptySet(),
+            color = Color.Black,
+            timestampColor = Color.Blue,
+            urlColor = Color.Red,
+        )
         assertTrue(annotated.getLinkAnnotations(0, annotated.length).isEmpty())
     }
 

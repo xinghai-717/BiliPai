@@ -63,6 +63,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -199,6 +200,7 @@ internal fun BangumiHubContent(
     listTopPadding: Dp = 0.dp,
     tabBackdrop: Backdrop? = null,
     showFollowStatusTabs: Boolean = true,
+    yieldChannelSwipeAtBoundary: Boolean = false,
 ) {
     val pageWorkActive = com.android.purebilibili.core.ui.rememberVisualWorkActive()
     var coverPreview by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -251,12 +253,15 @@ internal fun BangumiHubContent(
         BangumiHubPage.HOME -> {
             val channels = BangumiChannel.entries
             val pager = channelPagerState
-            // 频道滑动复用主题手势策略；各频道的列表状态仍按频道身份独立保存。
+            // 频道先处理可切页的横滑，只有越过首尾频道时才交给首页分页。
             AppHorizontalPager(
                 state = pager,
                 userScrollEnabled = false,
                 modifier = Modifier.fillMaxSize()
-                    .verticalPriorityHorizontalPagerSwipe(pager),
+                    .verticalPriorityHorizontalPagerSwipe(
+                        state = pager,
+                        yieldAtPageBoundary = yieldChannelSwipeAtBoundary,
+                    ),
                 key = { channels[it].name },
             ) { page ->
                 val channel = channels[page]
@@ -415,6 +420,9 @@ private fun BangumiHomeContent(
 ) {
     val pageWorkActive = com.android.purebilibili.core.ui.rememberVisualWorkActive()
     val followRowState = rememberLazyListState()
+    val followRowCanScroll by remember(followRowState) {
+        derivedStateOf { followRowState.canScrollForward || followRowState.canScrollBackward }
+    }
     val refreshFollows = {
         followRowState.requestScrollToItem(0)
         onRefreshFollows()
@@ -455,12 +463,14 @@ private fun BangumiHomeContent(
                         state.follows.items.isEmpty() -> InlineNotice("这里还没有内容")
                         else -> LazyRow(
                             state = followRowState,
+                            userScrollEnabled = followRowCanScroll,
                             contentPadding = PaddingValues(horizontal = 2.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             itemsIndexed(
                                 state.follows.items,
                                 key = { _, item -> resolveMyFollowItemBusinessKey(item) },
+                                contentType = { _, _ -> "follow_poster" },
                             ) { index, item ->
                                 FollowPosterCard(
                                     item = item,
@@ -517,6 +527,7 @@ private fun BangumiHomeContent(
             itemsIndexed(
                 items = state.recommendations.items,
                 key = { index, item -> "recommend_${resolveBangumiIndexItemLazyKey(index, item)}" },
+                contentType = { _, _ -> "poster_grid_card" },
             ) { index, item ->
                 PosterGridCard(
                     item = item,
@@ -609,8 +620,14 @@ private fun TimelineSection(
                 ) { targetDay ->
                     val episodes = state.days.firstOrNull { it.date == targetDay }?.episodes.orEmpty()
                     if (episodes.isNotEmpty()) {
+                        val episodeRowState = rememberLazyListState()
+                        val episodeRowCanScroll by remember(episodeRowState) {
+                            derivedStateOf { episodeRowState.canScrollForward || episodeRowState.canScrollBackward }
+                        }
                         LazyRow(
                             modifier = Modifier.fillMaxWidth(),
+                            state = episodeRowState,
+                            userScrollEnabled = episodeRowCanScroll,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             itemsIndexed(
@@ -690,6 +707,7 @@ private fun BangumiIndexContent(
             itemsIndexed(
                 state.results.items,
                 key = { index, item -> resolveBangumiIndexItemLazyKey(index, item) },
+                contentType = { _, _ -> "poster_grid_card" },
             ) { index, item ->
                 PosterGridCard(
                     item = item,
@@ -919,6 +937,11 @@ private fun BangumiFollowContent(
                             count to (cardWidth * 0.30f).coerceIn(88.dp, 112.dp)
                         }
                         val alignRows = columns > 1 && !com.android.purebilibili.core.ui.LocalFullVideoCardContentVisible.current
+                        val alignedFollowRows = remember(alignRows, state.content.items.size, columns) {
+                            if (alignRows) {
+                                com.android.purebilibili.feature.home.resolveHomeFeedAlignedRows(state.content.items.size, columns)
+                            } else emptyList()
+                        }
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(columns),
                             state = gridState,
@@ -963,26 +986,26 @@ private fun BangumiFollowContent(
                                 }
                             }
                             if (!alignRows) {
-                                itemsIndexed(state.content.items, key = { index, _ -> followKeys[index] }) { index, _ ->
+                                itemsIndexed(state.content.items, key = { index, _ -> followKeys[index] }, contentType = { _, _ -> "follow_info_card" }) { index, _ ->
                                     renderFollow(index, Modifier)
                                 }
                             } else {
-                                com.android.purebilibili.feature.home.resolveHomeFeedAlignedRows(state.content.items.size, columns)
-                                    .forEach { row ->
-                                        item(key = "follow_row_${followKeys[row.first]}", span = { GridItemSpan(maxLineSpan) }) {
-                                            com.android.purebilibili.feature.home.HomeAlignedVideoRow(
-                                                indices = row,
-                                                itemKeys = followKeys,
-                                                columns = columns,
-                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                                modifier = Modifier.fillMaxWidth(),
-                                                content = renderFollow,
-                                            )
-                                        }
+                                alignedFollowRows.forEach { row ->
+                                    item(key = "follow_row_${followKeys[row.first]}", contentType = "follow_info_row", span = { GridItemSpan(maxLineSpan) }) {
+                                        com.android.purebilibili.feature.home.HomeAlignedVideoRow(
+                                            indices = row,
+                                            itemKeys = followKeys,
+                                            columns = columns,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            modifier = Modifier.fillMaxWidth(),
+                                            content = renderFollow,
+                                        )
                                     }
+                                }
                             }
-                            if (state.content.isLoadingMore) item(span = { GridItemSpan(maxLineSpan) }) { InlineLoading() }
+                            if (state.content.isLoadingMore) item(key = "follow_more", contentType = "loading", span = { GridItemSpan(maxLineSpan) }) { InlineLoading() }
                             if (state.content.error != null && state.content.items.isNotEmpty()) item(
+                                key = "follow_error", contentType = "error",
                                 span = { GridItemSpan(maxLineSpan) },
                             ) { InlineError(state.content.error, onLoadMore) }
                         }
@@ -1133,6 +1156,7 @@ private fun BangumiSearchContent(
                     itemsIndexed(
                         results.items,
                         key = { index, item -> resolveBangumiSearchItemLazyKey(index, item) },
+                        contentType = { _, _ -> "search_poster" },
                     ) { index, item ->
                         SearchPosterCard(
                             item = item,
@@ -1145,8 +1169,8 @@ private fun BangumiSearchContent(
                             }
                         }
                     }
-                    if (results.isLoadingMore) item(span = { GridItemSpan(maxLineSpan) }) { InlineLoading() }
-                    if (results.error != null && results.items.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                    if (results.isLoadingMore) item(key = "search_more", contentType = "loading", span = { GridItemSpan(maxLineSpan) }) { InlineLoading() }
+                    if (results.error != null && results.items.isNotEmpty()) item(key = "search_error", contentType = "error", span = { GridItemSpan(maxLineSpan) }) {
                         InlineError(results.error, onLoadMore)
                     }
                 }
@@ -1277,6 +1301,7 @@ private fun PosterImage(
             BangumiBadge(
                 text = bottomBadge,
                 modifier = Modifier.align(Alignment.BottomStart).padding(6.dp),
+                singleLine = true,
             )
         }
     }

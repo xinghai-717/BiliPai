@@ -1,5 +1,6 @@
 package com.android.purebilibili.feature.settings.screen
 
+import com.android.purebilibili.app.StatusBarScrollableContent
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -106,8 +107,16 @@ fun SettingsSearchScreen(
         val listState = rememberSaveable(searchQuery, saver = LazyListState.Saver) {
             LazyListState()
         }
-        val searchResults = remember(searchQuery) {
-            resolveSettingsSearchResults(query = searchQuery, maxResults = Int.MAX_VALUE)
+        StatusBarScrollableContent(listState)
+        val foldableUnfoldEffectSupported = com.android.purebilibili.core.ui.foldable.rememberFoldableUnfoldEffectSupported(
+            adaptiveInfo = com.android.purebilibili.core.util.LocalAppWindowAdaptiveInfo.current,
+        )
+        val searchResults = remember(searchQuery, foldableUnfoldEffectSupported) {
+            resolveSettingsSearchResults(
+                query = searchQuery,
+                maxResults = Int.MAX_VALUE,
+                includeFoldableUnfoldSettings = foldableUnfoldEffectSupported,
+            )
         }
         AppLazyColumn(
             state = listState,

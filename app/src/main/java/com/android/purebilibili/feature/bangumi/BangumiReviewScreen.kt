@@ -2,6 +2,7 @@
 
 package com.android.purebilibili.feature.bangumi
 
+import com.android.purebilibili.app.StatusBarScrollToTopHandler
 import com.android.purebilibili.core.util.toUserFriendlyMessage
 
 import com.android.purebilibili.core.util.animateScrollToTop
@@ -106,6 +107,14 @@ fun BangumiReviewScreen(
     val reviewCache = remember(mediaId) { mutableStateMapOf<Pair<BangumiReviewType, Int>, CachedBangumiReviews>() }
     val visualWorkActive = com.android.purebilibili.core.ui.rememberVisualWorkActive() && contentActive
     val reduceMotion = com.android.purebilibili.core.ui.motion.rememberSystemReduceMotion()
+    fun requestReviewScrollToTop() {
+        if (listState.canScrollBackward) scope.launch { listState.animateScrollToTop() }
+    }
+    StatusBarScrollToTopHandler(
+        enabled = contentActive && !showPostMenu && actionReview == null && !showComposer && deletingReview == null,
+        overlay = embedded,
+        onScrollToTop = ::requestReviewScrollToTop,
+    )
 
     fun reload() {
         reviewCache.remove(reviewType to sort)
@@ -326,7 +335,7 @@ fun BangumiReviewScreen(
                         Box(
                             Modifier.heightIn(min = 48.dp)
                                 .clickable {
-                                    if (selected) scope.launch { listState.animateScrollToTop() }
+                                    if (selected) requestReviewScrollToTop()
                                     else selectQuery(type, sortByType[type] ?: 0)
                                 }
                                 .semantics { this.selected = selected },
@@ -386,7 +395,11 @@ fun BangumiReviewScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }
-                            else -> items(items, key = { it.review_id.takeIf { id -> id > 0L } ?: it.article_id }) { item ->
+                            else -> items(
+                                items,
+                                key = { it.review_id.takeIf { id -> id > 0L } ?: it.article_id },
+                                contentType = { "bangumi_review" },
+                            ) { item ->
                                 BangumiReviewCard(
                                     item = item,
                                     reviewType = reviewType,

@@ -1,5 +1,7 @@
 package com.android.purebilibili.feature.settings
 
+import com.android.purebilibili.app.StatusBarScrollableContent
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -57,6 +59,7 @@ internal fun PerformanceHistoryScreen(onBack: () -> Unit) {
         }
     }
     val listState = rememberLazyListState()
+    StatusBarScrollableContent(listState)
     SettingsBottomBarScrollEffect(listState)
     val bottomPadding = resolveBottomSafeAreaPadding(
         navigationBarsBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
@@ -250,7 +253,7 @@ internal fun PerformanceHistoryContent(
                     AppText(historyCaption(entry), style = MaterialTheme.typography.bodyMedium, tapToCopyEnabled = false)
                     AppText("UI ${measurement.frames} 帧 · 前台 ${entry.foregroundMs / 1000} 秒${if (entry.id == current.id) " · 当前" else ""}", color = secondary, style = MaterialTheme.typography.bodySmall, tapToCopyEnabled = false)
                 }
-                AppText(measurement.formatted(metric), style = MaterialTheme.typography.labelLarge, tapToCopyEnabled = false)
+                AppText(measurement.formatted(metric), style = com.android.purebilibili.core.ui.appCompactChipBaseTextStyle(), tapToCopyEnabled = false)
             }
         }
     }

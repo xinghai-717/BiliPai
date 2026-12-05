@@ -1,5 +1,6 @@
 package com.android.purebilibili.feature.live
 
+import com.android.purebilibili.app.StatusBarScrollableContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
@@ -82,6 +83,7 @@ fun LiveFollowingScreen(
     var isLoadingMore by remember { mutableStateOf(false) }
     var isRefreshing by remember { mutableStateOf(false) }
     val gridState = rememberLazyGridState()
+    StatusBarScrollableContent(gridState)
     var totalCount by remember { mutableStateOf<Int?>(null) }
     var hasMore by remember { mutableStateOf(false) }
     var nextPage by remember { mutableIntStateOf(1) }
@@ -214,7 +216,7 @@ fun LiveFollowingScreen(
                     horizontalArrangement = Arrangement.spacedBy(metrics.cardSpaceDp.dp),
                     verticalArrangement = Arrangement.spacedBy(metrics.cardSpaceDp.dp),
                 ) {
-                    items(items, key = { it.roomid }) { item ->
+                    items(items, key = { it.roomid }, contentType = { "live_room" }) { item ->
                         val card = LiveRoomCardUiModel(
                             roomId = item.roomid,
                             title = item.title,
@@ -231,7 +233,7 @@ fun LiveFollowingScreen(
                             onLongPress = { coverToSave = card },
                         )
                     }
-                    item(key = LIVE_GRID_LOAD_MORE_KEY, span = { GridItemSpan(maxLineSpan) }) {
+                    item(key = LIVE_GRID_LOAD_MORE_KEY, contentType = "live_grid_footer", span = { GridItemSpan(maxLineSpan) }) {
                         LiveHomeLoadMoreFooter(
                             isLoadingMore = isLoadingMore,
                             contentCount = items.size,

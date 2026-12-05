@@ -32,6 +32,16 @@ internal fun shouldUseVideoDetailSharedElementMorph(
 ): Boolean = foldPosture != AdaptiveFoldPosture.Book &&
     foldPosture != AdaptiveFoldPosture.Tabletop
 
+/**
+ * 半折（Book/Tabletop）态下禁用共享元素；一旦当前视频会话经历过半折态，
+ * 展开回全平（Flat）后不得重新挂载 sharedElement/sharedBounds，
+ * 避免与后台首页卡片重新匹配并闪现封面一帧。
+ */
+internal fun shouldAttachVideoDetailSharedElementAfterPosture(
+    foldPosture: AdaptiveFoldPosture,
+    hasEnteredFoldedPosture: Boolean,
+): Boolean = !hasEnteredFoldedPosture && shouldUseVideoDetailSharedElementMorph(foldPosture)
+
 internal fun shouldPreserveFullscreenPlaybackPosition(
     playbackState: Int,
     playWhenReady: Boolean,
@@ -141,7 +151,8 @@ internal fun resolveVideoDetailSystemBarsApplySpec(
     backgroundColor: Int,
     transparentColor: Int,
     blackColor: Int,
-    transientBarsBehavior: Int
+    transientBarsBehavior: Int,
+    useTabletPlayerStatusBarBackdrop: Boolean = false,
 ): VideoDetailSystemBarsApplySpec {
     if (visibilityPolicy.hideNavigationBars) {
         return VideoDetailSystemBarsApplySpec(
@@ -163,9 +174,9 @@ internal fun resolveVideoDetailSystemBarsApplySpec(
         VideoDetailSystemBarsApplySpec(
             hiddenBars = hiddenBars,
             systemBarsBehavior = transientBarsBehavior,
-            statusBarColor = backgroundColor,
+            statusBarColor = if (useTabletPlayerStatusBarBackdrop) transparentColor else backgroundColor,
             navigationBarColor = backgroundColor,
-            lightStatusBars = isLightBackground,
+            lightStatusBars = isLightBackground && !useTabletPlayerStatusBarBackdrop,
             lightNavigationBars = isLightBackground
         )
     } else {
@@ -309,8 +320,12 @@ internal fun isWindowBoundsSmallerThanMaximum(
     if (currentWidth <= 0 || currentHeight <= 0 || maximumWidth <= 0 || maximumHeight <= 0) {
         return false
     }
-    return currentWidth + tolerancePx < maximumWidth ||
-        currentHeight + tolerancePx < maximumHeight
+    // 仅桌面任务栏/状态栏/显示区兼容内缩（<= 6%）不视为自由小窗，防止平板被误判而放弃横屏全屏。
+    val widthSignificantlySmaller =
+        currentWidth + tolerancePx < maximumWidth && currentWidth * 100L < maximumWidth * 94L
+    val heightSignificantlySmaller =
+        currentHeight + tolerancePx < maximumHeight && currentHeight * 100L < maximumHeight * 94L
+    return widthSignificantlySmaller || heightSignificantlySmaller
 }
 
 internal fun shouldInferFloatingWindowFromBounds(
@@ -352,19 +367,22 @@ internal fun isActivityInMultiWindowOrFloatingMode(
     }.getOrDefault(false)
 }
 
+internal enum class VideoDetailFullscreenRequest {
+    None,
+    Default,
+    SingleVideoPortrait,
+}
+
 internal fun toggleVideoDetailFullscreen(
     activity: Activity?,
     isOrientationDrivenFullscreen: Boolean,
-    isLandscape: Boolean,
     isFullscreenMode: Boolean,
     isCompactDevice: Boolean,
     fullscreenMode: com.android.purebilibili.core.store.FullscreenMode,
     isVerticalVideo: Boolean,
     preferPortraitForFlatFoldable: Boolean = false,
     displayContext: AppDisplayContext? = null,
-    portraitExperienceEnabled: Boolean,
-    onEnterPortraitFullscreen: () -> Unit,
-    onUserRequestedFullscreenChange: (Boolean) -> Unit,
+    onFullscreenRequestChange: (VideoDetailFullscreenRequest) -> Unit,
     onManualPortraitHoldActiveChange: (Boolean) -> Unit
 ) {
     if (activity == null) return
@@ -374,7 +392,7 @@ internal fun toggleVideoDetailFullscreen(
         displayContext = displayContext,
     )
     if (isOrientationDrivenFullscreen && isInMultiWindowMode && isFullscreenMode) {
-        onUserRequestedFullscreenChange(false)
+        onFullscreenRequestChange(VideoDetailFullscreenRequest.None)
         onManualPortraitHoldActiveChange(true)
         activity.applyPlayerRequestedOrientation(
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT,
@@ -385,7 +403,10 @@ internal fun toggleVideoDetailFullscreen(
 
     if (!isOrientationDrivenFullscreen) {
         val nextRequestedFullscreen = !isFullscreenMode
-        onUserRequestedFullscreenChange(nextRequestedFullscreen)
+        onFullscreenRequestChange(
+            if (nextRequestedFullscreen) VideoDetailFullscreenRequest.Default
+            else VideoDetailFullscreenRequest.None
+        )
         if (!nextRequestedFullscreen) {
             if (isCompactDevice && fullscreenMode == com.android.purebilibili.core.store.FullscreenMode.VERTICAL) {
                 activity.applyPlayerRequestedOrientation(
@@ -407,7 +428,7 @@ internal fun toggleVideoDetailFullscreen(
     }
 
     if (isFullscreenMode) {
-        onUserRequestedFullscreenChange(false)
+        onFullscreenRequestChange(VideoDetailFullscreenRequest.None)
         // 无条件置位竖屏保持：此前仅 isLandscape 时置位——退出瞬间配置已短暂
         // 回竖屏时 hold=false，传感器在手机仍横持时会立刻把界面抢回横屏。
         // hold 由「传感器读到稳定竖屏姿态」释放，退出后自然交还自动旋转。
@@ -425,18 +446,13 @@ internal fun toggleVideoDetailFullscreen(
         preferPortraitForFlatFoldable = preferPortraitForFlatFoldable
     ) ?: ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
 
-    if (shouldEnterPortraitFullscreenOnFullscreenToggle(
-            targetOrientation = targetOrientation,
-            portraitExperienceEnabled = portraitExperienceEnabled
-        )
-    ) {
-        onUserRequestedFullscreenChange(false)
-        onManualPortraitHoldActiveChange(false)
-        onEnterPortraitFullscreen()
-        return
-    }
-
-    onUserRequestedFullscreenChange(true)
+    onFullscreenRequestChange(
+        if (targetOrientation == ActivityInfo.SCREEN_ORIENTATION_PORTRAIT) {
+            VideoDetailFullscreenRequest.SingleVideoPortrait
+        } else {
+            VideoDetailFullscreenRequest.Default
+        }
+    )
     onManualPortraitHoldActiveChange(false)
     activity.applyPlayerRequestedOrientation(
         requestedOrientation = targetOrientation,
@@ -825,6 +841,30 @@ internal fun resolvePhoneAutoRotateRequestedOrientation(
 
 internal const val PHONE_AUTO_ROTATE_LANDSCAPE_SETTLE_MS = 500L
 
+internal fun resolvePhoneAutoRotateRemainingSettleMs(
+    candidateOrientation: Int?,
+    lastLandscapeAppliedAtMs: Long?,
+    nowMs: Long,
+    landscapeSettleMs: Long = PHONE_AUTO_ROTATE_LANDSCAPE_SETTLE_MS,
+    lastPortraitAppliedAtMs: Long? = null,
+    portraitSettleMs: Long = PHONE_AUTO_ROTATE_LANDSCAPE_SETTLE_MS,
+): Long {
+    if (candidateOrientation == null) return 0L
+    if (
+        candidateOrientation == ActivityInfo.SCREEN_ORIENTATION_PORTRAIT &&
+        lastLandscapeAppliedAtMs != null
+    ) {
+        return (landscapeSettleMs - (nowMs - lastLandscapeAppliedAtMs)).coerceAtLeast(0L)
+    }
+    if (
+        isLandscapeRequestedOrientation(candidateOrientation) &&
+        lastPortraitAppliedAtMs != null
+    ) {
+        return (portraitSettleMs - (nowMs - lastPortraitAppliedAtMs)).coerceAtLeast(0L)
+    }
+    return 0L
+}
+
 internal fun resolvePhoneAutoRotateTargetToApply(
     candidateOrientation: Int?,
     lastLandscapeAppliedAtMs: Long?,
@@ -834,22 +874,15 @@ internal fun resolvePhoneAutoRotateTargetToApply(
     portraitSettleMs: Long = PHONE_AUTO_ROTATE_LANDSCAPE_SETTLE_MS,
 ): Int? {
     if (candidateOrientation == null) return null
-    // 系统配置切到横屏有延迟；按最近一次横屏写入时间保护，避免刚进横屏又被残留竖屏角度拉回。
-    if (
-        candidateOrientation == ActivityInfo.SCREEN_ORIENTATION_PORTRAIT &&
-        lastLandscapeAppliedAtMs != null &&
-        nowMs - lastLandscapeAppliedAtMs < landscapeSettleMs
-    ) {
-        return null
-    }
-    // 反向保护：刚切到竖屏时，避免立即被残余角度或状态拉回横屏导致死循环。
-    if (
-        isLandscapeRequestedOrientation(candidateOrientation) &&
-        lastPortraitAppliedAtMs != null &&
-        nowMs - lastPortraitAppliedAtMs < portraitSettleMs
-    ) {
-        return null
-    }
+    val remainingSettleMs = resolvePhoneAutoRotateRemainingSettleMs(
+        candidateOrientation = candidateOrientation,
+        lastLandscapeAppliedAtMs = lastLandscapeAppliedAtMs,
+        nowMs = nowMs,
+        landscapeSettleMs = landscapeSettleMs,
+        lastPortraitAppliedAtMs = lastPortraitAppliedAtMs,
+        portraitSettleMs = portraitSettleMs,
+    )
+    if (remainingSettleMs > 0L) return null
     return candidateOrientation
 }
 
@@ -936,13 +969,6 @@ internal fun resolveVideoDetailEntryOrientationSnapshot(
     }
 }
 
-internal fun shouldEnterPortraitFullscreenOnFullscreenToggle(
-    targetOrientation: Int,
-    portraitExperienceEnabled: Boolean
-): Boolean {
-    return portraitExperienceEnabled && targetOrientation == ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-}
-
 internal fun resolveEffectivePhoneAutoRotateEnabled(
     autoRotateEnabled: Boolean,
     manualPortraitHoldActive: Boolean
@@ -1005,7 +1031,8 @@ internal fun shouldReleasePhoneManualPortraitHold(
     portraitSnapDegrees: Int = 25
 ): Boolean {
     if (orientationDegrees == OrientationEventListener.ORIENTATION_UNKNOWN) return false
-    return isPhoneOrientationPortraitStable(
+    // 仅在真正竖直回正（0° ± snap）时释放手动竖屏保持；180° 倒置可能是横屏翻转中点，不得误释放。
+    return isPhoneOrientationUprightPortraitStable(
         orientationDegrees = orientationDegrees,
         portraitSnapDegrees = portraitSnapDegrees
     )

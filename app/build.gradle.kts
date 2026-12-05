@@ -140,13 +140,13 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.android.purebilibili"
+        applicationId = "com.xinghai.bilipai"
         minSdk = 26
         targetSdk = 37
         // 版本名按发行计划确定；versionCode 每次发布单调 +1
         // 规范：docs/wiki/VERSIONING.md · 更新日志：CHANGELOG.md
-        versionCode = 629
-        versionName = "0.10.8"
+        versionCode = 645
+        versionName = "0.12.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -194,20 +194,20 @@ android {
             buildConfigField("boolean", "ALLOW_HARDCODED_DNS_FALLBACK", "false")
             buildConfigField("boolean", "ENABLE_VERBOSE_DEBUG_LOGS", "false")
             buildConfigField("boolean", "ENABLE_VERBOSE_RUNTIME_LOG_PERSISTENCE", "false")
-            // 🔥 启用 R8 代码压缩
-            isMinifyEnabled = true
+            // 🔥 R8 代码压缩（可用 -Pbilipai.minify=false 关闭，CI 上用于快速出包）
+            val enableMinify = providers.gradleProperty("bilipai.minify").orNull?.toBoolean() ?: true
+            isMinifyEnabled = enableMinify
             // 🔥 启用资源压缩 (移除未使用的资源)
-            isShrinkResources = true
+            isShrinkResources = enableMinify
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
         }
         debug {
-            // Debug 构建保持快速编译
-            applicationIdSuffix = ".debug"
+            // Debug 构建保持快速编译；包名使用正式应用 ID，与官方 B 站（tv.danmaku.bili）互不冲突
             versionNameSuffix = "-debug"
-            resValue("string", "app_name", "BiliPai Debug")
+            resValue("string", "app_name", "BiliPai")
             buildConfigField("boolean", "ALLOW_HARDCODED_DNS_FALLBACK", "true")
             buildConfigField("boolean", "ENABLE_VERBOSE_DEBUG_LOGS", debugVerboseLogsEnabled.toString())
             buildConfigField(
@@ -220,26 +220,28 @@ android {
         }
         create("dev") {
             // Dev 保持“接近发布”的验证语义，不用于日常本地快速迭代。
+            // 包名不再加 .dev：与正式包同 ID，才可以直接覆盖安装、保留登录态与数据。
             initWith(getByName("release"))
-            applicationIdSuffix = ".dev"
             versionNameSuffix = "-dev"
-            resValue("string", "app_name", "BiliPai Dev")
+            resValue("string", "app_name", "BiliPai")
             buildConfigField("boolean", "ALLOW_HARDCODED_DNS_FALLBACK", "true")
             buildConfigField("boolean", "ENABLE_VERBOSE_DEBUG_LOGS", "false")
             buildConfigField("boolean", "ENABLE_VERBOSE_RUNTIME_LOG_PERSISTENCE", "false")
-            signingConfig = signingConfigs.getByName("debug")
+            // 同包名必须同签名才能升级安装；CI 有正式密钥时优先用正式密钥，本地无密钥时才退到 debug。
+            signingConfig = signingConfigs.findByName("officialRelease")
+                ?: signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
         }
         create("smooth") {
             // Smooth 用于本地快速验证正式版运行语义：保留非 debug 行为，但跳过 R8/资源压缩。
             initWith(getByName("release"))
-            applicationIdSuffix = ".dev"
             versionNameSuffix = "-smooth"
-            resValue("string", "app_name", "BiliPai Smooth")
+            resValue("string", "app_name", "BiliPai")
             buildConfigField("boolean", "ALLOW_HARDCODED_DNS_FALLBACK", "true")
             buildConfigField("boolean", "ENABLE_VERBOSE_DEBUG_LOGS", "false")
             buildConfigField("boolean", "ENABLE_VERBOSE_RUNTIME_LOG_PERSISTENCE", "false")
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("officialRelease")
+                ?: signingConfigs.getByName("debug")
             isDebuggable = false
             isMinifyEnabled = false
             isShrinkResources = false
@@ -280,6 +282,12 @@ android {
     testOptions {
         unitTests.all {
             it.useJUnitPlatform()
+            // Gradle 9.x + AGP：AndroidUnitTest 会把一个 ArtifactCollection 写进配置缓存，
+            // 序列化必然失败（error writing value of type DefaultArtifactCollection）。
+            // 让该任务退出配置缓存，其余任务继续享受配置缓存。
+            it.notCompatibleWithConfigurationCache(
+                "AGP AndroidUnitTest serializes an ArtifactCollection that Gradle cannot store"
+            )
         }
         // 🔥 允许 Android 类在单元测试中返回默认值而非抛出异常
         unitTests.isReturnDefaultValues = true
@@ -318,6 +326,13 @@ android {
     }
 }
 
+// 本地 Release 让 Lint 分析先完成，再开始 R8 压缩，避免两个任务同时占用 Gradle 堆。
+if (providers.environmentVariable("CI").orNull != "true") {
+    tasks.matching { it.name == "minifyReleaseWithR8" }.configureEach {
+        mustRunAfter("lintVitalAnalyzeRelease")
+    }
+}
+
 // AGP 中间产物改用 BiliPai-<version> 基名（避免 app-release.apk）；
 // 交付物再由 export 写成最终 `BiliPai-<version>[.dev].apk`。
 val biliApkVersionName: String = android.defaultConfig.versionName ?: "0"
@@ -325,6 +340,11 @@ base {
     archivesName.set("BiliPai-$biliApkVersionName")
 }
 androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        // 缩小正式 APK 下载体积，原生库由系统在安装时解压。
+        variant.packaging.jniLibs.useLegacyPackaging.set(true)
+    }
+
     onVariants(selector().all()) { variant ->
         val variantName = variant.name.lowercase()
         if (variantName == "release" || variantName == "dev") {
@@ -420,7 +440,7 @@ composeCompiler {
 dependencies {
     // System callback declarations are compile-time types, never APK implementations.
     compileOnly(project(":system-animation-stubs"))
-    implementation("gsai.sdk:sharedview-kit:1.0.0.5")
+    implementation("gsai.sdk:sharedview-kit:1.0.0.6")
     lintChecks(project(":ci-lint"))
     implementation(project(":brand-motion"))
     val material3Version = "1.5.0-alpha29"
@@ -601,7 +621,10 @@ dependencies {
     // --- 11. Firebase (崩溃追踪、分析与可选 FCM 自建推送通道) ---
     implementation(platform("com.google.firebase:firebase-bom:34.12.0"))
     implementation("com.google.firebase:firebase-crashlytics")
-    implementation("com.google.firebase:firebase-analytics")
+    implementation("com.google.firebase:firebase-analytics") {
+        // 避免启动时连接 Play 服务并在服务停用的设备上触发启用通知。
+        version { strictly("23.0.0") }
+    }
     implementation("com.google.firebase:firebase-messaging")
 
     // --- 11. Debug (调试工具) ---

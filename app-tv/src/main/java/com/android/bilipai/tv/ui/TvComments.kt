@@ -116,10 +116,10 @@ internal fun TvCommentsContent(
         when {
             comments.items.isEmpty() && comments.loading -> TvSkeletonGrid(Modifier.weight(1f))
             comments.items.isEmpty() && comments.error != null -> TvStateFeedback(
-                comments.error, com.android.purebilibili.core.ui.MaidAnimation.RETRY,
+                comments.error,
                 "重试", model::refreshComments, requester, Modifier.weight(1f))
             comments.items.isEmpty() && !comments.loading -> TvStateFeedback(
-                "评论区已关闭或暂无评论", com.android.purebilibili.core.ui.MaidAnimation.EMPTY,
+                "评论区已关闭或暂无评论",
                 "刷新", model::refreshComments, requester, Modifier.weight(1f))
             else -> TvCommentList(comments, model, subClosedTick, onOpenPictures = { pictureViewer = it }, Modifier.weight(1f))
         }
@@ -168,7 +168,7 @@ private fun TvCommentList(comments: TvCommentsState, model: TvAppViewModel, subC
     }
     LazyColumn(state = listState, modifier = modifier.testTag("tv-comments"),
         verticalArrangement = Arrangement.spacedBy(AppSpacingTokens.Medium)) {
-        itemsIndexed(comments.items, key = { _, reply -> reply.rpid }) { index, reply ->
+        itemsIndexed(comments.items, key = { _, reply -> reply.rpid }, contentType = { _, _ -> "tv_comment" }) { index, reply ->
             TvCommentRow(
                 reply = reply,
                 initialFocus = comments.focusedRpid == null && index == 0,
@@ -430,8 +430,8 @@ private fun TvSubRepliesDialog(
                 else -> {
                     LazyColumn(state = listState, modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(AppSpacingTokens.Small)) {
-                        item(key = "root") { TvCommentBody(sub.root) }
-                        itemsIndexed(sub.items, key = { _, reply -> reply.rpid }) { _, reply ->
+                        item(key = "root", contentType = "tv_reply_root") { TvCommentBody(sub.root) }
+                        itemsIndexed(sub.items, key = { _, reply -> reply.rpid }, contentType = { _, _ -> "tv_reply" }) { _, reply ->
                             TvCommentBody(reply, compact = true)
                         }
                         if (sub.error != null) {

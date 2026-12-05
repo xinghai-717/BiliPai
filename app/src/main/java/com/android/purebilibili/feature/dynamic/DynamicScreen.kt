@@ -53,7 +53,6 @@ import com.android.purebilibili.feature.dynamic.components.DynamicSelfAvatar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import com.android.purebilibili.core.ui.components.AppIcon
 import androidx.compose.material3.MaterialTheme
-import com.android.purebilibili.core.ui.components.AppSurface
 import androidx.compose.material3.Button
 import com.android.purebilibili.core.ui.components.AppListItem
 import com.android.purebilibili.core.ui.components.AppRadioButton
@@ -88,8 +87,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.ImageLoader
@@ -139,7 +136,7 @@ import com.android.purebilibili.feature.dynamic.components.isDrawer
 import com.android.purebilibili.feature.dynamic.components.resolveDynamicReportReasons
 import com.android.purebilibili.feature.dynamic.components.RepostDialog
 import com.android.purebilibili.feature.home.LocalHomeFeedScrollInProgress
-import com.android.purebilibili.feature.home.resolveOldContentDividerContainerColor
+import com.android.purebilibili.feature.home.components.FeedRefreshDivider
 import com.android.purebilibili.feature.home.LocalHomeScrollOffset
 import com.android.purebilibili.feature.home.components.BottomBarMatchedDockEdge
 import com.android.purebilibili.feature.home.components.BottomBarMatchedDockVisibility
@@ -223,14 +220,19 @@ fun DynamicScreen(
     var pendingMessageShare by remember { mutableStateOf<com.android.purebilibili.data.model.response.DynamicItem?>(null) }
     val dynamicMenuScope = rememberCoroutineScope()
     val snackbarHostState = remember { androidx.compose.material3.SnackbarHostState() }
+    val bulletinController = com.android.purebilibili.core.ui.components.LocalAppBulletinController.current
     val showFeedback: (String) -> Unit = { feedbackMessage ->
         if (feedbackMessage.isNotBlank()) {
-            dynamicMenuScope.launch {
-                snackbarHostState.currentSnackbarData?.dismiss()
-                snackbarHostState.showSnackbar(
-                    message = feedbackMessage,
-                    duration = androidx.compose.material3.SnackbarDuration.Short,
-                )
+            if (bulletinController != null) {
+                bulletinController.show(message = feedbackMessage)
+            } else {
+                dynamicMenuScope.launch {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    snackbarHostState.showSnackbar(
+                        message = feedbackMessage,
+                        duration = androidx.compose.material3.SnackbarDuration.Short,
+                    )
+                }
             }
         }
     }
@@ -414,6 +416,8 @@ fun DynamicScreen(
         )
     }
     //  [新增] 动态 Feed 布局模式（瀑布流 / 列表）
+    val refreshLocatorButtonVisible by remember(context) { SettingsManager.getRefreshLocatorButtonVisible(context) }
+        .collectAsStateWithLifecycle(initialValue = true)
     val dynamicFeedLayoutMode by remember(context) { SettingsManager.getDynamicFeedLayoutMode(context) }
         .collectAsStateWithLifecycle(initialValue = SettingsManager.DynamicFeedLayoutMode.WATERFALL)
 
@@ -548,7 +552,7 @@ fun DynamicScreen(
     val density = LocalDensity.current
     val statusBarHeight = WindowInsets.statusBars.getTop(density).let { with(density) { it.toDp() } }
     val appNavigationSettings by remember(context) { SettingsManager.getAppNavigationSettings(context) }
-        .collectAsStateWithLifecycle(initialValue = AppNavigationSettings())
+        .collectAsStateWithLifecycle(initialValue = SettingsManager.getInitialAppNavigationSettings())
     val shouldAutoCollapseBottomBar = shouldAutoCollapseDynamicBottomBar(
         visibilityMode = appNavigationSettings.bottomBarVisibilityMode
     )
@@ -693,14 +697,14 @@ fun DynamicScreen(
     ) {
         derivedStateOf {
             val state = activeListState ?: return@derivedStateOf false
-            val layoutInfo = state.layoutInfo
-            val totalItems = layoutInfo.totalItemsCount
-            // Staggered-grid visible items are lane-oriented; their list order is not a
-            // pagination contract. Use the furthest adapter index across every visible lane.
-            val furthestVisibleItemIndex = layoutInfo.visibleItemsInfo.maxOfOrNull { it.index }
+            if (!allowAutomaticLoadMore || activeLoading || !currentHasMore || activeError != null) {
+                return@derivedStateOf false
+            }
+            val layoutInfo = if (isSelectedUserFeedEmpty) null else state.layoutInfo
+            // Find the furthest adapter index across all visible lanes.
             shouldLoadMoreDynamicFeed(
-                furthestVisibleItemIndex = furthestVisibleItemIndex,
-                totalItemsCount = totalItems,
+                furthestVisibleItemIndex = layoutInfo?.visibleItemsInfo?.maxOfOrNull { it.index },
+                totalItemsCount = layoutInfo?.totalItemsCount ?: 0,
                 allowAutomaticLoadMore = allowAutomaticLoadMore,
                 isLoading = activeLoading,
                 hasMore = currentHasMore,
@@ -741,7 +745,7 @@ fun DynamicScreen(
         val state = activeListState ?: return
         val isAtTop = state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset < 50
         val plan = resolveDynamicScrollActionPlan(request = request, isAtTop = isAtTop)
-        if (plan.shouldScrollToTop) {
+        if (plan.shouldScrollToTop || (request == DynamicScrollRequest.SCROLL_TO_TOP && state.canScrollBackward)) {
             state.animateScrollToTop(fast = true)
         }
         if (plan.shouldRefresh) {
@@ -1456,6 +1460,10 @@ fun DynamicScreen(
 
             AppLiquidGlassBackToTopButton(
                 visible = rememberBackToTopButtonEnabled() && shouldShowBackToTop,
+                statusBarCanScroll = {
+                    isCurrentPage && !showFilterSheet && showRepostDialog == null &&
+                        !showPublishDialog && activeListState?.canScrollBackward == true
+                },
                 onClick = {
                     scope.launch {
                         scrollDynamicFeedToTop(DynamicScrollRequest.SCROLL_TO_TOP)
@@ -1478,7 +1486,7 @@ fun DynamicScreen(
             var oldContentLocatorDismissed by rememberSaveable(locatorRefreshKey) {
                 mutableStateOf(false)
             }
-            if (oldContentDividerIndex >= 0 && !oldContentLocatorDismissed) {
+            if (refreshLocatorButtonVisible && oldContentDividerIndex >= 0 && !oldContentLocatorDismissed) {
                 com.android.purebilibili.feature.home.components.LastPositionPill(
                     refreshKey = locatorRefreshKey,
                     visible = isCurrentPage,
@@ -2094,36 +2102,13 @@ private fun DynamicEmptyState(
 
 @Composable
 private fun OldContentDivider(label: String) {
-    AppSurface(
+    FeedRefreshDivider(
+        title = "上次刷新到这里",
+        summary = label,
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = AppSpacingTokens.Large, vertical = AppSpacingTokens.Small),
-        shape = RoundedCornerShape(10.dp),
-        // 半透明主色容器：让模糊壁纸背景透出，与毛玻璃卡片的观感一致。
-        color = resolveOldContentDividerContainerColor(MaterialTheme.colorScheme),
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        tonalElevation = 0.dp,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = AppSpacingTokens.Medium, vertical = AppSpacingTokens.Small),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            AppText(
-                text = "上次刷新到这里",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-            )
-            AppText(
-                text = label,
-                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
-                style = MaterialTheme.typography.labelSmall,
-                textAlign = TextAlign.Center,
-            )
-        }
-    }
+    )
 }
 
 /**

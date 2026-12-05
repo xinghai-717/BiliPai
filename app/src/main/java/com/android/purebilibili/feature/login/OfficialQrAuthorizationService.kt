@@ -143,10 +143,10 @@ internal class OfficialQrAuthorizationService(
         ) + extra
         // An access_token only pairs with the appkey/appsec that issued it; reusing another
         // pair fails with "鉴权失败" even when the signature itself is well-formed.
-        return if (session.accessTokenPlatform == "tv") {
-            com.android.purebilibili.core.network.AppSignUtils.signForTvApi(params)
-        } else {
-            com.android.purebilibili.core.network.AppSignUtils.signForAndroidHdLogin(params)
+        return when (session.accessTokenPlatform) {
+            "tv" -> com.android.purebilibili.core.network.AppSignUtils.signForTvApi(params)
+            "android" -> com.android.purebilibili.core.network.AppSignUtils.signForAndroidEncodedApi(params)
+            else -> com.android.purebilibili.core.network.AppSignUtils.signForAndroidHdLogin(params)
         }
     }
 

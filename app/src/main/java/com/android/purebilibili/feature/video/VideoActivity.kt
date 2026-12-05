@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,6 +33,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.metrics.performance.JankStats
 import com.android.purebilibili.core.store.SettingsManager
+import com.android.purebilibili.core.store.ContentDisplayPreferences
+import com.android.purebilibili.core.ui.components.LocalContentImageDarkTheme
+import com.android.purebilibili.core.ui.components.LocalContentImageSettings
 import com.android.purebilibili.core.ui.AppThemeConfig
 import com.android.purebilibili.core.ui.common.ProvideAppTextSelectionHost
 import com.android.purebilibili.core.ui.AppWindowSystemUiController
@@ -55,6 +59,8 @@ import com.android.purebilibili.navigation.NavigationCardActivity
 import com.android.purebilibili.feature.privacy.authenticatePrivacyAccess
 import com.android.purebilibili.feature.video.player.MiniPlayerManager
 import com.android.purebilibili.feature.video.player.buildPipPlaybackRemoteActions
+import com.android.purebilibili.feature.video.ui.overlay.LocalVideoWindowReturnCapture
+import com.android.purebilibili.feature.video.ui.overlay.VideoMiniPlayerMotion
 import com.android.purebilibili.feature.video.screen.isActivityInMultiWindowOrFloatingMode
 import androidx.window.layout.WindowMetricsCalculator
 // Imports for moved classes
@@ -74,6 +80,9 @@ open class VideoActivity : FragmentActivity() {
     private var playbackWindowActive by mutableStateOf(true)
     private var finishingBvid: String? = null
     private var finishingPlayer: androidx.media3.common.Player? = null
+    private var finishingAudioNowPlayingPrepared = false
+    private var windowReturnCapture: VideoMiniPlayerMotion? = null
+    private var capturingNowPlayingReturn = false
     private var officialReturnMotionEnabled = true
     private var officialReturnBlurEnabled = true
     private var officialCardReturnAtRoot = false
@@ -115,11 +124,16 @@ open class VideoActivity : FragmentActivity() {
         refreshOfficialReturn("settings_changed")
     }
 
-    private fun refreshOfficialReturn(reason: String, preparingToFinish: Boolean = false) =
+    private fun refreshOfficialReturn(
+        reason: String,
+        preparingToFinish: Boolean = false,
+        appOwnsReturn: Boolean = false,
+    ) =
         SystemVideoCardTransition.refreshReturn(
             this, officialReturnMotionEnabled, officialReturnBlurEnabled, reason,
             returnToSource = officialReturnToSource,
             preparingToFinish = preparingToFinish,
+            appOwnsReturn = appOwnsReturn,
         )
 
     internal fun onOpeningVideoChild() {
@@ -159,16 +173,23 @@ open class VideoActivity : FragmentActivity() {
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             startActivity(forward)
         }
+        val request = intent.extras?.let(VideoOpenRequest::fromBundle)
+        if (request == null) {
+            finish()
+            return
+        }
         val entryDisplayContext = resolveAppDisplayContext()
         val entryIsInMultiWindowOrFloatingMode = isActivityInMultiWindowOrFloatingMode(
             activity = this,
             displayContext = entryDisplayContext,
         )
-        // 分屏 / 系统小窗（freeform）下窗口可以跟随横竖屏，不再强制竖屏，
-        // 让视频以横屏打开；普通手机窗口维持既有竖屏策略。
+        // 分屏 / 系统小窗（freeform）、全屏入口或已开启自动横竖屏时不再在 onCreate 预锁竖屏，
+        // 交由内嵌 VideoDetailScreen 按当前方向与自动旋转策略接管；其余普通手机入口维持竖屏策略。
         if (
             !isNavigationCardWindow && savedInstanceState == null &&
             !entryIsInMultiWindowOrFloatingMode &&
+            !request.fullscreen &&
+            !SettingsManager.isAutoRotateEnabledSync(this) &&
             shouldUsePhonePlayerOrientation(entryDisplayContext)
         ) {
             applyPlayerRequestedOrientation(
@@ -181,13 +202,7 @@ open class VideoActivity : FragmentActivity() {
         if (!isNavigationCardWindow && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             requestPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
-        
 
-        val request = intent.extras?.let(VideoOpenRequest::fromBundle)
-        if (request == null) {
-            finish()
-            return
-        }
         bindPerformanceCapture(kind = "detail", initialRoute = request.toInitialRoute())
         updateStateFromConfig(resources.configuration)
 
@@ -195,6 +210,9 @@ open class VideoActivity : FragmentActivity() {
             val themeSettings by remember(this@VideoActivity) {
                 SettingsManager.getAppThemeSettings(this@VideoActivity)
             }.collectAsStateWithLifecycle(initialValue = SettingsManager.getInitialAppThemeSettings(this@VideoActivity))
+            val contentImages by remember(this@VideoActivity) {
+                ContentDisplayPreferences.images(this@VideoActivity)
+            }.collectAsStateWithLifecycle(initialValue = ContentDisplayPreferences.imageSnapshot)
             val scheduledDarkTheme = com.android.purebilibili.core.theme.rememberScheduledDarkTheme(themeSettings.darkThemeSchedule)
             val themePreference = com.android.purebilibili.feature.settings.resolveThemePreferenceState(
                 themeMode = themeSettings.themeMode,
@@ -299,13 +317,29 @@ open class VideoActivity : FragmentActivity() {
                 ProvideAppThemeConfig(config = appThemeConfig) {
                 ProvideRuntimeVisualGuard(widthSizeClass = windowWidthSizeClass) {
                 com.android.purebilibili.core.ui.blur.ProvideUnifiedBlurIntensity {
-                // 独立播放窗口必须读取女仆开关，不能依赖 CompositionLocal 默认值。
-                com.android.purebilibili.core.ui.MaidLottieAnimationSettingsHost {
                 ProvideAppTextSelectionHost {
+                val frameHostView = androidx.compose.ui.platform.LocalView.current
+                val returnCapture = remember(frameHostView) {
+                    val token = intent.getStringExtra(SystemVideoCardTransition.EXTRA_SESSION)
+                    if (SystemVideoCardTransition.hasNowPlayingReturnHost(token)) {
+                        VideoMiniPlayerMotion(lifecycleScope, frameHostView)
+                    } else {
+                        null
+                    }
+                }
+                DisposableEffect(returnCapture) {
+                    windowReturnCapture = returnCapture
+                    onDispose {
+                        if (windowReturnCapture === returnCapture) windowReturnCapture = null
+                    }
+                }
                 val keyboardShortcutOverrides by com.android.purebilibili.core.store.KeyboardShortcutStore
                     .observe(this@VideoActivity)
                     .collectAsState(initial = com.android.purebilibili.core.store.KeyboardShortcutStore.current)
                 CompositionLocalProvider(
+                    LocalVideoWindowReturnCapture provides returnCapture,
+                    LocalContentImageDarkTheme provides themePreference.useDarkTheme,
+                    LocalContentImageSettings provides contentImages,
                     com.android.purebilibili.core.ui.blur.LocalProgressiveBlurRenderer provides
                         com.android.purebilibili.core.ui.blur.rememberWindowProgressiveBlurRenderer(),
                     // 整卡留给窗口开合；播放器首帧只使用实测封面区域。
@@ -380,8 +414,18 @@ open class VideoActivity : FragmentActivity() {
                         }
                     },
                 ) {
+                val isVideoActivityPip = isInPipMode ||
+                    MiniPlayerManager.getInstance(this@VideoActivity).shouldKeepPlaybackForPipTransition()
+                com.android.purebilibili.core.ui.foldable.FoldableUnfoldEffectHost(
+                    adaptiveInfo = appWindowAdaptiveInfo,
+                    isPipMode = isVideoActivityPip,
+                    isDarkTheme = themePreference.useDarkTheme,
+                    liquidGlassEnabled = liquidGlassEnabled,
+                ) { foldableRootEffectModifier ->
                 Box(
-                    modifier = androidx.compose.ui.Modifier.fillMaxSize()
+                    modifier = androidx.compose.ui.Modifier
+                        .fillMaxSize()
+                        .then(foldableRootEffectModifier)
                 ) {
                 com.android.purebilibili.navigation.AppNavigation(
                     initialVideoRoute = request.toInitialRoute(),
@@ -402,8 +446,7 @@ open class VideoActivity : FragmentActivity() {
                         }
                     },
                     miniPlayerManager = MiniPlayerManager.getInstance(this@VideoActivity),
-                    isInPipMode = isInPipMode ||
-                        MiniPlayerManager.getInstance(this@VideoActivity).shouldKeepPlaybackForPipTransition(),
+                    isInPipMode = isVideoActivityPip,
                 )
                 com.android.purebilibili.feature.plugin.GamepadOverlayHost()
                 }
@@ -513,19 +556,66 @@ open class VideoActivity : FragmentActivity() {
     }
 
     override fun finish() {
-        // 窗口直接从当前画面退场，不先展开折叠视口或切换封面。
+        if (capturingNowPlayingReturn) return
+        if (!isFinishing && startNowPlayingWindowReturn()) return
+        finishPlaybackWindow()
+    }
+
+    private fun startNowPlayingWindowReturn(): Boolean {
+        if (!usesOfficialCardReturnAtRoot || !officialReturnToSource || !playbackWindowActive ||
+            !managesPlayback || isInPipMode || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
+            intent.getBooleanExtra("video_parent_is_video", false)
+        ) return false
+        val capture = windowReturnCapture ?: return false
+        val manager = MiniPlayerManager.getInstance(this)
+        val bvid = manager.currentBvid ?: return false
+        if (!manager.canPrepareAudioNowPlayingForNavigationExit(bvid)) return false
+        val player = manager.player ?: return false
+        if (!capture.hasReturnSource(player)) return false
+        val landing = SystemVideoCardTransition.createNowPlayingLanding(this, bvid, manager.currentCid)
+            ?: return false
+
+        capturingNowPlayingReturn = true
+        lifecycleScope.launch {
+            try {
+                val frame = capture.captureWindowReturn(player, landing)
+                val handedOff = frame != null && !isFinishing && playbackWindowActive &&
+                    lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                    manager.player === player && manager.currentBvid == landing.bvid &&
+                    manager.currentCid == landing.cid &&
+                    SystemVideoCardTransition.handOffToNowPlayingBar(this@VideoActivity, frame) {
+                        manager.prepareAudioNowPlayingForNavigationExit(bvid)
+                    }
+                if (!isFinishing && !isDestroyed) finishPlaybackWindow(handedOff)
+            } finally {
+                capturingNowPlayingReturn = false
+            }
+        }
+        return true
+    }
+
+    private fun finishPlaybackWindow(appOwnsReturn: Boolean = false) {
         val preparingToFinish = !isFinishing
         if (preparingToFinish) {
-            // 系统返回与页面返回共用此入口；关闭窗口前刷新同一来源实例的落点。
-            refreshOfficialReturn("before_finish", preparingToFinish = true)
+            refreshOfficialReturn("before_finish", preparingToFinish = true, appOwnsReturn = appOwnsReturn)
+            if (appOwnsReturn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                overrideActivityTransition(android.app.Activity.OVERRIDE_TRANSITION_CLOSE, 0, 0)
+            }
             if (playbackWindowActive && managesPlayback) {
                 val manager = MiniPlayerManager.getInstance(this)
                 finishingBvid = manager.currentBvid
                 finishingPlayer = manager.player
+                finishingAudioNowPlayingPrepared = appOwnsReturn
             }
         }
         super.finish()
-        if (preparingToFinish) SystemVideoCardTransition.afterFinish(this)
+        if (preparingToFinish) {
+            if (appOwnsReturn && Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                @Suppress("DEPRECATION")
+                overridePendingTransition(0, 0)
+            }
+            SystemVideoCardTransition.afterFinish(this)
+        }
     }
 
     override fun onStop() {
@@ -537,7 +627,7 @@ open class VideoActivity : FragmentActivity() {
             com.android.purebilibili.core.ui.transition.VideoCardTransitionDiagnostics.measureWork("playback_exit_cleanup") {
                 if (intent.getBooleanExtra("video_parent_is_video", false)) {
                     manager.markLeavingByNavigation(expectedBvid = bvid, forceStop = true)
-                } else if (manager.prepareAudioNowPlayingForNavigationExit(bvid)) {
+                } else if (finishingAudioNowPlayingPrepared || manager.prepareAudioNowPlayingForNavigationExit(bvid)) {
                     manager.markLeavingByNavigation(expectedBvid = bvid, audioNowPlayingPrepared = true)
                 } else if (manager.shouldShowInAppMiniPlayer()) {
                     manager.enterMiniMode()
@@ -549,6 +639,7 @@ open class VideoActivity : FragmentActivity() {
         }
         finishingBvid = null
         finishingPlayer = null
+        finishingAudioNowPlayingPrepared = false
         AppRuntimeVisualGuardTracker.discardActiveWindow(runtimeVisualGuardSession)
         runtimeJankStats?.isTrackingEnabled = false
         super.onStop()

@@ -32,12 +32,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -240,18 +242,23 @@ internal fun PlayerSeekFeedback(
 @Composable
 internal fun PlayerRestorePictureButton(
     visible: Boolean,
+    scaleProvider: () -> Float,
+    showScaleBadge: Boolean,
     uiLayoutPolicy: VideoPlayerUiLayoutPolicy,
     onRestore: () -> Unit,
-    label: String = "还原画面",
     modifier: Modifier = Modifier,
 ) {
-    //  [新增] 缩放还原按钮 (仅在放大时显示)
+    val currentScale by rememberUpdatedState(scaleProvider)
+    val zoomed by remember { derivedStateOf { isPlayerViewportZoomed(currentScale()) } }
     AnimatedVisibility(
-        visible = visible,
+        visible = visible && zoomed,
         modifier = modifier,
         enter = fadeIn() + scaleIn(),
         exit = fadeOut() + scaleOut()
     ) {
+        val label by remember(showScaleBadge) {
+            derivedStateOf { formatPinchZoomRestoreLabel(currentScale(), showScaleBadge) }
+        }
         AppButton(
             onClick = onRestore,
             colors = ButtonDefaults.buttonColors(
@@ -926,6 +933,41 @@ internal fun BindLongPressSlideSpeedEffects(
             session.manualFeedbackSpeed = observedPlaybackSpeed
             session.manualFeedbackVisible = true
             session.manualFeedbackGeneration += 1L
+        }
+    }
+}
+
+@Composable
+internal fun PlayerFeedbackSnackbarHost(
+    hostState: androidx.compose.material3.SnackbarHostState,
+    hintAlpha: Float = 0.5f,
+    modifier: Modifier = Modifier,
+) {
+    androidx.compose.material3.SnackbarHost(
+        hostState = hostState,
+        modifier = modifier,
+    ) { data ->
+        val shape = AppShapes.container(ContainerLevel.Floating)
+        AppSurface(
+            shape = shape,
+            color = Color.Black.copy(alpha = (hintAlpha * 1.18f).coerceIn(0.45f, 0.88f)),
+            contentColor = Color.White,
+            tonalElevation = 0.dp,
+            modifier = Modifier
+                .padding(horizontal = 16.dp)
+                .border(
+                    width = 1.dp,
+                    color = Color.White.copy(alpha = 0.14f),
+                    shape = shape,
+                ),
+        ) {
+            AppText(
+                text = data.visuals.message,
+                color = Color.White,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                maxLines = 2,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            )
         }
     }
 }

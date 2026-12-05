@@ -83,6 +83,8 @@ internal fun resolveAudioModeTrackTitle(
     currentCid: Long,
     pages: List<Page>
 ): String {
+    if (pages.size <= 1 && videoTitle.isNotBlank()) return videoTitle
+
     return pages.firstOrNull { it.cid == currentCid }
         ?.part
         ?.takeIf { it.isNotBlank() }
@@ -116,6 +118,172 @@ internal fun resolveAudioModeLyricMetadata(
     )
 }
 
+internal data class AudioModeDisplayQueueEntry(
+    val playlistIndex: Int = -1,
+    val pageIndex: Int? = null,
+    val bvid: String = "",
+    val cid: Long = 0L,
+    val isSubItem: Boolean = false,
+)
+
+internal data class AudioModeDisplayQueue(
+    val items: List<MusicQueueItemUi>,
+    val entries: List<AudioModeDisplayQueueEntry>,
+    val currentIndex: Int,
+    val hasExpandedExternalSubItems: Boolean,
+)
+
+internal fun buildAudioModeDisplayQueue(
+    playlist: List<PlaylistItem>,
+    playlistIndex: Int,
+    info: com.android.purebilibili.data.model.response.ViewInfo,
+    displayTitle: String,
+    related: List<com.android.purebilibili.data.model.response.RelatedVideo>,
+): AudioModeDisplayQueue {
+    if (playlist.isEmpty()) {
+        if (info.pages.size > 1) {
+            val coverUrl = FormatUtils.fixImageUrl(info.pic)
+            val items = info.pages.map { page ->
+                MusicQueueItemUi(
+                    stableId = "video:${info.bvid}:${page.cid}",
+                    title = if (page.part.isNotBlank()) page.part else "$displayTitle P${page.page}",
+                    artist = info.owner.name,
+                    coverUrl = coverUrl,
+                    badgeText = "P${page.page.takeIf { it > 0 } ?: ""}".takeIf { it.length > 1 },
+                )
+            }
+            val entries = info.pages.mapIndexed { pageIdx, page ->
+                AudioModeDisplayQueueEntry(
+                    pageIndex = pageIdx,
+                    bvid = info.bvid,
+                    cid = page.cid,
+                )
+            }
+            val currentIdx = info.pages.indexOfFirst { it.cid == info.cid }.takeIf { it >= 0 } ?: 0
+            return AudioModeDisplayQueue(
+                items = items,
+                entries = entries,
+                currentIndex = currentIdx,
+                hasExpandedExternalSubItems = false,
+            )
+        }
+        if (related.isNotEmpty()) {
+            val currentItem = MusicQueueItemUi(
+                stableId = "video:${info.bvid}:${info.cid}",
+                title = displayTitle,
+                artist = info.owner.name,
+                coverUrl = FormatUtils.fixImageUrl(info.pic),
+            )
+            val items = listOf(currentItem) + related.take(10).map { rel ->
+                MusicQueueItemUi(
+                    stableId = "video:${rel.bvid}:${rel.cid}",
+                    title = rel.title,
+                    artist = rel.owner.name,
+                    coverUrl = FormatUtils.fixImageUrl(rel.pic),
+                )
+            }
+            val entries = listOf(
+                AudioModeDisplayQueueEntry(bvid = info.bvid, cid = info.cid)
+            ) + related.take(10).map { rel ->
+                AudioModeDisplayQueueEntry(bvid = rel.bvid, cid = rel.cid)
+            }
+            return AudioModeDisplayQueue(
+                items = items,
+                entries = entries,
+                currentIndex = 0,
+                hasExpandedExternalSubItems = false,
+            )
+        }
+        return AudioModeDisplayQueue(
+            items = listOf(
+                MusicQueueItemUi(
+                    stableId = "video:${info.bvid}:${info.cid}",
+                    title = displayTitle,
+                    artist = info.owner.name,
+                    coverUrl = FormatUtils.fixImageUrl(info.pic),
+                )
+            ),
+            entries = listOf(AudioModeDisplayQueueEntry(bvid = info.bvid, cid = info.cid)),
+            currentIndex = 0,
+            hasExpandedExternalSubItems = false,
+        )
+    }
+
+    val canExpandCurrentPages = info.pages.size > 1 && playlist.count { it.bvid == info.bvid } == 1
+    val occurrences = mutableMapOf<Pair<String, Long>, Int>()
+    val items = ArrayList<MusicQueueItemUi>(playlist.size + if (canExpandCurrentPages) info.pages.size else 0)
+    val entries = ArrayList<AudioModeDisplayQueueEntry>(playlist.size + if (canExpandCurrentPages) info.pages.size else 0)
+    var hasExpandedExternalSubItems = false
+    var resolvedCurrentIndex = -1
+
+    playlist.forEachIndexed { idx, item ->
+        if (canExpandCurrentPages && item.bvid == info.bvid) {
+            hasExpandedExternalSubItems = playlist.size > 1
+            val itemCover = FormatUtils.fixImageUrl(item.cover.ifBlank { info.pic })
+            val subtitle = listOf(info.title.takeIf { it.isNotBlank() }, info.owner.name.takeIf { it.isNotBlank() })
+                .filterNotNull()
+                .joinToString(" · ")
+                .ifBlank { item.owner }
+            info.pages.forEachIndexed { pageIdx, page ->
+                val displayPosition = items.size
+                items += MusicQueueItemUi(
+                    stableId = "video:${info.bvid}:${page.cid}:sub:$pageIdx",
+                    title = page.part.ifBlank { if (pageIdx == 0) info.title else "P${pageIdx + 1}" },
+                    artist = subtitle,
+                    coverUrl = itemCover,
+                    isSubItem = hasExpandedExternalSubItems,
+                    badgeText = "P${pageIdx + 1}",
+                )
+                entries += AudioModeDisplayQueueEntry(
+                    playlistIndex = idx,
+                    pageIndex = pageIdx,
+                    bvid = info.bvid,
+                    cid = page.cid,
+                    isSubItem = hasExpandedExternalSubItems,
+                )
+                if (page.cid == info.cid || (resolvedCurrentIndex < 0 && idx == playlistIndex && pageIdx == 0)) {
+                    resolvedCurrentIndex = displayPosition
+                }
+            }
+        } else {
+            val identity = item.bvid to item.cid
+            val occurrence = occurrences.getOrDefault(identity, 0)
+            occurrences[identity] = occurrence + 1
+            val displayPosition = items.size
+            val matchedPageNumber = if (item.bvid == info.bvid && info.pages.size > 1) {
+                info.pages.indexOfFirst { it.cid == item.cid }.takeIf { it >= 0 }?.plus(1)
+            } else {
+                null
+            }
+            items += MusicQueueItemUi(
+                stableId = "video:${item.bvid}:${item.cid}:$occurrence",
+                title = item.title,
+                artist = item.owner,
+                coverUrl = FormatUtils.fixImageUrl(item.cover),
+                badgeText = matchedPageNumber?.let { "P$it" },
+            )
+            entries += AudioModeDisplayQueueEntry(
+                playlistIndex = idx,
+                bvid = item.bvid,
+                cid = item.cid,
+            )
+            if (idx == playlistIndex) {
+                resolvedCurrentIndex = displayPosition
+            }
+        }
+    }
+
+    val safeCurrentIndex = resolvedCurrentIndex.takeIf { it in items.indices }
+        ?: playlistIndex.takeIf { it in items.indices }
+        ?: 0
+    return AudioModeDisplayQueue(
+        items = items,
+        entries = entries,
+        currentIndex = safeCurrentIndex,
+        hasExpandedExternalSubItems = hasExpandedExternalSubItems,
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AudioModeMusicPlayer(
@@ -132,7 +300,9 @@ internal fun AudioModeMusicPlayer(
     liquidGlassEffectsEnabled: Boolean,
     onToggleOrientation: (() -> Unit)? = null,
     orientationActionLabel: String = "横屏",
-    engagementViewModel: VideoEngagementViewModel = viewModel()
+    engagementViewModel: VideoEngagementViewModel = viewModel(),
+    onUserClick: (Long) -> Unit = {},
+    onOpenBilibiliLink: ((String) -> Unit)? = null,
 ) {
     if (successState == null) {
         Box(
@@ -171,6 +341,7 @@ internal fun AudioModeMusicPlayer(
     var commentSheetBlurProgress by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     var showSpeedMenu by remember { mutableStateOf(false) }
     var showShare by remember { mutableStateOf(false) }
+    val showFavoriteFolderDialog by viewModel.favoriteFolderDialogVisible.collectAsStateWithLifecycle()
     val engagementState by engagementViewModel.uiState.collectAsStateWithLifecycle()
     val sleepTimerMiniManager = remember(context) { MiniPlayerManager.getInstance(context) }
     val sleepTimerFinishedEvent by sleepTimerMiniManager.sleepTimerFinishedEvent.collectAsStateWithLifecycle()
@@ -262,8 +433,9 @@ internal fun AudioModeMusicPlayer(
     }
     LaunchedEffect(player) {
         if (AudioStartupAutoPlayGuard.handled) return@LaunchedEffect
+        val enabled = SettingsManager.getStartupAutoPlayEnabled(context).firstOrNull() == true
+        if (AudioStartupAutoPlayGuard.handled) return@LaunchedEffect
         AudioStartupAutoPlayGuard.handled = true
-        val enabled = SettingsManager.getStartupAutoPlayEnabledSync(context)
         if (!enabled) return@LaunchedEffect
         if (PlaylistManager.playlist.value.isNotEmpty()) return@LaunchedEffect
         val session = PlayHistoryStore.lastSession(context).firstOrNull() ?: return@LaunchedEffect
@@ -322,65 +494,18 @@ internal fun AudioModeMusicPlayer(
         )
     }
 
-    val queue = remember(playlist, info, displayTitle, successState.related) {
-        if (playlist.isEmpty()) {
-            if (info.pages.size > 1) {
-                info.pages.mapIndexed { index, page ->
-                    MusicQueueItemUi(
-                        stableId = "video:${info.bvid}:${page.cid}",
-                        title = if (page.part.isNotBlank()) page.part else "${displayTitle} P${page.page}",
-                        artist = info.owner.name,
-                        coverUrl = FormatUtils.fixImageUrl(info.pic)
-                    )
-                }
-            } else if (successState.related.isNotEmpty()) {
-                val currentItem = MusicQueueItemUi(
-                    stableId = "video:${info.bvid}:${info.cid}",
-                    title = displayTitle,
-                    artist = info.owner.name,
-                    coverUrl = FormatUtils.fixImageUrl(info.pic)
-                )
-                listOf(currentItem) + successState.related.take(10).map { rel ->
-                    MusicQueueItemUi(
-                        stableId = "video:${rel.bvid}:${rel.cid}",
-                        title = rel.title,
-                        artist = rel.owner.name,
-                        coverUrl = FormatUtils.fixImageUrl(rel.pic)
-                    )
-                }
-            } else {
-                listOf(
-                    MusicQueueItemUi(
-                        stableId = "video:${info.bvid}:${info.cid}",
-                        title = displayTitle,
-                        artist = info.owner.name,
-                        coverUrl = FormatUtils.fixImageUrl(info.pic)
-                    )
-                )
-            }
-        } else {
-            val occurrences = mutableMapOf<Pair<String, Long>, Int>()
-            playlist.map { item ->
-                val identity = item.bvid to item.cid
-                val occurrence = occurrences.getOrDefault(identity, 0)
-                occurrences[identity] = occurrence + 1
-                MusicQueueItemUi(
-                    stableId = "video:${item.bvid}:${item.cid}:$occurrence",
-                    title = item.title,
-                    artist = item.owner,
-                    coverUrl = FormatUtils.fixImageUrl(item.cover)
-                )
-            }
-        }
+    val displayQueue = remember(playlist, playlistIndex, info, displayTitle, successState.related) {
+        buildAudioModeDisplayQueue(
+            playlist = playlist,
+            playlistIndex = playlistIndex,
+            info = info,
+            displayTitle = displayTitle,
+            related = successState.related,
+        )
     }
+    val queue = displayQueue.items
     val sleepAfterCurrent by viewModel.sleepAfterCurrent.collectAsStateWithLifecycle()
-    val currentIndex = if (playlist.isNotEmpty()) {
-        playlistIndex.takeIf { it in queue.indices } ?: 0
-    } else if (info.pages.size > 1) {
-        info.pages.indexOfFirst { it.cid == info.cid }.takeIf { it >= 0 } ?: 0
-    } else {
-        0
-    }
+    val currentIndex = displayQueue.currentIndex
     val coverUrl = queue.getOrNull(currentIndex)?.coverUrl ?: FormatUtils.fixImageUrl(info.pic)
     val audioNowPlayingBarEnabled by SettingsManager
         .getAudioNowPlayingBarEnabled(context)
@@ -489,6 +614,23 @@ internal fun AudioModeMusicPlayer(
         }
     }
 
+    val engagementMatchesSubject = engagementState.subject?.aid == info.aid &&
+        engagementState.subject?.bvid == info.bvid
+    val activeEntry = displayQueue.entries.getOrNull(currentIndex)
+    val activeQueueItem = queue.getOrNull(currentIndex)
+    val isLoadedTrackMatchingQueue = activeEntry == null ||
+        (activeEntry.bvid == info.bvid && (activeEntry.cid <= 0L || activeEntry.cid == info.cid))
+    val effectiveSourceTitle = if (isLoadedTrackMatchingQueue) {
+        displayTitle
+    } else {
+        activeQueueItem?.title?.takeIf { it.isNotBlank() } ?: displayTitle
+    }
+    val effectiveSourceArtist = if (isLoadedTrackMatchingQueue) {
+        info.owner.name
+    } else {
+        activeQueueItem?.artist.orEmpty()
+    }
+    val effectiveSourceDescription = if (isLoadedTrackMatchingQueue) info.desc else ""
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -496,25 +638,40 @@ internal fun AudioModeMusicPlayer(
     ) {
         MusicPlayerContent(
         sourceState = MusicPlayerUiState(
-            title = displayTitle,
-            artist = info.owner.name,
+            title = effectiveSourceTitle,
+            artist = effectiveSourceArtist,
+            description = effectiveSourceDescription,
+            authorAvatarUrl = if (isLoadedTrackMatchingQueue) FormatUtils.fixImageUrl(info.owner.face) else "",
+            ownerMid = if (isLoadedTrackMatchingQueue) info.owner.mid else 0L,
             coverUrl = coverUrl,
-            isLoading = player == null,
-            isPlaying = playback.isPlaying,
-            isBuffering = playback.isBuffering,
-            positionMs = playback.positionMs,
-            durationMs = playback.durationMs.takeIf { it > 0L } ?: metadataDurationMs,
-            lyrics = effectiveLyrics,
-            lyricsError = if (effectiveLyrics != null) null else lyricsState.lyricsError,
-            lyricCandidates = lyricsState.lyricCandidates.map {
-                MusicLyricCandidateUi(it.title, it.artist, it.source.name)
+            isLoading = player == null || !isLoadedTrackMatchingQueue,
+            isPlaying = playback.isPlaying && isLoadedTrackMatchingQueue,
+            isBuffering = playback.isBuffering || !isLoadedTrackMatchingQueue,
+            positionMs = if (isLoadedTrackMatchingQueue) playback.positionMs else 0L,
+            durationMs = if (isLoadedTrackMatchingQueue) {
+                playback.durationMs.takeIf { it > 0L } ?: metadataDurationMs
+            } else {
+                0L
             },
-            isLyricsSearching = lyricsState.isLyricsSearching && effectiveLyrics == null,
+            lyrics = if (isLoadedTrackMatchingQueue) effectiveLyrics else null,
+            lyricsError = if (!isLoadedTrackMatchingQueue || effectiveLyrics != null) null else lyricsState.lyricsError,
+            lyricCandidates = if (isLoadedTrackMatchingQueue) {
+                lyricsState.lyricCandidates.map {
+                    MusicLyricCandidateUi(it.title, it.artist, it.source.name)
+                }
+            } else {
+                emptyList()
+            },
+            isLyricsSearching = !isLoadedTrackMatchingQueue || (lyricsState.isLyricsSearching && effectiveLyrics == null),
             queue = queue,
             currentQueueIndex = currentIndex,
             playMode = playMode,
             shuffleEnabled = shuffleEnabled,
-            playbackSpeed = playback.playbackSpeed
+            playbackSpeed = playback.playbackSpeed,
+            likeCount = if (!isLoadedTrackMatchingQueue) 0 else if (engagementMatchesSubject) engagementState.likeCount else info.stat.like,
+            commentCount = if (!isLoadedTrackMatchingQueue) 0 else info.stat.reply,
+            favoriteCount = if (!isLoadedTrackMatchingQueue) 0 else if (engagementMatchesSubject) engagementState.favoriteCount else info.stat.favorite,
+            shareCount = if (!isLoadedTrackMatchingQueue) 0 else info.stat.share,
         ),
         // Video audio mode owns this player; the position clock stays inside content.
         playbackPositionSource = player,
@@ -528,9 +685,29 @@ internal fun AudioModeMusicPlayer(
         },
         onPrevious = { viewModel.playPreviousAudioModeTrack() },
         onNext = { viewModel.playNextAudioModeTrack() },
-        onQueueMove = if (playlist.isNotEmpty()) PlaylistManager::moveQueueItem else null,
-        onQueueRemove = if (playlist.isNotEmpty()) PlaylistManager::removeQueueItem else null,
-        onQueuePlayNext = if (playlist.isNotEmpty()) PlaylistManager::playQueueItemNext else null,
+        onQueueMove = if (playlist.isNotEmpty() && !displayQueue.hasExpandedExternalSubItems) {
+            PlaylistManager::moveQueueItem
+        } else null,
+        onQueueRemove = if (playlist.isNotEmpty()) {
+            { displayIdx ->
+                val targetEntry = displayQueue.entries.getOrNull(displayIdx)
+                if (targetEntry != null && !targetEntry.isSubItem && targetEntry.playlistIndex >= 0 &&
+                    targetEntry.playlistIndex != playlistIndex
+                ) {
+                    PlaylistManager.removeQueueItem(targetEntry.playlistIndex)
+                }
+            }
+        } else null,
+        onQueuePlayNext = if (playlist.isNotEmpty()) {
+            { displayIdx ->
+                val targetEntry = displayQueue.entries.getOrNull(displayIdx)
+                if (targetEntry != null && !targetEntry.isSubItem && targetEntry.playlistIndex >= 0 &&
+                    targetEntry.playlistIndex != playlistIndex
+                ) {
+                    PlaylistManager.playQueueItemNext(targetEntry.playlistIndex)
+                }
+            }
+        } else null,
         onQueueClear = if (playlist.size > 1) PlaylistManager::clearUpcomingQueue else null,
         onImportToQueue = { importedItems ->
             PlaylistManager.setPlaylist(importedItems)
@@ -545,8 +722,25 @@ internal fun AudioModeMusicPlayer(
         onPlayFromHistory = { historyBvid, historyCid ->
             viewModel.loadVideo(bvid = historyBvid, cid = historyCid, autoPlay = true)
         },
-        onQueueItemSelected = { index ->
-            if (playlist.isNotEmpty()) {
+        onQueueItemSelected = { selectedIndex ->
+            val selectedEntry = displayQueue.entries.getOrNull(selectedIndex)
+            if (selectedEntry?.pageIndex != null) {
+                if (selectedEntry.playlistIndex >= 0 && selectedEntry.playlistIndex != playlistIndex) {
+                    PlaylistManager.playAt(selectedEntry.playlistIndex)
+                }
+                if (selectedEntry.cid == info.cid) {
+                    if (player != null && !player.isPlaying) {
+                        if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
+                        playPlayerFromUserAction(player)
+                    }
+                } else {
+                    viewModel.switchPage(
+                        pageIndex = selectedEntry.pageIndex,
+                        autoPlay = resolveAudioModePageSwitchAutoPlay()
+                    )
+                }
+            } else if (playlist.isNotEmpty()) {
+                val index = selectedEntry?.playlistIndex?.takeIf { it >= 0 } ?: selectedIndex
                 PlaylistManager.playAt(index)?.let { item ->
                     if (item.bvid == info.bvid && (item.cid == 0L || item.cid == info.cid)) {
                         if (player != null && !player.isPlaying) {
@@ -562,15 +756,15 @@ internal fun AudioModeMusicPlayer(
                     }
                 }
             } else if (info.pages.size > 1) {
-                info.pages.getOrNull(index)?.let { page ->
+                info.pages.getOrNull(selectedIndex)?.let { page ->
                     viewModel.loadVideo(
                         bvid = info.bvid,
                         cid = page.cid,
                         autoPlay = resolveAudioModePageSwitchAutoPlay()
                     )
                 }
-            } else if (index > 0) {
-                successState.related.getOrNull(index - 1)?.let { rel ->
+            } else if (selectedIndex > 0) {
+                successState.related.getOrNull(selectedIndex - 1)?.let { rel ->
                     viewModel.loadVideo(
                         bvid = rel.bvid,
                         cid = rel.cid,
@@ -636,15 +830,10 @@ internal fun AudioModeMusicPlayer(
         onPipClick = if (showPipButton) onEnterPip else null,
         onToggleOrientation = onToggleOrientation,
         orientationActionLabel = orientationActionLabel,
-        isLiked = engagementState.likeStatusKnown &&
-            engagementState.subject?.aid == info.aid &&
-            engagementState.subject?.bvid == info.bvid && engagementState.isLiked,
-        isLikeStatusKnown = engagementState.likeStatusKnown &&
-            engagementState.subject?.aid == info.aid &&
-            engagementState.subject?.bvid == info.bvid,
+        isLiked = isLoadedTrackMatchingQueue && engagementState.likeStatusKnown && engagementMatchesSubject && engagementState.isLiked,
+        isLikeStatusKnown = isLoadedTrackMatchingQueue && engagementState.likeStatusKnown && engagementMatchesSubject,
         onLikeClick = {
-            if (engagementState.likeStatusKnown && engagementState.subject?.aid == info.aid &&
-                engagementState.subject?.bvid == info.bvid) {
+            if (isLoadedTrackMatchingQueue && engagementState.likeStatusKnown && engagementMatchesSubject) {
                 engagementViewModel.toggleLike(
                     aid = info.aid,
                     bvid = info.bvid,
@@ -653,8 +842,7 @@ internal fun AudioModeMusicPlayer(
             }
         },
         onCommentsClick = { showComments = true },
-        isFavorited = engagementState.subject?.aid == info.aid &&
-            engagementState.subject?.bvid == info.bvid && engagementState.isFavorited,
+        isFavorited = isLoadedTrackMatchingQueue && engagementMatchesSubject && engagementState.isFavorited,
         onFavoriteClick = {
             when (
                 resolveVideoFavoriteAction(
@@ -663,13 +851,39 @@ internal fun AudioModeMusicPlayer(
                     quickSaveDefaultFolder = favoriteQuickSaveDefaultFolder,
                 )
             ) {
-                VideoFavoriteAction.ToggleFavorite -> engagementViewModel.toggleFavorite()
-                VideoFavoriteAction.OpenFavoriteFolders -> viewModel.showFavoriteFolderDialog()
+                VideoFavoriteAction.ToggleFavorite -> {
+                    if (isLoadedTrackMatchingQueue && engagementMatchesSubject) {
+                        engagementViewModel.toggleFavorite()
+                    }
+                }
+                VideoFavoriteAction.OpenFavoriteFolders -> {
+                    if (isLoadedTrackMatchingQueue) {
+                        viewModel.showFavoriteFolderDialog(
+                            requestedAid = info.aid.takeIf { it > 0L },
+                        )
+                    }
+                }
             }
         },
+        isFollowing = isLoadedTrackMatchingQueue && engagementMatchesSubject && engagementState.isFollowing,
+        followStatusKnown = isLoadedTrackMatchingQueue && engagementMatchesSubject && engagementState.followStatusKnown,
+        onFollowClick = if (isLoadedTrackMatchingQueue && info.owner.mid > 0L) {
+            {
+                if (engagementMatchesSubject) {
+                    engagementViewModel.toggleFollow(
+                        mid = info.owner.mid,
+                        currentlyFollowing = engagementState.isFollowing,
+                    )
+                }
+            }
+        } else null,
+        onAuthorClick = if (isLoadedTrackMatchingQueue && info.owner.mid > 0L) {
+            { onUserClick(info.owner.mid) }
+        } else null,
         onDownloadClick = { viewModel.downloadAudio(context) },
         onShareClick = { showShare = true },
         onSpeedClick = { showSpeedMenu = true },
+        onSpeedSelected = { speed -> viewModel.applyPlaybackSpeedFromUi(speed) },
         speedValue = player?.let { PlaybackSpeed.formatSpeedFull(currentSpeed) },
         isInPipMode = isInPipMode,
         liquidGlassEffectsEnabled = liquidGlassEffectsEnabled
@@ -715,6 +929,11 @@ internal fun AudioModeMusicPlayer(
         }
     }
 
+    VideoDetailFavoriteFolderOverlayAdapter(
+        visible = showFavoriteFolderDialog,
+        viewModel = viewModel,
+    )
+
     LaunchedEffect(showComments, info.aid, info.owner.mid) {
         if (showComments) {
             commentViewModel.init(
@@ -745,7 +964,8 @@ internal fun AudioModeMusicPlayer(
                 aid = info.aid,
                 upMid = info.owner.mid,
                 expectedReplyCount = info.stat.reply,
-                onUserClick = {},
+                onUserClick = onUserClick,
+                onOpenBilibiliLink = onOpenBilibiliLink,
                 onTimestampClick = { timestampMs -> player?.seekTo(timestampMs) }
             )
         }

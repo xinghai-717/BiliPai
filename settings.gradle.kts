@@ -58,11 +58,13 @@ dependencyResolutionManagement {
         exclusiveContent {
             forRepository {
                 maven {
-                    url = uri("http://nexus.itgsa.com:5566/repository/sharedViewKit/")
-                    isAllowInsecureProtocol = true
+                    // [本地化] 上游原本指向 gitee raw 目录，但该目录里只有 aar（且版本号与坐标
+                    // 1.0.0.5 不符），CI 完全取不到依赖。这里把 aar 随仓库携带并走本地 maven。
+                    name = "SharedViewKitLocal"
+                    url = uri(rootDir.resolve("third_party/maven"))
                 }
             }
-            filter { includeGroup("gsai.sdk") }
+            filter { includeModule("gsai.sdk", "sharedview-kit") }
         }
         // GitHub Packages (compose-miuix-ui/miuix) hosts -SNAPSHOT builds;
         // release / RC versions resolve from mavenCentral().

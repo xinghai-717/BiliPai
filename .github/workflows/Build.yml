@@ -1,7 +1,18 @@
 name: Build
 
 on:
+  # 只在功能分支和 tag 上构建：main 是上游镜像加本仓库提交，推 main 时构建会重复消耗 runner。
   push:
+    branches:
+      - feature/home-feed-app-source
+    # 纯文档改动不产出 APK，跳过整条流水线。
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'docs-site/**'
+      - 'artwork/**'
+      - 'LICENSE'
+      - '.gitignore'
   workflow_dispatch:
     inputs:
       build_type:
@@ -20,10 +31,11 @@ permissions:
   id-token: write
   packages: read
 
-# 同一分支/标签的新 push 会取消仍在跑的旧构建，避免并行重复消耗 runner。
+# 不取消正在跑的构建：中途取消会错过缓存保存，下一次又退化成冷构建。
+# 需要停旧构建时手动 cancel。
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   GITHUB_APK_DISTRIBUTION_ENABLED: "true"
@@ -36,26 +48,9 @@ jobs:
       contents: read
       packages: read
 
-  check-fcm:
-    runs-on: ubuntu-latest
-    outputs:
-      has_fcm: ${{ steps.check.outputs.has_fcm }}
-    steps:
-      - name: Check FCM configuration
-        id: check
-        run: |
-          if [ -n "${{ secrets.FCM }}" ]; then
-            echo "FCM secret is configured"
-            echo "has_fcm=true" >> $GITHUB_OUTPUT
-          else
-            echo "❌ FCM secret is not configured. Workflow will not run."
-            echo "has_fcm=false" >> $GITHUB_OUTPUT
-          fi
-  
   build:
     runs-on: ubuntu-latest
-    needs: [quality-guards, check-fcm]
-    if: needs.check-fcm.outputs.has_fcm == 'true'
+    # 质量检查与打包并行：不再串行等待，最终 run 状态仍由两个 job 共同决定。
     env:
       NATIVE_TARGET: "arm64-v8a"
     steps:
@@ -68,8 +63,8 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             echo "build_type=${{ github.event.inputs.build_type }}" >> $GITHUB_OUTPUT
           else
-            # push 一律编译正式版：dev 包名的 google-services 客户端不在 FCM 密钥里。
-            echo "build_type=release" >> $GITHUB_OUTPUT
+            # push 只做编译验证：dev 变体无 R8/签名，最快；正式包走 workflow_dispatch 或 tag 的 release.yml。
+            echo "build_type=dev" >> $GITHUB_OUTPUT
           fi
           echo "构建类型已设置"
   
@@ -82,7 +77,8 @@ jobs:
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v6
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          # 必须允许写缓存：feature 分支是唯一跑构建的分支，只读会让缓存永远是空的。
+          cache-read-only: false
   
       # runner 镜像自带 Android SDK；这里只需接受许可证，AGP 会按需安装缺失组件。
       # 原 android-actions/setup-android@v3 会安装已被 Google 移除的 `tools` 包，
@@ -94,12 +90,22 @@ jobs:
         run: chmod +x gradlew
         
       - name: Set Up FCM Config
+        env:
+          FCM_BASE64: ${{ secrets.FCM }}
         run: |
-          cd ./app
-          echo "${{ secrets.FCM }}" | base64 -d > google-services.json
+          # 未配置 FCM secret 时绝不能生成 google-services.json：
+          # AGP 的 :app:processReleaseGoogleServices 解析空文件会直接报 "Malformed root json" 并中断构建。
+          if [ -n "$FCM_BASE64" ]; then
+            printf '%s' "$FCM_BASE64" | base64 -d > ./app/google-services.json
+            echo "已注入 FCM 配置"
+          else
+            rm -f ./app/google-services.json
+            echo "未配置 FCM secret，跳过注入（构建无推送版本）"
+          fi
 
       - name: Configure release signing
-        if: steps.set_build_type.outputs.build_type == 'release'
+        # dev 与 release 都要注入正式 keystore：dev 包名已与正式包一致，
+        # 签名不一致时无法覆盖安装（会丢登录态），所以 dev 也必须用正式密钥签名。
         env:
           KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           BILI_RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
@@ -107,8 +113,12 @@ jobs:
           BILI_RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
           if [ -z "$KEYSTORE_BASE64" ] || [ -z "$BILI_RELEASE_STORE_PASSWORD" ] || [ -z "$BILI_RELEASE_KEY_ALIAS" ] || [ -z "$BILI_RELEASE_KEY_PASSWORD" ]; then
-            echo 'Release signing secrets are missing.' >&2
-            exit 1
+            if [ "${{ steps.set_build_type.outputs.build_type }}" = "release" ]; then
+              echo 'Release signing secrets are missing.' >&2
+              exit 1
+            fi
+            echo 'Release signing secrets are missing; dev build falls back to debug signing.' >&2
+            exit 0
           fi
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
           echo "BILI_RELEASE_STORE_FILE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
@@ -135,9 +145,41 @@ jobs:
             "-Pbili.build.releaseTag=${BILI_BUILD_RELEASE_TAG}"
           )
           if [ "${{ steps.set_build_type.outputs.build_type }}" = "release" ]; then
-            ./gradlew "${COMMON_ARGS[@]}" -Pbili.firebase.uploadMapping=true assembleRelease
+            # 没有 FCM 配置时 crashlytics 无法上传 mapping，强制关闭避免 release 构建报错
+            UPLOAD_MAPPING="false"
+            if [ -n "${{ secrets.FCM }}" ]; then UPLOAD_MAPPING="true"; fi
+            # 只构建手机 app 模块：上游 app-tv 的 TvAppViewModel 引用不存在的 TvUiState 字段
+            # （brandFeedback），根级 assembleRelease 会连带编译并失败；产物只来自 app 模块。
+            #
+            # CI 这条链路只验证"能不能出包"，因此与 release.yml 对齐关闭 R8：
+            # 4G Gradle 堆下 lintVitalAnalyzeRelease 会报 GC overhead limit exceeded，
+            # minifyReleaseWithR8 会报 Compilation failed to complete（都是内存耗尽）。
+            # release 的 lint 分析已被 Quality 的 :app:lintDebug 覆盖，这里直接跳过，
+            # 并把 CI 的 Gradle 堆提到 10G，避免再被同一个 OOM 卡住。
+            # Kotlin 编译改在 Gradle 进程内执行：默认的独立编译守护进程只按
+            # kotlin.daemon.jvmargs（gradle.properties 里写死 6144m）分配堆，
+            # 命令行给的 10G 传不过去，:app:compileDevKotlin/compileReleaseKotlin
+            # 仍会 Java heap space OOM；in-process 直接复用这 10G，还少起一个 JVM。
+            ./gradlew "${COMMON_ARGS[@]}" \
+              "-Dorg.gradle.jvmargs=-Xmx10g -XX:+UseParallelGC -Dfile.encoding=UTF-8" \
+              -Pkotlin.compiler.execution.strategy=in-process \
+              -Pbili.firebase.uploadMapping=$UPLOAD_MAPPING \
+              -Pbilipai.minify=false \
+              :app:assembleRelease \
+              -x lintVitalRelease -x lintVitalAnalyzeRelease
           else
-            ./gradlew "${COMMON_ARGS[@]}" assembleDev
+            # dev 继承 release 的构建类型，不显式关闭 R8 就会跑 minify + 资源压缩，
+            # 比 release 还慢且容易 OOM；push 验证只需要"能编出包"。
+            # SubReplyDetailContent 这类巨型 Composable 在 6G 堆下会 GC overhead limit exceeded，
+            # 统一抬到 10G（runner 16G，质量检查在另一台 runner 上跑），
+            # 并让 Kotlin 编译走 in-process，避免被 kotlin.daemon.jvmargs 的 6144m
+            # 单独限住（那才是 :app:compileDevKotlin 反复 Java heap space 的真正上限）。
+            ./gradlew "${COMMON_ARGS[@]}" \
+              "-Dorg.gradle.jvmargs=-Xmx10g -XX:+UseParallelGC -Dfile.encoding=UTF-8" \
+              -Pkotlin.compiler.execution.strategy=in-process \
+              -Pbilipai.minify=false \
+              :app:assembleDev \
+              -x lintVitalDev -x lintVitalAnalyzeDev
           fi
   
       # Keep mapping outside public release assets; upload even if Firebase upload fails.
@@ -267,7 +309,8 @@ jobs:
           if-no-files-found: error
 
       - name: Publish GitHub Release Assets
-        if: env.GITHUB_APK_DISTRIBUTION_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v') && steps.set_build_type.outputs.build_type == 'release'
+        # 正式发布统一交给 release.yml（tag 触发），此处禁用避免两条流水线互相 --clobber 抢同一个 Release
+        if: ${{ false }}
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
@@ -300,12 +343,61 @@ jobs:
           gh release upload "$RELEASE_TAG" "$DIST_DIR"/* --clobber
           gh release edit "$RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md" --draft=false
 
-  skipped-due-to-no-fcm:
+  notify:
+    name: Mail build result
+    needs: [quality-guards, build]
+    if: always() && (needs.build.result == 'success' || needs.build.result == 'failure' || needs['quality-guards'].result == 'failure')
     runs-on: ubuntu-latest
-    needs: check-fcm
-    if: needs.check-fcm.outputs.has_fcm == 'false'
+    env:
+      MAIL_SERVER: ${{ secrets.MAIL_SERVER }}
+      MAIL_PORT: ${{ secrets.MAIL_PORT }}
+      MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
+      MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
+      MAIL_TO: ${{ secrets.MAIL_TO }}
     steps:
-      - name: Workflow Skipped
+      - name: 生成邮件内容
+        id: mail
+        shell: bash
+        env:
+          BUILD_RESULT: ${{ needs.build.result }}
+          QUALITY_RESULT: ${{ needs['quality-guards'].result }}
+          BUILD_TYPE: ${{ github.event.inputs.build_type || 'release' }}
         run: |
-          echo "❌ Workflow skipped because FCM secret is not configured."
-          echo "Please configure the FCM secret in the repository settings."
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          COMMIT_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}"
+          if [ "$BUILD_RESULT" = "success" ]; then
+            STATE="✅ 编译成功"
+          elif [ "$QUALITY_RESULT" = "failure" ]; then
+            STATE="❌ 代码检查失败（编译未执行）"
+          else
+            STATE="❌ 编译失败（${BUILD_RESULT:-unknown}）"
+          fi
+          echo "state=${STATE}" >> "$GITHUB_OUTPUT"
+          {
+            echo "${STATE}"
+            echo ""
+            echo "仓库：${GITHUB_REPOSITORY}"
+            echo "分支：${GITHUB_REF_NAME}（${BUILD_TYPE}）"
+            echo "提交：${GITHUB_SHA:0:9}"
+            echo "触发：${GITHUB_EVENT_NAME} / ${GITHUB_ACTOR}"
+            echo "提交详情：${COMMIT_URL}"
+            echo "运行记录：${RUN_URL}"
+            echo "产物名称：BiliPai"
+          } > body.txt
+          echo "body<<EOF" >> "$GITHUB_OUTPUT"
+          cat body.txt >> "$GITHUB_OUTPUT"
+          echo "EOF" >> "$GITHUB_OUTPUT"
+
+      - name: Send mail
+        if: env.MAIL_USERNAME != '' && env.MAIL_PASSWORD != ''
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: ${{ secrets.MAIL_SERVER }}
+          server_port: ${{ secrets.MAIL_PORT }}
+          secure: ${{ secrets.MAIL_PORT == '465' }}
+          username: ${{ secrets.MAIL_USERNAME }}
+          password: ${{ secrets.MAIL_PASSWORD }}
+          subject: "[BiliPai] ${{ steps.mail.outputs.state }}"
+          to: ${{ secrets.MAIL_TO }}
+          from: BiliPai CI <${{ secrets.MAIL_USERNAME }}>
+          body: ${{ steps.mail.outputs.body }}

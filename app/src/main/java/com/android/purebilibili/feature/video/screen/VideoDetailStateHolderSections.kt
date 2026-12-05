@@ -2,16 +2,23 @@ package com.android.purebilibili.feature.video.screen
 
 import android.app.Activity
 import android.content.Context
-import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Bundle
-import android.os.SystemClock
-import android.view.OrientationEventListener
 import android.widget.Toast
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.animateBounds
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -20,14 +27,18 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -35,13 +46,15 @@ import com.android.purebilibili.core.network.NetworkModule
 import com.android.purebilibili.core.store.AccountSessionStore
 import com.android.purebilibili.core.store.FullscreenMode
 import com.android.purebilibili.core.ui.AppContentColors
+import com.android.purebilibili.core.ui.LocalAppThemeConfig
+import com.android.purebilibili.core.ui.LocalSystemReduceMotion
 import com.android.purebilibili.core.ui.components.AppButton
 import com.android.purebilibili.core.ui.components.AppText
+import com.android.purebilibili.core.ui.motion.softLandingSpring
 import com.android.purebilibili.core.ui.resolveFilledButtonContainerColor
 import com.android.purebilibili.core.ui.resolveFilledButtonContentColor
 import com.android.purebilibili.core.util.AppDisplayContext
 import com.android.purebilibili.core.util.PlayerRotationSensitivity
-import com.android.purebilibili.core.util.applyPlayerRequestedOrientation
 import com.android.purebilibili.data.model.VideoLoadError
 import com.android.purebilibili.data.model.response.BgmInfo
 import com.android.purebilibili.data.model.response.ViewPoint
@@ -62,6 +75,7 @@ import com.android.purebilibili.feature.video.viewmodel.VideoPlaybackUiState
  * 拆出视频详情页自动旋转监听、错误态视图、横屏评论侧栏与平板布局分发，
  * 避免 VideoDetailScreenStateHolder 突破 ART 16,384 DEX 指令上限导致 AOT 退化。
  */
+@Suppress("UNUSED_PARAMETER")
 @Composable
 internal fun VideoDetailPhoneAutoRotateEffects(
     context: Context,
@@ -90,163 +104,29 @@ internal fun VideoDetailPhoneAutoRotateEffects(
     lastLandscapeAppliedAtMsState: MutableState<Long?>,
     lastPortraitAppliedAtMsState: MutableState<Long?>,
 ) {
-    LaunchedEffect(
-        autoRotateEnabled,
-        systemAutoRotateEnabled,
-        isFullscreenMode,
-        orientationPolicyDevice,
-        isOrientationDrivenFullscreen,
-        fullscreenMode,
-        manualPortraitHoldActive,
-        isActivityInMultiWindowMode,
-        isPipMode,
-        isPortraitFullscreen,
-        displayContext,
-        isFullscreenPlayerLocked,
-        orientationRequestsAllowed,
-        userRequestedFullscreen,
-    ) {
-        if (!orientationRequestsAllowed || isFullscreenPlayerLocked) {
-            lastLandscapeAppliedAtMsState.value = null
-            lastPortraitAppliedAtMsState.value = null
-            return@LaunchedEffect
-        }
-        if (!shouldObservePhoneAutoRotate(
-                autoRotateEnabled = sensorAutoRotateEnabled,
-                isCompactDevice = orientationPolicyDevice,
-                isOrientationDrivenFullscreen = isOrientationDrivenFullscreen,
-                fullscreenMode = fullscreenMode,
-                manualPortraitHoldActive = manualPortraitHoldActive,
-                isInMultiWindowMode = isActivityInMultiWindowMode,
-                isInPictureInPictureMode = isPipMode,
-                isPortraitFullscreen = isPortraitFullscreen,
-                observeWhenAutoRotateDisabled = displayContext.isFoldableCoverWindow,
-                isFullscreenMode = isFullscreenMode,
-                manualFullscreenRequested = userRequestedFullscreen,
-                systemAutoRotateEnabled = systemAutoRotateEnabled,
-            )
-        ) {
-            lastLandscapeAppliedAtMsState.value = null
-            lastPortraitAppliedAtMsState.value = null
-        }
-    }
-
-    DisposableEffect(
-        activity,
-        autoRotateEnabled,
-        systemAutoRotateEnabled,
-        isFullscreenMode,
-        fullscreenMode,
-        useTabletLayout,
-        orientationPolicyDevice,
-        isOrientationDrivenFullscreen,
-        manualPortraitHoldActive,
-        isActivityInMultiWindowMode,
-        isPipMode,
-        isPortraitFullscreen,
-        displayContext,
-        isFullscreenPlayerLocked,
-        orientationRequestsAllowed,
-        userRequestedFullscreen,
-        landscapeHoldEnabled,
-        rotationSensitivity,
-    ) {
-        val hostActivity = activity
-        if (
-            !orientationRequestsAllowed || hostActivity == null ||
-            isFullscreenPlayerLocked ||
-            !shouldObservePhoneAutoRotate(
-                autoRotateEnabled = sensorAutoRotateEnabled,
-                isCompactDevice = orientationPolicyDevice,
-                isOrientationDrivenFullscreen = isOrientationDrivenFullscreen,
-                fullscreenMode = fullscreenMode,
-                manualPortraitHoldActive = manualPortraitHoldActive,
-                isInMultiWindowMode = isActivityInMultiWindowMode,
-                isInPictureInPictureMode = isPipMode,
-                isPortraitFullscreen = isPortraitFullscreen,
-                observeWhenAutoRotateDisabled = displayContext.isFoldableCoverWindow,
-                isFullscreenMode = isFullscreenMode,
-                manualFullscreenRequested = userRequestedFullscreen,
-                systemAutoRotateEnabled = systemAutoRotateEnabled,
-            ) ||
-            !isOrientationDrivenFullscreen
-        ) {
-            return@DisposableEffect onDispose {}
-        }
-
-        val orientationListener = object : OrientationEventListener(context) {
-            override fun onOrientationChanged(orientation: Int) {
-                if (!latestOrientationRequestsAllowed.value) return
-                if (manualPortraitHoldActive) {
-                    if (shouldReleasePhoneManualPortraitHold(orientation)) {
-                        onReleaseManualPortraitHold()
-                    }
-                    return
-                }
-                // 关闭自动切换时仅允许手动全屏跟随左右横屏；旧配置中的横屏状态
-                // 不能重新触发横屏请求，与上面的竖屏锁定策略保持一致。
-                if (!sensorAutoRotateEnabled && !userRequestedFullscreen) return
-                val isCurrentlyLandscape =
-                    hostActivity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-                val targetOrientation = resolvePhoneAutoRotateRequestedOrientation(
-                    orientationDegrees = orientation,
-                    isCurrentlyLandscape = isCurrentlyLandscape,
-                    landscapeHoldEnabled = landscapeHoldEnabled,
-                    portraitSnapDegrees = rotationSensitivity.thresholds.portraitSnap,
-                    landscapeEnterMinDegrees = rotationSensitivity.thresholds.landscapeEnterMin,
-                    landscapeEnterMaxDegrees = rotationSensitivity.thresholds.landscapeEnterMax,
-                    landscapeKeepMinDegrees = rotationSensitivity.thresholds.landscapeKeepMin,
-                    landscapeKeepMaxDegrees = rotationSensitivity.thresholds.landscapeKeepMax,
-                    useExactLandscapeSide = orientationPolicyDevice,
-                    // A manual fullscreen press can happen while the device is still upright.
-                    // Wait for one physical landscape observation before allowing the sensor
-                    // to treat portrait as an explicit rotate-back gesture.
-                    allowPortraitTransitions = shouldAllowPhoneSensorPortraitTransition(
-                        autoRotateEnabled = sensorAutoRotateEnabled,
-                        manualFullscreenRequested = userRequestedFullscreen,
-                    ),
-                )
-                val nowMs = SystemClock.elapsedRealtime()
-                val targetToApply = resolvePhoneAutoRotateTargetToApply(
-                    candidateOrientation = targetOrientation,
-                    lastLandscapeAppliedAtMs = lastLandscapeAppliedAtMsState.value,
-                    nowMs = nowMs,
-                    lastPortraitAppliedAtMs = lastPortraitAppliedAtMsState.value,
-                ) ?: return
-                hostActivity.applyPlayerRequestedOrientation(
-                    requestedOrientation = targetToApply,
-                    displayContext = displayContext,
-                )
-                if (targetToApply == ActivityInfo.SCREEN_ORIENTATION_PORTRAIT) {
-                    onClearUserRequestedFullscreen()
-                    lastPortraitAppliedAtMsState.value = nowMs
-                    lastLandscapeAppliedAtMsState.value = null
-                } else if (isLandscapeRequestedOrientation(targetToApply)) {
-                    if (shouldReleaseManualFullscreenRequestAfterSensorTarget(
-                            manualFullscreenRequested = userRequestedFullscreen,
-                            sensorTargetOrientation = targetToApply,
-                            autoRotateEnabled = sensorAutoRotateEnabled,
-                        )
-                    ) {
-                        onClearUserRequestedFullscreen()
-                    }
-                    lastLandscapeAppliedAtMsState.value = nowMs
-                    lastPortraitAppliedAtMsState.value = null
-                }
-            }
-        }
-
-        if (orientationListener.canDetectOrientation()) {
-            orientationListener.enable()
-        }
-
-        onDispose {
-            orientationListener.disable()
-            // Fullscreen/configuration changes can immediately register a new listener.
-            // Keep the settle guard across that handoff; the effect above clears it
-            // when orientation observation actually stops.
-        }
-    }
+    PhoneAutoRotateSensorEffect(
+        activity = activity,
+        displayContext = displayContext,
+        enabled = orientationRequestsAllowed &&
+            latestOrientationRequestsAllowed.value &&
+            !isFullscreenPlayerLocked,
+        autoRotateEnabled = sensorAutoRotateEnabled,
+        systemAutoRotateEnabled = systemAutoRotateEnabled,
+        isOrientationDrivenFullscreen = isOrientationDrivenFullscreen && orientationPolicyDevice,
+        fullscreenMode = fullscreenMode,
+        isFullscreenMode = isFullscreenMode,
+        manualFullscreenRequested = userRequestedFullscreen,
+        manualPortraitHoldActive = manualPortraitHoldActive,
+        isInMultiWindowMode = isActivityInMultiWindowMode,
+        isInPictureInPictureMode = isPipMode,
+        isPortraitFullscreen = isPortraitFullscreen,
+        landscapeHoldEnabled = landscapeHoldEnabled,
+        rotationSensitivity = rotationSensitivity,
+        onReleaseManualPortraitHold = onReleaseManualPortraitHold,
+        onClearManualFullscreenRequest = onClearUserRequestedFullscreen,
+        lastLandscapeAppliedAtMsState = lastLandscapeAppliedAtMsState,
+        lastPortraitAppliedAtMsState = lastPortraitAppliedAtMsState,
+    )
 }
 
 @Composable
@@ -356,6 +236,7 @@ internal fun BoxScope.VideoDetailLandscapeCommentPanelHost(
     }
 }
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 internal fun VideoDetailTabletLayoutHost(
     shouldAvoidHinge: Boolean,
@@ -416,127 +297,181 @@ internal fun VideoDetailTabletLayoutHost(
     transitionChromeAlphaProvider: () -> Float,
     wallpaperCardBackingAlpha: (() -> Float)?,
 ) {
-    if (shouldAvoidHinge) {
-        // 半开折痕和展开后的实体铰链都按实际安全区域切分。
-        TabletVideoLayout(
-            playerState = playerState,
-            uiState = uiState,
-            detailContentState = detailContentState,
-            commentStateHandle = commentStateHandle,
-            engagementState = engagementState,
-            subReplyStateHandle = subReplyStateHandle,
-            downloadProgress = downloadProgress,
-            commentMemberDecorationsEnabled = commentMemberDecorationsEnabled,
-            playbackActions = playbackActions,
-            engagementActions = engagementActions,
-            commentActions = commentActions,
-            configuration = configuration,
-            isVerticalVideo = isVerticalVideo,
-            sleepTimerMinutes = sleepTimerMinutes,
-            viewPoints = viewPoints,
-            pbpProgressData = pbpProgressData,
-            bvid = bvid,
-            danmakuManager = danmakuManager,
-            coverUrl = coverUrl,
-            onBack = onBack,
-            onUpClick = onUpClick,
-            onNavigateToAudioMode = onNavigateToAudioMode,
-            onToggleFullscreen = onToggleFullscreen,
-            onPortraitFullscreen = onPortraitFullscreen,
-            isInPipMode = isInPipMode,
-            onPipClick = onPipClick,
-            isPortraitFullscreen = isPortraitFullscreen,
-            onHomeClick = onHomeClick,
-            currentCodec = currentCodec,
-            onCodecChange = onCodecChange,
-            currentSecondCodec = currentSecondCodec,
-            onSecondCodecChange = onSecondCodecChange,
-            currentAudioQuality = currentAudioQuality,
-            onAudioQualityChange = onAudioQualityChange,
-            transitionEnabled = transitionEnabled,
-            onRelatedVideoClick = onRelatedVideoClick,
-            onBgmClick = onBgmClick,
-            showUpBadge = showUpBadge,
-            onSearchKeywordClick = onSearchKeywordClick,
-            onOpenBilibiliLink = onOpenBilibiliLink,
-            currentPlayMode = currentPlayMode,
-            onPlayModeClick = { PlaylistManager.togglePlayMode() },
-            forceCoverOnlyOnReturn = forceCoverOnlyOnReturn,
-            predictiveBackCancelRecoveryGeneration = predictiveBackCancelRecoveryGeneration,
-            liveSurfaceCardTransitionEnabled = liveSurfaceCardTransitionEnabled,
-            isPlayerSurfaceReady = isPlayerSurfaceReady,
-            primaryContentReady = primaryContentReady,
-            commentsContentReady = commentsContentReady,
-            relatedContentReady = relatedContentReady,
-            videoAiSummaryEntryEnabled = videoAiSummaryEntryEnabled,
-            videoNoteEnabled = videoNoteEnabled,
-            videoNoteDefaultCollapsed = videoNoteDefaultCollapsed,
-            externalQueueTitle = externalQueueTitle,
-            externalQueueContent = externalQueueContent,
-            playerContent = playerContent,
-            transitionChromeAlphaProvider = transitionChromeAlphaProvider,
-            wallpaperCardBackingAlpha = wallpaperCardBackingAlpha,
-        )
-    } else {
-        LargeScreenVideoLayout(
-            playerState = playerState,
-            uiState = uiState,
-            detailContentState = detailContentState,
-            commentStateHandle = commentStateHandle,
-            engagementState = engagementState,
-            subReplyStateHandle = subReplyStateHandle,
-            downloadProgress = downloadProgress,
-            commentMemberDecorationsEnabled = commentMemberDecorationsEnabled,
-            playbackActions = playbackActions,
-            engagementActions = engagementActions,
-            commentActions = commentActions,
-            configuration = configuration,
-            isVerticalVideo = isVerticalVideo,
-            sleepTimerMinutes = sleepTimerMinutes,
-            viewPoints = viewPoints,
-            pbpProgressData = pbpProgressData,
-            bvid = bvid,
-            danmakuManager = danmakuManager,
-            coverUrl = coverUrl,
-            onBack = onBack,
-            onUpClick = onUpClick,
-            onBgmClick = onBgmClick,
-            onNavigateToAudioMode = onNavigateToAudioMode,
-            onToggleFullscreen = onToggleFullscreen,
-            onPortraitFullscreen = onPortraitFullscreen,
-            isInPipMode = isInPipMode,
-            onPipClick = onPipClick,
-            isPortraitFullscreen = isPortraitFullscreen,
-            onHomeClick = onHomeClick,
-            transitionEnabled = transitionEnabled,
-            currentCodec = currentCodec,
-            onCodecChange = onCodecChange,
-            currentSecondCodec = currentSecondCodec,
-            onSecondCodecChange = onSecondCodecChange,
-            currentAudioQuality = currentAudioQuality,
-            onAudioQualityChange = onAudioQualityChange,
-            onRelatedVideoClick = onRelatedVideoClick,
-            showUpBadge = showUpBadge,
-            onSearchKeywordClick = onSearchKeywordClick,
-            onOpenBilibiliLink = onOpenBilibiliLink,
-            currentPlayMode = currentPlayMode,
-            onPlayModeClick = { PlaylistManager.togglePlayMode() },
-            forceCoverOnlyOnReturn = forceCoverOnlyOnReturn,
-            predictiveBackCancelRecoveryGeneration = predictiveBackCancelRecoveryGeneration,
-            liveSurfaceCardTransitionEnabled = liveSurfaceCardTransitionEnabled,
-            isPlayerSurfaceReady = isPlayerSurfaceReady,
-            primaryContentReady = primaryContentReady,
-            commentsContentReady = commentsContentReady,
-            relatedContentReady = relatedContentReady,
-            videoAiSummaryEntryEnabled = videoAiSummaryEntryEnabled,
-            videoNoteEnabled = videoNoteEnabled,
-            videoNoteDefaultCollapsed = videoNoteDefaultCollapsed,
-            externalQueueTitle = externalQueueTitle,
-            externalQueueContent = externalQueueContent,
-            playerContent = playerContent,
-            transitionChromeAlphaProvider = transitionChromeAlphaProvider,
-            wallpaperCardBackingAlpha = wallpaperCardBackingAlpha,
-        )
+    val animatePosturePlayerBounds = !LocalSystemReduceMotion.current &&
+        LocalAppThemeConfig.current.uiEntranceAnimationEnabled &&
+        !isInPipMode &&
+        !forceCoverOnlyOnReturn &&
+        primaryContentReady
+    // 一旦经历过半折铰链避让态（TabletVideoLayout 卸载了 sharedBounds），展开切回
+    // LargeScreenVideoLayout 时不再重挂 sharedBounds，防止与首页卡片重匹配闪现封面。
+    var hasEnteredHingePartition by remember(bvid) { mutableStateOf(shouldAvoidHinge) }
+    androidx.compose.runtime.SideEffect {
+        if (shouldAvoidHinge && !hasEnteredHingePartition) {
+            hasEnteredHingePartition = true
+        }
+    }
+    val allowLargeScreenCoverSharedBounds = !hasEnteredHingePartition && !shouldAvoidHinge
+    val latestPlayerContent by rememberUpdatedState(playerContent)
+    val latestAnimateBounds by rememberUpdatedState(animatePosturePlayerBounds)
+
+    // 半折与全展的槽位必须在同一个子组合中完成交接。各自使用 BoxWithConstraints
+    // 时，旧槽位会在新槽位进入测量之前卸载，播放器的首帧揭开状态也会丢失。
+    val topInsets = WindowInsets.statusBarsIgnoringVisibility
+        .union(WindowInsets.displayCutout)
+        .only(WindowInsetsSides.Top)
+    BoxWithConstraints(
+        modifier = Modifier.fillMaxSize().then(
+            if (shouldAvoidHinge) Modifier else Modifier.windowInsetsPadding(topInsets),
+        ),
+    ) {
+        LookaheadScope {
+            val animatedPlayerSlot: (@Composable (Modifier) -> Unit)? = if (playerContent != null) {
+                val movableSlot = remember(this) {
+                    movableContentOf<Modifier> { slotModifier ->
+                        val boundsModifier = if (latestAnimateBounds) {
+                            Modifier.animateBounds(
+                                lookaheadScope = this@LookaheadScope,
+                                boundsTransform = { _, _ -> softLandingSpring() },
+                            )
+                        } else {
+                            Modifier
+                        }
+                        Box(modifier = slotModifier.then(boundsModifier)) {
+                            latestPlayerContent?.invoke(Modifier.fillMaxSize())
+                        }
+                    }
+                }
+                movableSlot
+            } else {
+                null
+            }
+            if (shouldAvoidHinge) {
+                // 半开折痕和展开后的实体铰链都按实际安全区域切分。
+                TabletVideoLayout(
+                    playerState = playerState,
+                    uiState = uiState,
+                    detailContentState = detailContentState,
+                    commentStateHandle = commentStateHandle,
+                    engagementState = engagementState,
+                    subReplyStateHandle = subReplyStateHandle,
+                    downloadProgress = downloadProgress,
+                    commentMemberDecorationsEnabled = commentMemberDecorationsEnabled,
+                    playbackActions = playbackActions,
+                    engagementActions = engagementActions,
+                    commentActions = commentActions,
+                    configuration = configuration,
+                    isVerticalVideo = isVerticalVideo,
+                    sleepTimerMinutes = sleepTimerMinutes,
+                    viewPoints = viewPoints,
+                    pbpProgressData = pbpProgressData,
+                    bvid = bvid,
+                    danmakuManager = danmakuManager,
+                    coverUrl = coverUrl,
+                    onBack = onBack,
+                    onUpClick = onUpClick,
+                    onNavigateToAudioMode = onNavigateToAudioMode,
+                    onToggleFullscreen = onToggleFullscreen,
+                    onPortraitFullscreen = onPortraitFullscreen,
+                    isInPipMode = isInPipMode,
+                    onPipClick = onPipClick,
+                    isPortraitFullscreen = isPortraitFullscreen,
+                    onHomeClick = onHomeClick,
+                    currentCodec = currentCodec,
+                    onCodecChange = onCodecChange,
+                    currentSecondCodec = currentSecondCodec,
+                    onSecondCodecChange = onSecondCodecChange,
+                    currentAudioQuality = currentAudioQuality,
+                    onAudioQualityChange = onAudioQualityChange,
+                    transitionEnabled = transitionEnabled,
+                    onRelatedVideoClick = onRelatedVideoClick,
+                    onBgmClick = onBgmClick,
+                    showUpBadge = showUpBadge,
+                    onSearchKeywordClick = onSearchKeywordClick,
+                    onOpenBilibiliLink = onOpenBilibiliLink,
+                    currentPlayMode = currentPlayMode,
+                    onPlayModeClick = { PlaylistManager.togglePlayMode() },
+                    forceCoverOnlyOnReturn = forceCoverOnlyOnReturn,
+                    predictiveBackCancelRecoveryGeneration = predictiveBackCancelRecoveryGeneration,
+                    liveSurfaceCardTransitionEnabled = liveSurfaceCardTransitionEnabled,
+                    isPlayerSurfaceReady = isPlayerSurfaceReady,
+                    primaryContentReady = primaryContentReady,
+                    commentsContentReady = commentsContentReady,
+                    relatedContentReady = relatedContentReady,
+                    videoAiSummaryEntryEnabled = videoAiSummaryEntryEnabled,
+                    videoNoteEnabled = videoNoteEnabled,
+                    videoNoteDefaultCollapsed = videoNoteDefaultCollapsed,
+                    externalQueueTitle = externalQueueTitle,
+                    externalQueueContent = externalQueueContent,
+                    playerContent = animatedPlayerSlot,
+                    transitionChromeAlphaProvider = transitionChromeAlphaProvider,
+                    wallpaperCardBackingAlpha = wallpaperCardBackingAlpha,
+                )
+            } else {
+                LargeScreenVideoLayout(
+                    windowWidthDp = this@BoxWithConstraints.maxWidth.value,
+                    windowHeightDp = this@BoxWithConstraints.maxHeight.value,
+                    modifier = Modifier.fillMaxSize(),
+                    playerState = playerState,
+                    uiState = uiState,
+                    detailContentState = detailContentState,
+                    commentStateHandle = commentStateHandle,
+                    engagementState = engagementState,
+                    subReplyStateHandle = subReplyStateHandle,
+                    downloadProgress = downloadProgress,
+                    commentMemberDecorationsEnabled = commentMemberDecorationsEnabled,
+                    playbackActions = playbackActions,
+                    engagementActions = engagementActions,
+                    commentActions = commentActions,
+                    configuration = configuration,
+                    isVerticalVideo = isVerticalVideo,
+                    sleepTimerMinutes = sleepTimerMinutes,
+                    viewPoints = viewPoints,
+                    pbpProgressData = pbpProgressData,
+                    bvid = bvid,
+                    danmakuManager = danmakuManager,
+                    coverUrl = coverUrl,
+                    onBack = onBack,
+                    onUpClick = onUpClick,
+                    onBgmClick = onBgmClick,
+                    onNavigateToAudioMode = onNavigateToAudioMode,
+                    onToggleFullscreen = onToggleFullscreen,
+                    onPortraitFullscreen = onPortraitFullscreen,
+                    isInPipMode = isInPipMode,
+                    onPipClick = onPipClick,
+                    isPortraitFullscreen = isPortraitFullscreen,
+                    onHomeClick = onHomeClick,
+                    transitionEnabled = transitionEnabled,
+                    currentCodec = currentCodec,
+                    onCodecChange = onCodecChange,
+                    currentSecondCodec = currentSecondCodec,
+                    onSecondCodecChange = onSecondCodecChange,
+                    currentAudioQuality = currentAudioQuality,
+                    onAudioQualityChange = onAudioQualityChange,
+                    onRelatedVideoClick = onRelatedVideoClick,
+                    showUpBadge = showUpBadge,
+                    onSearchKeywordClick = onSearchKeywordClick,
+                    onOpenBilibiliLink = onOpenBilibiliLink,
+                    currentPlayMode = currentPlayMode,
+                    onPlayModeClick = { PlaylistManager.togglePlayMode() },
+                    forceCoverOnlyOnReturn = forceCoverOnlyOnReturn,
+                    predictiveBackCancelRecoveryGeneration = predictiveBackCancelRecoveryGeneration,
+                    liveSurfaceCardTransitionEnabled = liveSurfaceCardTransitionEnabled,
+                    isPlayerSurfaceReady = isPlayerSurfaceReady,
+                    primaryContentReady = primaryContentReady,
+                    commentsContentReady = commentsContentReady,
+                    relatedContentReady = relatedContentReady,
+                    videoAiSummaryEntryEnabled = videoAiSummaryEntryEnabled,
+                    videoNoteEnabled = videoNoteEnabled,
+                    videoNoteDefaultCollapsed = videoNoteDefaultCollapsed,
+                    externalQueueTitle = externalQueueTitle,
+                    externalQueueContent = externalQueueContent,
+                    playerContent = animatedPlayerSlot,
+                    allowCoverSharedBounds = allowLargeScreenCoverSharedBounds,
+                    transitionChromeAlphaProvider = transitionChromeAlphaProvider,
+                    wallpaperCardBackingAlpha = wallpaperCardBackingAlpha,
+                )
+            }
+        }
     }
 }
 

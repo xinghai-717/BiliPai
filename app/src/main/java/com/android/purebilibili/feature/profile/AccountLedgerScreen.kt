@@ -1,5 +1,7 @@
 package com.android.purebilibili.feature.profile
 
+import com.android.purebilibili.app.StatusBarScrollableContent
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -89,6 +91,7 @@ internal fun AccountLedgerContent(
         Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
             key(state.identity, selected) {
                 val listState = rememberLazyListState()
+                StatusBarScrollableContent(listState)
                 AppLazyColumn(
                     state = listState,
                     modifier = Modifier.widthIn(max = 760.dp).fillMaxSize(),
@@ -139,7 +142,7 @@ internal fun AccountLedgerContent(
                                     )
                                 }
                             }
-                            itemsIndexed(entries, key = { index, _ -> "entry_$index" }) { _, entry ->
+                            itemsIndexed(entries, key = { index, _ -> "entry_$index" }, contentType = { _, _ -> "ledger_entry" }) { _, entry ->
                                 val delta = formatLedgerDelta(entry.delta)
                                 val deltaColor = when (delta.direction) {
                                     LedgerDeltaDirection.INCREASE -> AppContentColors.accent()

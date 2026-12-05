@@ -16,3 +16,17 @@ fun isHdSignedHomeFeedRequest(
         encodedPath == APP_FEED_PATH &&
         mobiApp == HD_SIGNED_HOME_FEED_MOBI_APP
 }
+
+/** 使用手机 App（android）签名的推荐请求标识。 */
+const val PHONE_SIGNED_HOME_FEED_MOBI_APP = "android"
+
+/** 手机 App 身份的首页推荐请求：与 HD 身份共用请求头，仅 app-key 不同。 */
+fun isPhoneSignedHomeFeedRequest(
+    host: String,
+    encodedPath: String,
+    mobiApp: String?
+): Boolean {
+    return host == APP_FEED_HOST &&
+        encodedPath == APP_FEED_PATH &&
+        mobiApp == PHONE_SIGNED_HOME_FEED_MOBI_APP
+}

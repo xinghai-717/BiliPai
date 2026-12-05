@@ -67,11 +67,16 @@ internal fun BoxScope.NextWatchOverlay(
     eligible: Boolean,
     resolve: () -> NextWatchSuggestion?,
     play: (NextWatchSuggestion) -> Boolean,
+    fallbackFromCountdown: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val hintEnabled by remember(context) { SettingsManager.getNextWatchHintEnabled(context) }
-        .collectAsStateWithLifecycle(initialValue = true)
+    val promptMode by remember(context) { SettingsManager.getEndScreenNextPromptMode(context) }
+        .collectAsStateWithLifecycle(initialValue = com.android.purebilibili.core.store.EndScreenNextPromptMode.OFF)
+    val hintEnabled = com.android.purebilibili.core.store.shouldShowTopRightNextWatchOverlay(
+        mode = promptMode,
+        fallbackFromCountdown = fallbackFromCountdown,
+    )
     if (!hintEnabled) return
     val activity = LocalActivity.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -191,7 +196,7 @@ private fun NextWatchCard(
                     AppText(text = suggestion.label, color = content,
                         style = MaterialTheme.typography.labelSmall, maxLines = 1, tapToCopyEnabled = false)
                     AppText(text = suggestion.title, color = content,
-                        style = MaterialTheme.typography.labelLarge, maxLines = 1,
+                        style = com.android.purebilibili.core.ui.appCompactChipBaseTextStyle(), maxLines = 1,
                         overflow = TextOverflow.Ellipsis, tapToCopyEnabled = false)
                     AppText(text = "剩余 $remainingSeconds 秒", color = content.copy(alpha = 0.7f),
                         style = MaterialTheme.typography.labelSmall, maxLines = 1,

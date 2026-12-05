@@ -377,6 +377,7 @@ fun AppModalBottomSheet(
     onDismissStarted: () -> Unit = {},
     useTimedSlideMotion: Boolean = false,
     useWindowPredictiveBack: Boolean = true,
+    sheetGesturesEnabled: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val sceneConfig = LocalAppThemeConfig.current
@@ -619,7 +620,7 @@ fun AppModalBottomSheet(
                     largeScreen = true,
                     cornerRadius = if (glassWindowMaterial) 0.dp else nativeRadius,
                     insideMargin = DpSize(0.dp, 0.dp),
-                    onDismissRequest = requestNativeDismiss,
+                    onDismissRequest = if (sheetGesturesEnabled) requestNativeDismiss else onDismissRequest,
                     onDismissFinished = { if (!show) finishDismiss() },
                     content = body,
                 )
@@ -631,6 +632,7 @@ fun AppModalBottomSheet(
                     cornerRadius = if (glassWindowMaterial) 0.dp else (nativeRadius ?: MiuixBottomSheetDefaults.cornerRadius),
                     insideMargin = DpSize(0.dp, 0.dp),
                     dragHandleColor = if (glassWindowMaterial) Color.Transparent else MiuixBottomSheetDefaults.dragHandleColor(),
+                    allowDismiss = sheetGesturesEnabled,
                     onDismissRequest = requestNativeDismiss,
                     onDismissFinished = { if (!show) finishDismiss() },
                     content = body,
@@ -639,7 +641,7 @@ fun AppModalBottomSheet(
             return@popupScene
         }
         if (hingeSafeRegions != null || centered) {
-            // This branch already uses a plain centered/hinge-safe dialog, not a native sheet.
+            val hingeBottomSheet = presentationOverride == AppModalPresentation.BottomSheet
             LaunchedEffect(visible) { if (!visible) finishDismiss() }
             if (!visible) return@popupScene
             Dialog(
@@ -667,12 +669,14 @@ fun AppModalBottomSheet(
                                 }
                                 if (miuix || glassWindowMaterial) {
                                     val surfaceShape = shape ?: when {
+                                        hingeBottomSheet && miuix -> AppShapes.topRounded(MiuixBottomSheetDefaults.cornerRadius)
+                                        hingeBottomSheet -> BottomSheetDefaults.ExpandedShape
                                         nativeMiuix -> MiuixContainerShape(top.yukonga.miuix.kmp.layout.DialogDefaults.CornerRadius)
                                         miuix -> RoundedCornerShape(28.dp)
                                         else -> MaterialTheme.shapes.extraLarge
                                     }
                                     AppPopupSurface(
-                                        type = AppPopupSurfaceType.DIALOG,
+                                        type = if (hingeBottomSheet) AppPopupSurfaceType.SHEET else AppPopupSurfaceType.DIALOG,
                                         modifier = surfaceModifier,
                                         shape = surfaceShape,
                                         containerColor = resolvedColor,
@@ -683,7 +687,9 @@ fun AppModalBottomSheet(
                                 } else {
                                     Surface(
                                         modifier = surfaceModifier,
-                                        shape = shape ?: MaterialTheme.shapes.extraLarge,
+                                        shape = shape ?: if (hingeBottomSheet) {
+                                            BottomSheetDefaults.ExpandedShape
+                                        } else MaterialTheme.shapes.extraLarge,
                                         color = resolvedColor,
                                         contentColor = contentColor,
                                         tonalElevation = tonalElevation,
@@ -695,7 +701,10 @@ fun AppModalBottomSheet(
                         if (hingeSafeRegions != null) {
                             HingeSafeOverlayHost(
                                 regionProvider = hingeSafeRegions,
-                                modifier = Modifier.fillMaxSize().imePadding(),
+                                modifier = Modifier.fillMaxSize()
+                                    .then(if (hingeBottomSheet) Modifier.safeDrawingPadding() else Modifier)
+                                    .imePadding(),
+                                alignment = if (hingeBottomSheet) Alignment.BottomCenter else Alignment.Center,
                                 onDismissRequest = onDismissRequest,
                             ) { surface() }
                         } else {
@@ -747,6 +756,7 @@ fun AppModalBottomSheet(
             onDismissRequest = finishDismiss,
             modifier = modifier.then(windowBackModifier),
             sheetState = sheetState,
+            sheetGesturesEnabled = sheetGesturesEnabled,
             // 默认保留 MD3 手势；显式启用窗口导航的入口自行接收进度，仍使用原生 hide。
             properties = ModalBottomSheetProperties(
                 shouldDismissOnBackPress = dismissOnBackPress && !windowHandlesBack,

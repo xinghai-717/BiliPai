@@ -1,15 +1,23 @@
 package com.android.purebilibili.feature.video.screen
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -25,11 +33,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.zIndex
 import coil3.request.ImageRequest
+import com.android.purebilibili.core.ui.components.suppressGlobalImagePlaceholder
 import coil3.request.crossfade
 import com.android.purebilibili.core.ui.AppShapes
+import com.android.purebilibili.feature.video.ui.overlay.InlineVideoStatusBarBackdrop
+import com.android.purebilibili.feature.video.ui.overlay.InlineVideoStatusBarState
+import com.android.purebilibili.feature.video.ui.overlay.rememberVideoDetailOpeningCoverImage
 import com.android.purebilibili.core.ui.transition.MiuixVideoCardTransitionState
 import com.android.purebilibili.core.ui.transition.VideoCardTransitionBackgroundPhase
 import com.android.purebilibili.core.util.CardPositionManager
+import com.android.purebilibili.core.util.homeCoverDecodePolicy
 import com.android.purebilibili.navigation3.predictiveback.resolveMiuixVideoCardInverseScaleForDepth
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -37,14 +50,28 @@ import kotlin.math.roundToInt
 internal fun Modifier.videoDetailTransitionChrome(alphaProvider: () -> Float): Modifier =
     graphicsLayer { alpha = alphaProvider().coerceIn(0f, 1f) }
 
+/** 仅在绘制阶段按转场进度衰减侧栏与影院底色，不触发重组也不额外建离屏层。 */
+internal fun Modifier.videoDetailTransitionSurface(
+    color: Color,
+    alphaProvider: () -> Float,
+): Modifier = drawBehind {
+    val alpha = alphaProvider().coerceIn(0f, 1f)
+    if (alpha > 0.001f) drawRect(color, alpha = alpha)
+}
+
 /** Measurements are consumed in layout/draw, never in composition. */
 internal class LargeScreenVideoTransitionGeometry {
     private var root: LayoutCoordinates? = null
     private var player: LayoutCoordinates? = null
     val playerOrigin = mutableStateOf(Offset.Zero)
+    var playerBoundsInRoot by mutableStateOf<Rect?>(null)
+        private set
+    var rootSize: Size = Size.Zero
+        private set
 
     fun recordRoot(coordinates: LayoutCoordinates) {
         root = coordinates
+        rootSize = Size(coordinates.size.width.toFloat(), coordinates.size.height.toFloat())
         updateOrigin()
     }
 
@@ -56,11 +83,45 @@ internal class LargeScreenVideoTransitionGeometry {
     private fun updateOrigin() {
         val ancestor = root?.takeIf { it.isAttached } ?: return
         val coordinates = player?.takeIf { it.isAttached } ?: return
-        val next = ancestor.localBoundingBoxOf(coordinates, clipBounds = false).topLeft
+        val bounds = ancestor.localBoundingBoxOf(coordinates, clipBounds = false)
+        playerBoundsInRoot = bounds
+        val next = bounds.topLeft
         val previous = playerOrigin.value
         if (abs(previous.x - next.x) > 0.5f || abs(previous.y - next.y) > 0.5f) {
             playerOrigin.value = next
         }
+    }
+}
+
+// The player and side pane share one system icon appearance, so both need a dark backdrop.
+private const val LargeScreenStatusBarScrimAlpha = 0.55f
+
+@Composable
+internal fun LargeScreenVideoStatusBarBackdrop(
+    state: InlineVideoStatusBarState,
+    geometry: LargeScreenVideoTransitionGeometry,
+    bvid: String,
+    modifier: Modifier = Modifier,
+) {
+    if (!state.enabled || state.height <= 0.dp) return
+    val openingCover = rememberVideoDetailOpeningCoverImage(bvid)
+    Box(
+        modifier.fillMaxWidth().height(state.height).background(Color.Black),
+    ) {
+        InlineVideoStatusBarBackdrop(
+            state = state,
+            residentCover = state.coverImage,
+            openingCover = openingCover,
+            darkStatusBarIcons = null,
+            scrimAlpha = LargeScreenStatusBarScrimAlpha,
+            modifier = Modifier.layout { measurable, constraints ->
+                val bounds = geometry.playerBoundsInRoot
+                val left = bounds?.left?.roundToInt()?.coerceIn(0, constraints.maxWidth) ?: 0
+                val right = bounds?.right?.roundToInt()?.coerceIn(left, constraints.maxWidth) ?: left
+                val placeable = measurable.measure(Constraints.fixed(right - left, constraints.maxHeight))
+                layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(left, 0) }
+            },
+        )
     }
 }
 
@@ -97,9 +158,11 @@ internal fun LargeScreenVideoPlayerTransitionHost(
             ImageRequest.Builder(context).data(source.url).apply {
                 if (source.decodeWidthPx > 0 && source.decodeHeightPx > 0) {
                     size(source.decodeWidthPx, source.decodeHeightPx)
+                    homeCoverDecodePolicy()
                 }
             }.placeholderMemoryCacheKey(source.cacheKey)
                 .memoryCacheKey(source.cacheKey).diskCacheKey(source.cacheKey)
+                .suppressGlobalImagePlaceholder()
                 .crossfade(false).build()
         }
     }
@@ -220,7 +283,11 @@ internal fun LargeScreenVideoPlayerTransitionHost(
             VideoDetailReturnCoverImage(
                 request = request,
                 contentDescription = null,
-                contentScale = ContentScale.Crop,
+                contentScale = if (transition.sourceChromeSnapshot?.coverPresentation?.fitImage == true) {
+                    ContentScale.Fit
+                } else {
+                    ContentScale.Crop
+                },
                 landingLayout = landing,
                 handoffProgressProvider = progress,
                 inverseScaleXProvider = { inverseScale().scaleX },

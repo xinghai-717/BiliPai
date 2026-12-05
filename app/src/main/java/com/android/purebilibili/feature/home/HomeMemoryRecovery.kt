@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.Density
 import com.android.purebilibili.core.store.TokenManager
 import com.android.purebilibili.core.lifecycle.FairMemoryNavigationRegistry
 import com.android.purebilibili.data.model.response.VideoItem
+import com.android.purebilibili.data.repository.HomeStartupFeedKey
 import com.android.purebilibili.MainActivity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,6 +46,8 @@ internal data class HomeFeedMemorySnapshot(
     val anchor: HomeFeedScrollAnchor? = null,
     val headerOffsetDp: Float = 0f,
     val tabsCollapsed: Boolean = false,
+    val recommendationFeedKey: HomeStartupFeedKey? = null,
+    val recommendSourceCursors: Map<String, Int> = emptyMap(),
 )
 
 internal fun supportsHomeFeedMemoryRecovery(category: HomeCategory): Boolean =

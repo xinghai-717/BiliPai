@@ -1,5 +1,9 @@
 package com.android.purebilibili.feature.download
 
+import com.android.purebilibili.data.model.response.ViewPoint
+import com.android.purebilibili.data.model.response.SponsorCategory
+import com.android.purebilibili.data.model.response.SponsorSegment
+import com.android.purebilibili.feature.plugin.SponsorBlockConfig
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -10,6 +14,26 @@ import kotlinx.serialization.json.Json
 import kotlin.test.assertTrue
 
 class DownloadPersistencePolicyTest {
+
+    @Test
+    fun completedDownloadPersistsSponsorSegmentsAndRefreshesOnlyWhenNeeded() {
+        val config = SponsorBlockConfig.default()
+        val completed = baseTask.copy(status = DownloadStatus.COMPLETED)
+        val snapshot = DownloadSponsorSnapshot(
+            config.serverBaseUrl,
+            listOf(SponsorSegment(listOf(5f, 20f), "offline-sponsor", SponsorCategory.SPONSOR)),
+        )
+        val updated = completed.copy(sponsorSnapshot = snapshot)
+        assertTrue(shouldPersistDownloadTaskUpdate(completed, updated))
+        val restored = normalizeRestoredDownloadTask(Json.decodeFromString<DownloadTask>(Json.encodeToString(updated)))
+        assertEquals(snapshot, restored.sponsorSnapshot)
+        assertFalse(restored.canDownloadSponsorSnapshot(config))
+        assertTrue(restored.canDownloadSponsorSnapshot(config.copy(serverBaseUrl = "https://example.com/api")))
+
+        val withNoCommunitySegments = updated.copy(sponsorSnapshot = snapshot.copy(segments = emptyList()))
+        assertFalse(withNoCommunitySegments.canDownloadSponsorSnapshot(config))
+        assertNull(Json.decodeFromString<DownloadTask>(Json.encodeToString(completed)).sponsorSnapshot)
+    }
 
     @Test
     fun normalizeRestoredDownloadTask_requeuesInterruptedActiveStates() {
@@ -104,6 +128,51 @@ class DownloadPersistencePolicyTest {
                 baseTask.copy(localDanmakuSegmentPaths = listOf("/tmp/seg.pb"))
             )
         )
+        assertTrue(
+            shouldPersistDownloadTaskUpdate(
+                baseTask,
+                baseTask.copy(
+                    options = DownloadOptions(includeDanmaku = true, includeSubtitle = false)
+                )
+            )
+        )
+        assertTrue(
+            shouldPersistDownloadTaskUpdate(
+                baseTask,
+                baseTask.copy(
+                    localSubtitleManifestPath = "/tmp/sub_manifest.json",
+                    localSubtitlePaths = listOf("/tmp/sub_1.json")
+                )
+            )
+        )
+        assertTrue(
+            shouldPersistDownloadTaskUpdate(
+                baseTask,
+                baseTask.copy(exportedSubtitleUris = listOf("content://sub.srt"))
+            )
+        )
+        assertTrue(
+            shouldPersistDownloadTaskUpdate(
+                baseTask,
+                baseTask.copy(queuePriority = 42L)
+            )
+        )
+    }
+
+    @Test
+    fun completedDownloadsPersistChaptersAndDistinguishMissingFromEmptyMetadata() {
+        val oldTask = Json.decodeFromString<DownloadTask>(
+            Json.encodeToString(baseTask.copy(status = DownloadStatus.COMPLETED)),
+        )
+        assertNull(oldTask.viewPoints)
+
+        val downloadedChapters = listOf(ViewPoint(content = "第二章", from = 30, to = 60))
+        for (chapters in listOf(downloadedChapters, emptyList())) {
+            val updatedTask = oldTask.copy(viewPoints = chapters)
+            assertTrue(shouldPersistDownloadTaskUpdate(oldTask, updatedTask))
+            val restoredTask = Json.decodeFromString<DownloadTask>(Json.encodeToString(updatedTask))
+            assertEquals(chapters, normalizeRestoredDownloadTask(restoredTask).viewPoints)
+        }
     }
 
     private val baseTask = DownloadTask(

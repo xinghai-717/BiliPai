@@ -1,5 +1,8 @@
 package com.android.purebilibili.feature.audio.bgm
 
+import com.android.purebilibili.app.StatusBarScrollableContent
+
+import com.android.purebilibili.core.ui.components.rememberContentImageDimFilter
 import com.android.purebilibili.core.ui.AppSurfaceTokens
 
 import com.android.purebilibili.core.ui.AppContentColors
@@ -192,8 +195,14 @@ private fun BgmDetailContent(
     var previewImages by remember { mutableStateOf<List<String>>(emptyList()) }
     var previewIndex by remember { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
+    StatusBarScrollableContent(listState)
     val detail = state.detail
     val canComment = detail?.musicComment?.oid?.let { it > 0 } == true && detail?.flowAttr?.noComment != true
+    val nowPlayingAvoidance = if (rememberNowPlayingBarOverlayVisible()) {
+        NowPlayingBarOverlayAvoidancePadding
+    } else {
+        0.dp
+    }
     AppScaffold(
         modifier = modifier,
         topBar = { AppTopBar(
@@ -202,27 +211,31 @@ private fun BgmDetailContent(
             actions = { AppTextButton(onClick = onRetry, enabled = !state.loading && !state.updatingWish) { AppText("刷新") } },
         ) },
         bottomBar = {
-            if (detail != null && !showVideos) AppSurface {
-                Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    if (detail.flowAttr?.noShare != true) AppTextButton(onClick = onShare, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { AppText("分享") }
-                    AppTextButton(onClick = onWish, enabled = !state.updatingWish && !state.loading, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                        AppText("${if (detail.wishListen) "已点赞" else "点赞"} ${FormatUtils.formatStat(detail.wishCount.toLong())}",
-                            color = if (detail.wishListen) AppContentColors.accent() else AppContentColors.primaryText())
+            if (detail != null && !showVideos) {
+                AppSurface {
+                    Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                        ) {
+                            if (detail.flowAttr?.noShare != true) AppTextButton(onClick = onShare, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { AppText("分享") }
+                            AppTextButton(onClick = onWish, enabled = !state.updatingWish && !state.loading, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                                AppText("${if (detail.wishListen) "已点赞" else "点赞"} ${FormatUtils.formatStat(detail.wishCount.toLong())}",
+                                    color = if (detail.wishListen) AppContentColors.accent() else AppContentColors.primaryText())
+                            }
+                        }
+                        Spacer(Modifier.height(nowPlayingAvoidance))
                     }
                 }
+            } else if (nowPlayingAvoidance > 0.dp) {
+                Spacer(Modifier.fillMaxWidth().navigationBarsPadding().height(nowPlayingAvoidance))
             }
         },
         floatingActionButton = {
             if (canComment && !showVideos && !state.loading) {
-                // 听视频小横条悬浮时上浮避让（与首页/动态页 76dp 预留一致），避免挡住入口
-                val nowPlayingBarOverlayVisible by com.android.purebilibili.feature.audio.player
-                    .AudioNowPlayingSession.barOverlayVisible
-                    .collectAsStateWithLifecycle()
                 AppButton(
                     onClick = onCompose,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .padding(bottom = if (nowPlayingBarOverlayVisible) 76.dp else 0.dp),
+                    modifier = Modifier.heightIn(min = 48.dp),
                 ) { AppText("写评论") }
             }
         },
@@ -284,7 +297,7 @@ private fun BgmDetailContent(
                                         comments.isRepliesLoading -> AppCircularProgressIndicator()
                                         comments.repliesError != null -> { AppText(comments.repliesError); AppTextButton(onClick = onLoadMore) { AppText("重试") } }
                                         comments.replies.isEmpty() -> {
-                                            EmptyState(message = "还没有评论，来聊聊这首音乐吧", enableEasterEgg = false)
+                                            EmptyState(message = "还没有评论，来聊聊这首音乐吧")
                                             AppTextButton(onClick = onCompose, modifier = Modifier.heightIn(min = 48.dp)) { AppText("写评论") }
                                         }
                                         !comments.isRepliesEnd -> AppTextButton(onClick = onLoadMore) { AppText("加载更多") }
@@ -329,7 +342,13 @@ private fun BgmInfoCard(
                     val sizedCover = remember(detail.mvCover) {
                         FormatUtils.buildSizedImageUrl(detail.mvCover, width = 240, height = 240)
                     }
-                    AsyncImage(sizedCover, "音乐封面", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    AsyncImage(
+                        model = sizedCover,
+                        contentDescription = "音乐封面",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                        colorFilter = rememberContentImageDimFilter(),
+                    )
                 }
                 Column(Modifier.weight(1f)) {
                     AppTextButton(onClick = {
@@ -410,13 +429,20 @@ private fun BgmVideos(detail: BgmDetailData, videos: List<BgmRecommendVideo>, on
                 ((contentWidth + spacing) / (160.dp.roundToPx() + spacing)).coerceAtLeast(1)
             }
             val alignRows = columns > 1 && !LocalFullVideoCardContentVisible.current
+            val videoKeys = remember(videos) {
+                com.android.purebilibili.feature.list.resolveCommonListRenderKeys(videos.map { "${it.bvid}:${it.cid}" })
+            }
+            val alignedRows = remember(alignRows, videos.size, columns) {
+                if (alignRows) {
+                    com.android.purebilibili.feature.home.resolveHomeFeedAlignedRows(videos.size, columns)
+                } else emptyList()
+            }
             LazyVerticalGrid(
                 columns = GridCells.Fixed(columns),
                 contentPadding = PaddingValues(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                val videoKeys = videos.map { "${it.bvid}:${it.cid}" }
                 val renderVideo: @Composable (Int, Modifier) -> Unit = { index, cardModifier ->
                     val video = videos[index]
                     Column(modifier = cardModifier) {
@@ -425,15 +451,17 @@ private fun BgmVideos(detail: BgmDetailData, videos: List<BgmRecommendVideo>, on
                             owner = Owner(mid = video.mid, name = video.upNickName), stat = Stat(view = video.play, danmaku = video.danmu), duration = video.duration),
                             index = index, animationEnabled = false, glassEnabled = false, blurEnabled = false,
                             onClick = { _, _ -> onVideoClick(video.bvid, video.cid, video.cover) })
-                        val labels = (video.labelList.map { it.name } + video.label).filter { it.isNotBlank() }
-                        if (labels.isNotEmpty()) AppText(labels.joinToString(" · "), style = MaterialTheme.typography.labelSmall)
+                        val labels = remember(video.labelList, video.label) {
+                            (video.labelList.map { it.name } + video.label).filter { it.isNotBlank() }.joinToString(" · ")
+                        }
+                        if (labels.isNotEmpty()) AppText(labels, style = MaterialTheme.typography.labelSmall)
                     }
                 }
                 if (!alignRows) {
-                    itemsIndexed(videos, key = { index, _ -> videoKeys[index] }) { index, _ -> renderVideo(index, Modifier) }
+                    itemsIndexed(videos, key = { index, _ -> videoKeys[index] }, contentType = { _, _ -> "bgm_video" }) { index, _ -> renderVideo(index, Modifier) }
                 } else {
-                    com.android.purebilibili.feature.home.resolveHomeFeedAlignedRows(videos.size, columns).forEach { row ->
-                        item(key = "bgm_video_row_${videoKeys[row.first]}", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                    alignedRows.forEach { row ->
+                        item(key = "bgm_video_row_${videoKeys[row.first]}", contentType = "bgm_video_row", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
                             com.android.purebilibili.feature.home.HomeAlignedVideoRow(
                                 indices = row,
                                 itemKeys = videoKeys,

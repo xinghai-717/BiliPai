@@ -443,10 +443,8 @@ fun BottomControlBar(
 
     // Danmaku
     sponsorContributionAvailable: Boolean = false,
-    sponsorContributionMarking: Boolean = false,
-    onSponsorContributionMarkBoundary: () -> Unit = {},
+    onOpenSponsorContributionEditor: () -> Unit = {},
     onSponsorContributionMarkWholeVideo: () -> Unit = {},
-    onSponsorContributionCancel: () -> Unit = {},
     danmakuEnabled: Boolean = true,
     onDanmakuToggle: () -> Unit = {},
     onDanmakuSettingsClick: () -> Unit = {},
@@ -486,6 +484,7 @@ fun BottomControlBar(
     abLoopPointBMs: Long? = null,
     currentChapter: String? = null,
     onChapterClick: () -> Unit = {},
+    onChapterSeek: (Long) -> Unit = onSeek,
 
     // Portrait controls (kept for compatibility, though less used in new design)
     isVerticalVideo: Boolean = false,
@@ -862,9 +861,9 @@ fun BottomControlBar(
             progressBarContent()
             PlayerControlViewPointSegments(
                 progressProvider = progressProvider,
-                    positionProvider = displayedPositionProvider,
+                positionProvider = displayedPositionProvider,
                 viewPoints = visibleViewPoints,
-                onSeek = onSeek,
+                onSeek = onChapterSeek,
                 spacing = layoutPolicy.progressSpacingDp.dp,
                 modifier = Modifier
                     .padding(horizontal = if (isFullscreen) layoutPolicy.horizontalPaddingDp.dp else 0.dp)
@@ -1335,24 +1334,17 @@ fun BottomControlBar(
                                             ) else null,
                                             if (sponsorContributionAvailable) {
                                                 AppWindowAction(
-                                                    label = if (sponsorContributionMarking) "结束标记片段" else "标记片段起点",
-                                                    selected = sponsorContributionMarking,
+                                                    label = "编辑空降片段",
                                                     onClick = {
                                                         showMoreActionsPanel = false
-                                                        onSponsorContributionMarkBoundary()
+                                                        onOpenSponsorContributionEditor()
                                                     },
                                                 )
                                             } else null,
-                                            if (sponsorContributionAvailable && !sponsorContributionMarking) {
+                                            if (sponsorContributionAvailable) {
                                                 AppWindowAction(label = "标记整段恰饭", onClick = {
                                                     showMoreActionsPanel = false
                                                     onSponsorContributionMarkWholeVideo()
-                                                })
-                                            } else null,
-                                            if (sponsorContributionAvailable && sponsorContributionMarking) {
-                                                AppWindowAction(label = "取消片段标记", onClick = {
-                                                    showMoreActionsPanel = false
-                                                    onSponsorContributionCancel()
                                                 })
                                             } else null,
                                             if (showEpisodeInMoreActions || (liquidGlassEnabled && hasEpisodeEntry)) {
@@ -1837,24 +1829,17 @@ fun BottomControlBar(
                                                 ) else null,
                                                 if (sponsorContributionAvailable) {
                                                     AppWindowAction(
-                                                        label = if (sponsorContributionMarking) "结束标记片段" else "标记片段起点",
-                                                        selected = sponsorContributionMarking,
+                                                        label = "编辑空降片段",
                                                         onClick = {
                                                             showMoreActionsPanel = false
-                                                            onSponsorContributionMarkBoundary()
+                                                            onOpenSponsorContributionEditor()
                                                         },
                                                     )
                                                 } else null,
-                                                if (sponsorContributionAvailable && !sponsorContributionMarking) {
+                                                if (sponsorContributionAvailable) {
                                                     AppWindowAction(label = "标记整段恰饭", onClick = {
                                                         showMoreActionsPanel = false
                                                         onSponsorContributionMarkWholeVideo()
-                                                    })
-                                                } else null,
-                                                if (sponsorContributionAvailable && sponsorContributionMarking) {
-                                                    AppWindowAction(label = "取消片段标记", onClick = {
-                                                        showMoreActionsPanel = false
-                                                        onSponsorContributionCancel()
                                                     })
                                                 } else null,
                                                 if (showEpisodeInMoreActions || (compactInlineGlassControls && hasEpisodeEntry)) {
@@ -2655,6 +2640,7 @@ fun VideoProgressBar(
         )
     }
     val currentSnapPoints by rememberUpdatedState(snapPoints)
+    val currentDisplayPosition by rememberUpdatedState(currentPosition)
     val currentOnSeek by rememberUpdatedState(onSeek)
     val currentOnSeekStart by rememberUpdatedState(onSeekStart)
     val currentOnSeekDragStart by rememberUpdatedState(onSeekDragStart)
@@ -2772,9 +2758,13 @@ fun VideoProgressBar(
                     ),
                     containerWidthPx = containerWidthPx,
                     fineScrubbingActive = isFineScrubbingActive,
-                    statusLabel = activeSnapLabel ?: if (!isFineScrubbingActive && scrubbingConfig.fineScrubbingEnabled) {
-                        "上滑进入精准时间轴"
-                    } else null,
+                    statusLabel = resolveProgressSeekPreviewStatusLabel(
+                        isPointerHovering = false,
+                        activeSnapLabel = activeSnapLabel,
+                        isFineScrubbingActive = isFineScrubbingActive,
+                        fineScrubbingAllowed = scrubbingConfig.fineScrubbingEnabled,
+                        relativeDragEnabled = scrubbingConfig.relativeDragEnabled,
+                    ),
                 )
 
             }
@@ -2789,6 +2779,7 @@ fun VideoProgressBar(
                     if (seekGestureHost == VideoProgressBarSeekGestureHost.SharedOuterContainer) {
                         Modifier
                             .pointerInput(duration) {
+                                if (duration <= 0L) return@pointerInput
                                 detectTapGestures { offset ->
                                     val targetPositionMs = resolveSeekPositionFromTouch(
                                         touchX = offset.x,
@@ -2807,109 +2798,53 @@ fun VideoProgressBar(
                                 }
                             }
                             .pointerInput(duration) {
+                                if (duration <= 0L) return@pointerInput
                                 var dragInProgress = false
                                 try {
-                                    var dragStartPositionMs = displayPositionMs.coerceAtLeast(0L)
-                                    var originPositionMs = currentPosition.coerceAtLeast(0L)
-                                    var latestDragPositionMs = dragStartPositionMs
-                                    var dragStartY = 0f
-                                    var fineActive = false
-                                    var fineAnchorPosMs = dragStartPositionMs
-                                    var fineAnchorTouchX = 0f
-                                    var hasLeftOrigin = false
-                                    var cancelledAtOrigin = false
-                                    var lastSnapKind = ProgressScrubSnapKind.NONE
-                                    var lastSnapPositionMs = -1L
+                                    val scrubSession = ProgressScrubSession()
                                     val enterFinePx = FINE_SCRUB_ENTER_UPWARD_DP.dp.toPx()
                                     val exitFinePx = FINE_SCRUB_EXIT_UPWARD_DP.dp.toPx()
                                     detectDragGestures(
                                         onDragStart = { offset ->
-                                            val targetPositionMs = resolveSeekPositionFromTouch(
+                                            val originMs = (displayPositionProvider?.invoke() ?: currentDisplayPosition).coerceAtLeast(0L)
+                                            val startResult = scrubSession.start(
+                                                originPositionMs = originMs,
                                                 touchX = offset.x,
+                                                touchY = offset.y,
                                                 containerWidthPx = size.width.toFloat(),
-                                                durationMs = duration
+                                                durationMs = duration,
+                                                relativeDragEnabled = currentScrubbingConfig.relativeDragEnabled,
                                             )
                                             dragInProgress = true
-                                            originPositionMs = (displayPositionProvider?.invoke() ?: currentPosition).coerceAtLeast(0L)
-                                            dragStartPositionMs = targetPositionMs
-                                            latestDragPositionMs = targetPositionMs
-                                            dragTargetPositionMs = targetPositionMs
-                                            dragStartY = offset.y
-                                            fineActive = false
-                                            fineAnchorPosMs = targetPositionMs
-                                            fineAnchorTouchX = offset.x
-                                            hasLeftOrigin = hasLeftOriginThreshold(targetPositionMs, originPositionMs, duration)
-                                            cancelledAtOrigin = false
-                                            lastSnapKind = ProgressScrubSnapKind.NONE
-                                            lastSnapPositionMs = -1L
+                                            dragTargetPositionMs = startResult.targetPositionMs
                                             isFineScrubbingActive = false
                                             activeSnapLabel = null
                                             currentOnSeekStart()
-                                            currentOnSeekDragStart(targetPositionMs)
-                                            if (seekHapticPolicy.start(targetPositionMs, duration, SystemClock.uptimeMillis())) {
+                                            currentOnSeekDragStart(startResult.targetPositionMs)
+                                            if (seekHapticPolicy.start(startResult.targetPositionMs, duration, SystemClock.uptimeMillis())) {
                                                 seekHaptic(HapticType.LIGHT)
                                             }
                                         },
                                         onDrag = { change, _ ->
                                             change.consume()
-                                            val cfg = currentScrubbingConfig
-                                            val upwardDragPx = dragStartY - change.position.y
-                                            val nextFineActive = resolveFineScrubbingActive(
-                                                currentlyActive = fineActive,
-                                                enabled = cfg.fineScrubbingEnabled,
-                                                upwardDragPx = upwardDragPx,
-                                                enterThresholdPx = enterFinePx,
-                                                exitThresholdPx = exitFinePx,
-                                            )
-                                            if (nextFineActive != fineActive) {
-                                                fineActive = nextFineActive
-                                                isFineScrubbingActive = nextFineActive
-                                                if (nextFineActive) {
-                                                    fineAnchorPosMs = latestDragPositionMs
-                                                    fineAnchorTouchX = change.position.x
-                                                    seekHaptic(HapticType.LIGHT)
-                                                }
-                                            }
-                                            val rawTargetPositionMs = if (fineActive) {
-                                                resolveFineScrubPositionMs(
-                                                    anchorPositionMs = fineAnchorPosMs,
-                                                    anchorTouchX = fineAnchorTouchX,
-                                                    currentTouchX = change.position.x,
-                                                    containerWidthPx = size.width.toFloat(),
-                                                    durationMs = duration,
-                                                )
-                                            } else {
-                                                resolveSeekPositionFromTouch(
-                                                    touchX = change.position.x,
-                                                    containerWidthPx = size.width.toFloat(),
-                                                    durationMs = duration
-                                                )
-                                            }
-                                            if (!hasLeftOrigin && hasLeftOriginThreshold(rawTargetPositionMs, originPositionMs, duration)) {
-                                                hasLeftOrigin = true
-                                            }
-                                            val resolution = resolveProgressScrubTarget(
-                                                rawTargetPositionMs = rawTargetPositionMs,
-                                                originPositionMs = originPositionMs,
+                                            val updateResult = scrubSession.update(
+                                                touchX = change.position.x,
+                                                touchY = change.position.y,
+                                                containerWidthPx = size.width.toFloat(),
                                                 durationMs = duration,
-                                                hasLeftOrigin = hasLeftOrigin,
-                                                fineScrubbingActive = fineActive,
-                                                snapAndOriginCancelEnabled = cfg.snapAndOriginCancelEnabled,
+                                                config = currentScrubbingConfig,
+                                                allowFineScrubbing = true,
+                                                enterFinePx = enterFinePx,
+                                                exitFinePx = exitFinePx,
                                                 snapPoints = currentSnapPoints,
                                             )
-                                            val targetPositionMs = resolution.positionMs
-                                            cancelledAtOrigin = resolution.cancelledAtOrigin
-                                            activeSnapLabel = resolution.snapLabel
-                                            val enteredNewSnap = resolution.snapKind != ProgressScrubSnapKind.NONE &&
-                                                (resolution.snapKind != lastSnapKind || resolution.positionMs != lastSnapPositionMs)
-                                            lastSnapKind = resolution.snapKind
-                                            lastSnapPositionMs = resolution.positionMs
-                                            latestDragPositionMs = targetPositionMs
-                                            dragTargetPositionMs = targetPositionMs
-                                            currentOnSeekDragUpdate(targetPositionMs)
-                                            if (enteredNewSnap) {
+                                            isFineScrubbingActive = updateResult.fineScrubbingActive
+                                            activeSnapLabel = updateResult.snapLabel
+                                            dragTargetPositionMs = updateResult.targetPositionMs
+                                            currentOnSeekDragUpdate(updateResult.targetPositionMs)
+                                            if (updateResult.enteredFineScrubbing || updateResult.enteredNewSnap) {
                                                 seekHaptic(HapticType.LIGHT)
-                                            } else if (seekHapticPolicy.update(targetPositionMs, SystemClock.uptimeMillis())) {
+                                            } else if (seekHapticPolicy.update(updateResult.targetPositionMs, SystemClock.uptimeMillis())) {
                                                 seekHaptic(HapticType.GESTURE_STEP)
                                             }
                                         },
@@ -2917,13 +2852,10 @@ fun VideoProgressBar(
                                             dragInProgress = false
                                             isFineScrubbingActive = false
                                             activeSnapLabel = null
-                                            if (cancelledAtOrigin) {
+                                            val commitPositionMs = scrubSession.resolveCommitPositionMs()
+                                            if (commitPositionMs == null) {
                                                 currentOnSeekDragCancel()
                                             } else {
-                                                val commitPositionMs = resolveSeekDragCommitPositionMs(
-                                                    dragStartPositionMs = dragStartPositionMs,
-                                                    latestDragPositionMs = latestDragPositionMs
-                                                )
                                                 currentOnSeek(commitPositionMs)
                                             }
                                             seekHapticPolicy.finish()

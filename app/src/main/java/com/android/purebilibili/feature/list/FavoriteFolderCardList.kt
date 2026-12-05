@@ -56,7 +56,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
+import com.android.purebilibili.core.ui.components.PageAwareAsyncImage
 import com.android.purebilibili.core.ui.AppChromeSizeTokens
 import com.android.purebilibili.core.ui.AppShapes
 import com.android.purebilibili.core.ui.AppSpacingTokens
@@ -140,7 +140,7 @@ internal fun FavoriteFolderCardList(
         ),
         verticalArrangement = Arrangement.spacedBy(AppSpacingTokens.Medium),
     ) {
-        items(items = folders, key = { "favorite_folder_${it.id}_${it.fid}" }) { folder ->
+        items(items = folders, key = { "favorite_folder_${it.id}_${it.fid}" }, contentType = { "favorite_folder" }) { folder ->
             FavoriteFolderCard(
                 folder = folder,
                 transitionEnabled = transitionEnabled,
@@ -155,7 +155,7 @@ internal fun FavoriteFolderCardList(
             )
         }
         if (!selectionMode && subscribedFoldersCount > 0 && searchQuery.isBlank()) {
-            item(key = "favorite_folder_subscribed_entry") {
+            item(key = "favorite_folder_subscribed_entry", contentType = "favorite_subscription_entry") {
                 FavoriteSubscribedEntryRow(onClick = onSubscribedClick)
             }
         }
@@ -244,7 +244,8 @@ private fun FavoriteFolderCard(
             contentAlignment = Alignment.Center,
         ) {
             if (coverUrl != null) {
-                AsyncImage(
+                PageAwareAsyncImage(
+                    dimInDarkTheme = true,
                     model = FormatUtils.fixImageUrl(coverUrl),
                     contentDescription = folder.title,
                     contentScale = ContentScale.Crop,
