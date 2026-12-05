@@ -147,7 +147,7 @@ jobs:
       MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
       MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
       MAIL_TO: ${{ secrets.MAIL_TO }}
-      UPSTREAM_LABEL: ${{ env.UPSTREAM_REPO }}@${{ needs.sync.outputs.upstream_sha }}
+      UPSTREAM_LABEL: jay3-yy/BiliPai@${{ needs.sync.outputs.upstream_sha }}
     steps:
       - name: 生成邮件内容
         id: mail
@@ -231,7 +231,7 @@ jobs:
       MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
       MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
       MAIL_TO: ${{ secrets.MAIL_TO }}
-      UPSTREAM_LABEL: ${{ env.UPSTREAM_REPO }}@${{ needs.sync.outputs.upstream_sha }}
+      UPSTREAM_LABEL: jay3-yy/BiliPai@${{ needs.sync.outputs.upstream_sha }}
     steps:
       - name: 生成邮件内容
         id: mail
