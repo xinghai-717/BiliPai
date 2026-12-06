@@ -5,7 +5,9 @@ import androidx.media3.common.Player
 import com.android.purebilibili.core.store.player.PlayerSettingsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Collections
 import java.util.WeakHashMap
@@ -27,8 +29,14 @@ object PlayerVolumeController {
     private val activePlayers =
         Collections.newSetFromMap(WeakHashMap<Player, Boolean>())
 
+    private var persistJob: Job? = null
+
     @Volatile
     private var cachedVolume: Float? = null
+
+    /** 上一次非零音量，供静音恢复使用。 */
+    @Volatile
+    private var lastNonZeroVolume: Float = 0.5f
 
     @Volatile
     private var appContext: Context? = null
@@ -63,7 +71,10 @@ object PlayerVolumeController {
         activePlayers.forEach { player ->
             if (player.volume > 0f) player.volume = target
         }
-        scope.launch {
+        // 拖动时每帧都会调用，落盘做 120ms 防抖，只写最后一次。
+        persistJob?.cancel()
+        persistJob = scope.launch {
+            delay(120)
             PlayerSettingsStore.setPreferredPlayerVolume(context.applicationContext, target)
         }
     }
@@ -73,6 +84,20 @@ object PlayerVolumeController {
         val next = (preferredVolumeSync() + delta).coerceIn(0f, 1f)
         setVolume(context, next)
         return next
+    }
+
+    /** 静音 / 取消静音，返回切换后的音量。 */
+    fun toggleMute(context: Context): Float {
+        val current = preferredVolumeSync()
+        return if (current > 0.001f) {
+            lastNonZeroVolume = current
+            setVolume(context, 0f)
+            0f
+        } else {
+            val restore = lastNonZeroVolume.coerceAtLeast(0.2f)
+            setVolume(context, restore)
+            restore
+        }
     }
 
     fun isMuted(): Boolean = preferredVolumeSync() <= 0.001f

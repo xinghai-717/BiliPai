@@ -410,7 +410,7 @@ fun BangumiPlayerView(
     // 手势状态
     var gestureMode by remember { mutableStateOf(BangumiGestureMode.None) }
     var gestureValue by remember { mutableFloatStateOf(0f) }
-    var startVolumeStep by remember { mutableIntStateOf(0) }
+    var startVolumeValue by remember { mutableFloatStateOf(1f) }
     var totalVolumeDragDistanceY by remember { mutableFloatStateOf(0f) }
     var seekPreviewPosition by remember { mutableLongStateOf(0L) }
     // 横滑快进的起点在拖动开始时定格：拖动期间播放继续推进，目标不随播飘移。
@@ -595,8 +595,8 @@ fun BangumiPlayerView(
                                             BangumiGestureMode.Brightness
                                         }
                                         VideoGestureMode.Volume -> {
-                                            startVolumeStep = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                                            gestureValue = if (maxVolume > 0) startVolumeStep.toFloat() / maxVolume.toFloat() else 0f
+                                            startVolumeValue = com.android.purebilibili.core.player.PlayerVolumeController.preferredVolumeSync()
+                                            gestureValue = startVolumeValue
                                             BangumiGestureMode.Volume
                                         }
                                         VideoGestureMode.SwipeToFullscreen -> BangumiGestureMode.SwipeToFullscreen
@@ -619,23 +619,16 @@ fun BangumiPlayerView(
                                 }
                                 BangumiGestureMode.Volume -> {
                                     totalVolumeDragDistanceY += dragAmount.y
-                                    val newVolumeStep = resolveSystemStreamVolumeFromGesture(
-                                        startVolumeStep = startVolumeStep,
-                                        maxVolumeStep = maxVolume,
-                                        totalDragDistanceY = totalVolumeDragDistanceY,
-                                        screenHeightPx = screenHeight,
-                                        gestureSensitivity = 1.0f
-                                    )
-                                    audioManager.setStreamVolume(
-                                        AudioManager.STREAM_MUSIC,
-                                        newVolumeStep,
-                                        0
-                                    )
-                                    gestureValue = if (maxVolume > 0) {
-                                        newVolumeStep.toFloat() / maxVolume.toFloat()
-                                    } else {
-                                        0f
-                                    }
+                                    val newVolume = com.android.purebilibili.feature.video.ui.section
+                                        .resolveAppVolumeFromGesture(
+                                            startVolume = startVolumeValue,
+                                            totalDragDistanceY = totalVolumeDragDistanceY,
+                                            screenHeightPx = screenHeight,
+                                            gestureSensitivity = 1.0f
+                                        )
+                                    com.android.purebilibili.core.player.PlayerVolumeController
+                                        .setVolume(context, newVolume)
+                                    gestureValue = newVolume
                                 }
                                 BangumiGestureMode.Seek -> {
                                     // 详情页与全屏共用按时长和灵敏度计算的横滑进度。

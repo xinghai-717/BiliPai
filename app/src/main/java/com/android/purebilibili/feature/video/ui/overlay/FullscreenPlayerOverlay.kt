@@ -24,7 +24,7 @@ import com.android.purebilibili.danmaku.engine.DanmakuRenderView
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
-import android.media.AudioManager
+import com.android.purebilibili.core.player.PlayerVolumeController
 import android.provider.Settings
 import android.view.WindowManager
 import androidx.compose.animation.*
@@ -255,9 +255,6 @@ private fun FullscreenPlayerOverlayContent(
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     val lifecycleState by lifecycleOwner.lifecycle.currentStateAsState()
     val hostLifecycleStarted = lifecycleState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
-
-    val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
-    val maxVolume = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }
 
     var showControls by remember { mutableStateOf(true) }
     var lastInteractionTime by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -713,10 +710,9 @@ private fun FullscreenPlayerOverlayContent(
                     lastInteractionTime = System.currentTimeMillis()
                 }
                 is com.android.purebilibili.core.input.gamepad.GamepadPlayerAction.AdjustVolume -> {
-                    audioManager.adjustStreamVolume(
-                        AudioManager.STREAM_MUSIC,
-                        if (action.direction >= 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER,
-                        AudioManager.FLAG_SHOW_UI,
+                    PlayerVolumeController.adjustVolume(
+                        context,
+                        if (action.direction >= 0) PlayerVolumeController.STEP else -PlayerVolumeController.STEP,
                     )
                 }
                 is com.android.purebilibili.core.input.gamepad.GamepadPlayerAction.AdjustBrightness -> {
@@ -729,11 +725,7 @@ private fun FullscreenPlayerOverlayContent(
                     }
                 }
                 com.android.purebilibili.core.input.gamepad.GamepadPlayerAction.ToggleMute -> {
-                    audioManager.adjustStreamVolume(
-                        AudioManager.STREAM_MUSIC,
-                        AudioManager.ADJUST_TOGGLE_MUTE,
-                        AudioManager.FLAG_SHOW_UI,
-                    )
+                    PlayerVolumeController.toggleMute(context)
                 }
                 com.android.purebilibili.core.input.gamepad.GamepadPlayerAction.ToggleDanmaku -> {
                     val newValue = !latestGamepadDanmakuEnabled
@@ -829,12 +821,7 @@ private fun FullscreenPlayerOverlayContent(
                         true
                     }
                     FullscreenKeyboardAction.ToggleMute -> {
-                        val currentVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                        if (currentVolume > 0) {
-                            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, 0, AudioManager.FLAG_SHOW_UI)
-                        } else {
-                            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, maxVolume / 3, AudioManager.FLAG_SHOW_UI)
-                        }
+                        PlayerVolumeController.toggleMute(context)
                         true
                     }
                     FullscreenKeyboardAction.ToggleDanmaku -> {
@@ -977,7 +964,7 @@ private fun FullscreenPlayerOverlayContent(
                                 FullscreenGestureMode.Brightness
                             }
                             offset.x > screenWidth * 0.7f -> {
-                                gestureValue = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVolume
+                                gestureValue = PlayerVolumeController.preferredVolumeSync()
                                 FullscreenGestureMode.Volume
                             }
                             else -> {
@@ -1057,11 +1044,7 @@ private fun FullscreenPlayerOverlayContent(
                             }
                             FullscreenGestureMode.Volume -> {
                                 gestureValue = (gestureValue - dragAmount.y / screenHeight).coerceIn(0f, 1f)
-                                audioManager.setStreamVolume(
-                                    AudioManager.STREAM_MUSIC,
-                                    (gestureValue * maxVolume).toInt(),
-                                    0
-                                )
+                                PlayerVolumeController.setVolume(context, gestureValue)
                             }
                             FullscreenGestureMode.Seek -> {
                                 val seekDelta = resolveHorizontalSeekDeltaMs(

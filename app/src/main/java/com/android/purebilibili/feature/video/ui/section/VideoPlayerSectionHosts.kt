@@ -10,6 +10,7 @@ import com.android.purebilibili.feature.video.viewmodel.SponsorContributionEdito
 import android.app.Activity
 import android.content.Context
 import android.media.AudioManager
+import com.android.purebilibili.core.player.PlayerVolumeController
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Surface
@@ -196,10 +197,9 @@ internal fun VideoPlayerGamepadControllerEffect(
                     latestShowControls()
                 }
                 is GamepadPlayerAction.AdjustVolume -> {
-                    audioManager.adjustStreamVolume(
-                        AudioManager.STREAM_MUSIC,
-                        if (action.direction >= 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER,
-                        AudioManager.FLAG_SHOW_UI,
+                    PlayerVolumeController.adjustVolume(
+                        context,
+                        if (action.direction >= 0) PlayerVolumeController.STEP else -PlayerVolumeController.STEP,
                     )
                 }
                 is GamepadPlayerAction.AdjustBrightness -> {
@@ -219,11 +219,7 @@ internal fun VideoPlayerGamepadControllerEffect(
                     window.attributes = params
                 }
                 GamepadPlayerAction.ToggleMute -> {
-                    audioManager.adjustStreamVolume(
-                        AudioManager.STREAM_MUSIC,
-                        AudioManager.ADJUST_TOGGLE_MUTE,
-                        AudioManager.FLAG_SHOW_UI,
-                    )
+                    PlayerVolumeController.toggleMute(context)
                 }
                 GamepadPlayerAction.ToggleDanmaku -> {
                     val newState = !danmakuManager.isEnabled
@@ -360,27 +356,15 @@ internal fun handleVideoPlayerKeyEvent(
             true
         }
         PlayerKeyAction.VolumeUp -> {
-            audioManager.adjustStreamVolume(
-                AudioManager.STREAM_MUSIC,
-                AudioManager.ADJUST_RAISE,
-                AudioManager.FLAG_SHOW_UI,
-            )
+            PlayerVolumeController.adjustVolume(context, PlayerVolumeController.STEP)
             true
         }
         PlayerKeyAction.VolumeDown -> {
-            audioManager.adjustStreamVolume(
-                AudioManager.STREAM_MUSIC,
-                AudioManager.ADJUST_LOWER,
-                AudioManager.FLAG_SHOW_UI,
-            )
+            PlayerVolumeController.adjustVolume(context, -PlayerVolumeController.STEP)
             true
         }
         PlayerKeyAction.ToggleMute -> {
-            audioManager.adjustStreamVolume(
-                AudioManager.STREAM_MUSIC,
-                AudioManager.ADJUST_TOGGLE_MUTE,
-                AudioManager.FLAG_SHOW_UI,
-            )
+            PlayerVolumeController.toggleMute(context)
             true
         }
         PlayerKeyAction.ToggleTheaterMode -> {
