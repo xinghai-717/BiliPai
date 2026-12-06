@@ -4365,6 +4365,7 @@ private fun MusicVolumeSlider(
                     volume = it
                     com.android.purebilibili.core.player.PlayerVolumeController.setVolume(context, it)
                 },
+                onValueChangeFinished = {},
                 valueRange = 0f..1f,
                 wavy = false,
                 capsuleStyle = true,
