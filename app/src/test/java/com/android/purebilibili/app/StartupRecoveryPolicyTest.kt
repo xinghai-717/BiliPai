@@ -3,6 +3,7 @@ package com.android.purebilibili.app
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class StartupRecoveryPolicyTest {
@@ -56,5 +57,27 @@ class StartupRecoveryPolicyTest {
             latched = true,
             elapsed = STARTUP_RECOVERY_WINDOW_MS + 1,
         ).recover)
+    }
+
+    @Test
+    fun markerRoundTripPreservesFieldsAndRejectsCorruptPayloads() {
+        val marker = StartupRecoveryMarker(
+            buildKey = "645/release/abc123|extra",
+            attempts = 2,
+            pending = true,
+            recovery = false,
+            userLeft = true,
+            attemptAt = 1_700_000_000_000L,
+        )
+        val encoded = encodeStartupRecoveryMarker(marker).toString(Charsets.UTF_8)
+        assertEquals(marker, decodeStartupRecoveryMarker(encoded))
+        assertNull(decodeStartupRecoveryMarker(null))
+        assertNull(decodeStartupRecoveryMarker(""))
+        // 旧 v1 标记（无 userLeft 字段）在升级后直接丢弃，按首次启动处理。
+        assertNull(decodeStartupRecoveryMarker("v1|2|1|0|1700000000000|645/release/abc123"))
+        assertNull(decodeStartupRecoveryMarker("v3|1|1|0|0|100|build"))
+        assertNull(decodeStartupRecoveryMarker("v2|bad|1|0|0|100|build"))
+        assertNull(decodeStartupRecoveryMarker("v2|1|2|0|0|100|build"))
+        assertNull(decodeStartupRecoveryMarker("v2|1|1|0|0|100"))
     }
 }
