@@ -3,8 +3,8 @@ package com.android.purebilibili.feature.video.ui.gesture
 
 import android.app.Activity
 import android.content.Context
-import android.media.AudioManager
 import android.provider.Settings
+import com.android.purebilibili.core.player.PlayerVolumeController
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
@@ -68,9 +68,7 @@ enum class GestureMode {
  */
 @Stable
 class PlayerGestureState(
-    private val context: Context,
-    private val audioManager: AudioManager,
-    private val maxVolume: Int
+    private val context: Context
 ) {
     var gestureMode by mutableStateOf(GestureMode.None)
     var gestureValue by mutableFloatStateOf(0f)
@@ -98,7 +96,8 @@ class PlayerGestureState(
                 GestureMode.Brightness
             }
             offsetX > screenWidth * 0.7f -> {
-                gestureValue = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVolume
+                // 右侧上下滑动只改应用内音量，不再动系统媒体流。
+                gestureValue = PlayerVolumeController.preferredVolumeSync()
                 GestureMode.Volume
             }
             else -> {
@@ -132,11 +131,7 @@ class PlayerGestureState(
             }
             GestureMode.Volume -> {
                 gestureValue = (gestureValue - dragAmountY / screenHeight).coerceIn(0f, 1f)
-                audioManager.setStreamVolume(
-                    AudioManager.STREAM_MUSIC,
-                    (gestureValue * maxVolume).toInt(),
-                    0
-                )
+                PlayerVolumeController.setVolume(context, gestureValue)
                 return gestureValue
             }
             GestureMode.Seek -> {
@@ -185,11 +180,9 @@ class PlayerGestureState(
 @Composable
 fun rememberPlayerGestureState(): PlayerGestureState {
     val context = LocalContext.current
-    val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
-    val maxVolume = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }
-    
-    return remember(context, audioManager, maxVolume) {
-        PlayerGestureState(context, audioManager, maxVolume)
+
+    return remember(context) {
+        PlayerGestureState(context)
     }
 }
 

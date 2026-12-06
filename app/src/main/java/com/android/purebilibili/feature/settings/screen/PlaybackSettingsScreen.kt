@@ -233,6 +233,8 @@ fun PlaybackSettingsContent(
     val longPressSpeedHintHidden = playerConfiguration.longPressSpeedHintHidden
     val longPressSpeedHintScale = playerConfiguration.longPressSpeedHintScale
     val longPressSpeedHintAlpha = playerConfiguration.longPressSpeedHintAlpha
+    val preferredPlayerVolume by remember(context) { SettingsManager.getPreferredPlayerVolume(context) }
+        .collectAsStateWithLifecycle(initialValue = 1.0f)
     val videoCodecPreference = playbackPreferences.videoCodecPreference
     val videoSecondCodecPreference = playbackPreferences.videoSecondCodecPreference
     val playbackCdnPreferenceValue by remember(context) { SettingsManager.getPlaybackCdnPreference(context) }
@@ -669,6 +671,57 @@ SettingsItemAnchor("playback.video_second_codec_preference") {
                                 },
                                 valueRange = LONG_PRESS_SPEED_HINT_ALPHA_MIN..LONG_PRESS_SPEED_HINT_ALPHA_MAX,
                                 steps = hintAlphaSteps
+                            )
+                        }
+                        AppPreferenceDivider()
+                        // 应用内音量：只改播放器增益，与系统媒体音量互不影响。
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            var appVolume by remember(preferredPlayerVolume) {
+                                mutableFloatStateOf(preferredPlayerVolume)
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "播放音量（应用内）",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = AppContentColors.primaryText()
+                                    )
+                                    Text(
+                                        text = "只调软件自己的音量，不影响系统媒体音量",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = AppContentColors.secondaryText()
+                                    )
+                                }
+                                AppSurface(
+                                    shape = AppShapes.container(ContainerLevel.Pill),
+                                    color = MaterialTheme.colorScheme.primaryContainer
+                                ) {
+                                    Text(
+                                        text = "${(appVolume * 100f).roundToInt()}%",
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                            AppSlider(
+                                value = appVolume,
+                                onValueChange = { value ->
+                                    appVolume = value
+                                    com.android.purebilibili.core.player.PlayerVolumeController
+                                        .setVolume(context, value)
+                                },
+                                valueRange = 0f..1f,
+                                steps = 19
                             )
                         }
                         AppPreferenceDivider()

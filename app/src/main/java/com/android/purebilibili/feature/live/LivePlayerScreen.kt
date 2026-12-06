@@ -1975,6 +1975,8 @@ private fun LiveRoomScreen(
                 AppSlider(value = volume, onValueChange = {
                     volume = it
                     exoPlayer.volume = it
+                    // 与点播共用同一份应用内音量偏好，不动系统媒体音量。
+                    com.android.purebilibili.core.player.PlayerVolumeController.setVolume(context, it)
                 }, valueRange = 0f..1f)
             },
             confirmButton = { AppTextButton(onClick = { showVolumeDialog = false }) { AppText("完成") } },

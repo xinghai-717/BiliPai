@@ -1,7 +1,7 @@
 package com.android.purebilibili.feature.video.player
 
 import android.content.Context
-import android.media.AudioManager
+import com.android.purebilibili.core.player.PlayerVolumeController
 import androidx.compose.foundation.focusable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -208,21 +208,13 @@ internal fun Modifier.basicPlayerKeyboardShortcuts(
                     true
                 }
                 PlayerKeyAction.VolumeUp -> {
-                    val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                    audioManager?.adjustStreamVolume(
-                        AudioManager.STREAM_MUSIC,
-                        AudioManager.ADJUST_RAISE,
-                        AudioManager.FLAG_SHOW_UI,
-                    )
+                    val volume = PlayerVolumeController.adjustVolume(context, PlayerVolumeController.STEP)
+                    showAppVolumeToast(context, volume)
                     true
                 }
                 PlayerKeyAction.VolumeDown -> {
-                    val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                    audioManager?.adjustStreamVolume(
-                        AudioManager.STREAM_MUSIC,
-                        AudioManager.ADJUST_LOWER,
-                        AudioManager.FLAG_SHOW_UI,
-                    )
+                    val volume = PlayerVolumeController.adjustVolume(context, -PlayerVolumeController.STEP)
+                    showAppVolumeToast(context, volume)
                     true
                 }
                 PlayerKeyAction.ToggleMute -> {
@@ -230,7 +222,10 @@ internal fun Modifier.basicPlayerKeyboardShortcuts(
                         volumeBeforeMute = targetPlayer.volume
                         targetPlayer.volume = 0f
                     } else {
-                        targetPlayer.volume = volumeBeforeMute.coerceAtLeast(0.5f)
+                        // 恢复时回到应用内音量，避免把用户调低的音量顶回 100%
+                        targetPlayer.volume = PlayerVolumeController.preferredVolumeSync()
+                            .takeIf { it > 0f }
+                            ?: volumeBeforeMute.coerceAtLeast(0.5f)
                     }
                     true
                 }
@@ -247,4 +242,13 @@ internal fun Modifier.basicPlayerKeyboardShortcuts(
                 else -> false
             }
         }
+}
+
+/** 键盘调整应用内音量时的轻量提示，不弹系统音量条。 */
+private fun showAppVolumeToast(context: Context, volume: Float) {
+    android.widget.Toast.makeText(
+        context,
+        "应用音量 ${Math.round(volume * 100)}%",
+        android.widget.Toast.LENGTH_SHORT,
+    ).show()
 }
