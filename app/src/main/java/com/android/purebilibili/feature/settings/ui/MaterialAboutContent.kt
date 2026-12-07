@@ -121,6 +121,13 @@ internal fun MaterialAboutOverview(
                                     tapToCopyEnabled = false,
                                 )
                             }
+                            // fork 标签 "-bilipai.N" 之前的部分就是所基于的上游版本。
+                            AppText(
+                                text = "基于上游 BiliPai ${versionName.substringBefore("-bilipai")} 编译",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.onPrimary,
+                                tapToCopyEnabled = false,
+                            )
                         }
                     }
                 }

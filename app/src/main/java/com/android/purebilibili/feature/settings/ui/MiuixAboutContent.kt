@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import com.android.purebilibili.core.ui.components.appCombinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +29,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import com.android.purebilibili.core.ui.components.AppLazyRow as LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -68,6 +70,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.unit.sp
 import com.android.purebilibili.BuildConfig
 import com.android.purebilibili.R
@@ -303,6 +307,13 @@ internal fun MiuixAboutOverview(
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
                     }
+                    // fork 标签 "-bilipai.N" 之前的部分就是所基于的上游版本。
+                    AppText(
+                        text = "基于上游 BiliPai ${versionName.substringBefore("-bilipai")} 编译",
+                        tapToCopyEnabled = false,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
                 }
             }
         }
@@ -313,13 +324,22 @@ internal fun MiuixAboutOverview(
 /** 随机顺序在一次页面访问内保持稳定，避免重组时头像跳位。 */
 @Composable
 internal fun AboutDevelopersSection(modifier: Modifier = Modifier) {
-    val developer = AboutDevelopers.first { it.githubLogin == "jay3-yy" }
-    val otherLogins = rememberSaveable {
-        AboutDevelopers.filter { it.githubLogin != developer.githubLogin }
+    // 名单以本仓库的 contributions 为准；离线、限流或接口失败时回退到内置名单。
+    val remoteDevelopers by produceState<List<AboutDeveloper>?>(initialValue = null) {
+        value = withContext(Dispatchers.IO) { AboutContributorsSource.fetch() }
+    }
+    val allDevelopers = remoteDevelopers?.takeIf { it.isNotEmpty() } ?: AboutDevelopers
+    val primaryLogin = AboutContributorsSource.OWNER_LOGIN
+    val developer = remember(allDevelopers, primaryLogin) {
+        allDevelopers.firstOrNull { it.githubLogin.equals(primaryLogin, ignoreCase = true) }
+            ?: AboutDeveloper(name = primaryLogin, githubLogin = primaryLogin)
+    }
+    val otherLogins = rememberSaveable(allDevelopers) {
+        allDevelopers.filter { !it.githubLogin.equals(developer.githubLogin, ignoreCase = true) }
             .shuffled().map { it.githubLogin }
     }
-    val others = remember(otherLogins) {
-        otherLogins.map { login -> AboutDevelopers.first { it.githubLogin == login } }
+    val others = remember(otherLogins, allDevelopers) {
+        otherLogins.mapNotNull { login -> allDevelopers.firstOrNull { it.githubLogin == login } }
     }
     val honeycombDevelopers = remember(developer, others) { listOf(developer) + others }
     var displayMode by rememberSaveable { mutableStateOf(AboutDevelopersDisplayMode.HONEYCOMB) }
@@ -391,19 +411,43 @@ internal fun AboutDevelopersSection(modifier: Modifier = Modifier) {
                             modifier = Modifier
                                 .align(Alignment.CenterHorizontally)
                                 .clip(RoundedCornerShape(24.dp))
-                                .clickable(role = Role.Button, onClickLabel = "打开 jay3-yy 的 GitHub") {
+                                .clickable(role = Role.Button, onClickLabel = "打开 ${developer.githubLogin} 的 GitHub") {
                                     uriHandler.openUri(developer.profileUrl)
                                 }
                                 .padding(horizontal = 32.dp, vertical = 16.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Image(
-                                painter = painterResource(R.drawable.avatar_jay3_yy),
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.size(72.dp).clip(CircleShape),
-                            )
+                            when {
+                                developer.avatarUrl != null -> AsyncImage(
+                                    model = developer.avatarUrl,
+                                    contentDescription = "${developer.name} 头像",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(72.dp).clip(CircleShape),
+                                )
+
+                                developer.avatarResId != null -> Image(
+                                    painter = painterResource(developer.avatarResId),
+                                    contentDescription = "${developer.name} 头像",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(72.dp).clip(CircleShape),
+                                )
+
+                                else -> Box(
+                                    modifier = Modifier
+                                        .size(72.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    AppText(
+                                        text = developer.name.take(1).uppercase(),
+                                        style = MaterialTheme.typography.titleLarge,
+                                        tapToCopyEnabled = false,
+                                        color = AppContentColors.primaryText(),
+                                    )
+                                }
+                            }
                             AppText(
                                 text = developer.name,
                                 style = MaterialTheme.typography.titleLarge,

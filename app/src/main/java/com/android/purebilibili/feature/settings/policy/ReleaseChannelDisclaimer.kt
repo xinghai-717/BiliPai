@@ -15,7 +15,8 @@ import androidx.compose.ui.unit.dp
 import com.android.purebilibili.core.ui.AppAlertDialog
 import com.android.purebilibili.core.ui.components.AppTextButton
 
-const val OFFICIAL_GITHUB_URL = "https://github.com/jay3-yy/BiliPai/"
+/** 本 fork 的仓库主页；关于页、免责声明与新手上路统一从这里打开。 */
+const val OFFICIAL_GITHUB_URL = "https://github.com/xinghai-717/BiliPai/"
 /** 官方 Telegram 频道（公告 / 发布） */
 const val OFFICIAL_TELEGRAM_CHANNEL_URL = "https://t.me/bilipai666"
 /** 官方 Telegram 交流群（话题入口） */
