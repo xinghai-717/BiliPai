@@ -211,8 +211,12 @@ jobs:
 
           pushd "$DIST_DIR" >/dev/null
           sha256sum *.apk | tee checksums.txt
-          VERSION_NAME=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' "${{ github.workspace }}/app/build.gradle.kts" | head -n 1)
-          VERSION_CODE=$(sed -n 's/.*versionCode = \([0-9][0-9]*\).*/\1/p' "${{ github.workspace }}/app/build.gradle.kts" | head -n 1)
+          VERSION_NAME=$(grep -m1 -E '^[[:space:]]*versionName = ' "${{ github.workspace }}/app/build.gradle.kts" | grep -oE '"[^"]+"' | tail -n 1 | tr -d '"')
+          VERSION_CODE=$(grep -m1 -E '^[[:space:]]*versionCode = ' "${{ github.workspace }}/app/build.gradle.kts" | grep -oE '[0-9]+' | tail -n 1)
+          if [ -z "$VERSION_NAME" ] || [ -z "$VERSION_CODE" ]; then
+            echo "::error::无法从 app/build.gradle.kts 解析版本号 (name='$VERSION_NAME' code='$VERSION_CODE')"
+            exit 1
+          fi
           export VERSION_NAME VERSION_CODE
           python3 - <<'PY'
           import hashlib
