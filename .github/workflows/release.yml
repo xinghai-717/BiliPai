@@ -57,15 +57,31 @@ jobs:
           CODE="${{ inputs.version_code }}"
           TAG="${{ inputs.tag_name }}"
 
-          if [ -z "${NAME}" ]; then
-            NAME="$(grep -m1 -E '^[[:space:]]*versionName = ' app/build.gradle.kts | grep -oE '"[^"]+"' | tail -n 1 | tr -d '"')"
-          fi
-          if [ -z "${CODE}" ]; then
-            CODE="$(grep -m1 -E '^[[:space:]]*versionCode = ' app/build.gradle.kts | grep -oE '[0-9]+' | tail -n 1)"
-          fi
           if [ -z "${TAG}" ]; then
             TAG="${GITHUB_REF_NAME}"
           fi
+
+          # 仓库里的基线始终是上游版本；fork 版本由 tag 或 dispatch 输入决定。
+          BASE_NAME="$(grep -m1 -E '^[[:space:]]*versionName = ' app/build.gradle.kts | grep -oE '"[^"]+"' | tail -n 1 | tr -d '"')"
+          BASE_CODE="$(grep -m1 -E '^[[:space:]]*versionCode = ' app/build.gradle.kts | grep -oE '[0-9]+' | tail -n 1)"
+          BASE_NAME="${BASE_NAME%%-bilipai.*}"
+          if [ -n "${BASE_CODE}" ] && [ "${BASE_CODE}" -gt 9999 ]; then
+            BASE_CODE=$(( BASE_CODE / 100 ))
+          fi
+
+          # tag 形如 v0.12.2-bilipai.1：versionCode = 上游 build × 100 + N
+          if [[ "${TAG}" =~ ^v(.+)-bilipai\.([0-9]+)$ ]]; then
+            FORK_BASE="${BASH_REMATCH[1]}"
+            FORK_N="${BASH_REMATCH[2]}"
+            if [ "${FORK_BASE}" != "${BASE_NAME}" ]; then
+              echo "::warning::tag 基线 ${FORK_BASE} 与 build.gradle.kts 基线 ${BASE_NAME} 不一致，versionCode 仍按当前基线计算"
+            fi
+            if [ -z "${NAME}" ]; then NAME="${FORK_BASE}-bilipai.${FORK_N}"; fi
+            if [ -z "${CODE}" ]; then CODE=$(( BASE_CODE * 100 + 10#${FORK_N} )); fi
+          fi
+
+          if [ -z "${NAME}" ]; then NAME="${BASE_NAME}"; fi
+          if [ -z "${CODE}" ]; then CODE="${BASE_CODE}"; fi
 
           if [ -z "${NAME}" ] || [ -z "${CODE}" ]; then
             echo "::error::无法解析版本号 name='${NAME}' code='${CODE}'"
