@@ -144,49 +144,91 @@ jobs:
         if: steps.merge.outputs.changed == 'true'
         run: git push origin "HEAD:${TARGET_BRANCH}"
 
-  build:
-    name: Build merged branch
+  # 合并成功后：推导 fork 版本号 → 打 tag → 触发 Release 构建并发布。
+  # 版本规则：versionName = <上游版本>-bilipai.<N>，versionCode = 上游 build × 100 + N。
+  # N 取「同一上游版本已有的 -bilipai.* tag 数 + 1」，保证同版本内单调递增。
+  release:
+    name: Tag & trigger release
     needs: sync
     if: needs.sync.outputs.changed == 'true' || inputs.force_build == true
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    outputs:
+      version_name: ${{ steps.version.outputs.name }}
+      version_code: ${{ steps.version.outputs.code }}
+      tag_name: ${{ steps.version.outputs.tag }}
     steps:
       - name: Checkout target branch
         uses: actions/checkout@v4
         with:
           ref: ${{ env.TARGET_BRANCH }}
+          fetch-depth: 0
+          fetch-tags: true
 
-      - name: Set up Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '21'
+      - name: Compute fork version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE_NAME="$(grep -m1 'versionName = ' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')"
+          # 仓库里存的是上游基线；即使将来被改成 fork 版本，也剥掉后缀还原。
+          VERSION="${BASE_NAME%%-bilipai.*}"
+          UPSTREAM_BUILD="$(grep -m1 'versionCode = ' app/build.gradle.kts | sed -E 's/^[^0-9]*([0-9]+).*/\1/')"
+          # 防御：若基线已被写成 ×100 的 fork 码，先还原成上游 build。
+          if [ "${UPSTREAM_BUILD}" -gt 9999 ]; then
+            UPSTREAM_BUILD=$(( UPSTREAM_BUILD / 100 ))
+          fi
 
-      - name: Set up Gradle cache
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          cache-read-only: false
+          N=$(( $(git tag -l "v${VERSION}-bilipai.*" | wc -l) + 1 ))
+          while git rev-parse -q --verify "refs/tags/v${VERSION}-bilipai.${N}" >/dev/null; do
+            N=$(( N + 1 ))
+            if [ "${N}" -gt 99 ]; then
+              echo "::error::同一上游版本 ${VERSION} 的 fork 序号已超过 99，无法再分配 versionCode"
+              exit 1
+            fi
+          done
 
-      - name: Accept Android SDK licenses
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          NAME="${VERSION}-bilipai.${N}"
+          TAG="v${NAME}"
+          CODE=$(( UPSTREAM_BUILD * 100 + N ))
 
-      - name: Grant execute permission to gradlew
-        run: chmod +x gradlew
+          echo "name=${NAME}" >> "$GITHUB_OUTPUT"
+          echo "code=${CODE}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          {
+            echo "### 发布版本"
+            echo ""
+            echo "- versionName: \`${NAME}\`"
+            echo "- versionCode: \`${CODE}\`（上游 build ${UPSTREAM_BUILD} × 100 + ${N}）"
+            echo "- tag: \`${TAG}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Compile debug variant
+      - name: Create and push tag
         env:
-          # GitHub Packages（Miuix SNAPSHOT）解析需要 token 鉴权。
-          GITHUB_TOKEN: ${{ github.token }}
-          GITHUB_ACTOR: ${{ github.actor }}
-        run: ./gradlew :app:assembleDebug --max-workers=4 --stacktrace
+          NAME: ${{ steps.version.outputs.name }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config tag.gpgsign false
+          git tag -a "${TAG}" -m "BiliPai ${NAME}"
+          git push origin "refs/tags/${TAG}"
 
-      - name: Upload debug apk
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: BiliPai-debug-${{ github.run_number }}
-          path: app/build/outputs/apk/debug/*.apk
-          retention-days: 7
-          if-no-files-found: warn
+      - name: Trigger release workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ steps.version.outputs.name }}
+          CODE: ${{ steps.version.outputs.code }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          gh workflow run "Release" \
+            --ref "${TARGET_BRANCH}" \
+            -f publish=true \
+            -f version_name="${NAME}" \
+            -f version_code="${CODE}" \
+            -f tag_name="${TAG}"
 
   # 合并结果单独发一封邮件：无更新不发；跳过（被冲突 Issue 阻塞）不发，避免每 2 小时刷屏。
   notify-merge:
@@ -276,11 +318,11 @@ jobs:
           echo "::error::${{ steps.mail.outputs.state }}"
           exit 1
 
-  # 合并后有编译时，编译结果单独发一封邮件（编译被跳过不发）。
-  notify-build:
-    name: Mail build result
-    needs: [sync, build]
-    if: always() && (needs.build.result == 'success' || needs.build.result == 'failure')
+  # 合并成功并触发发布后单独发一封邮件；真正的构建/发布结果由 Release 流程自行发信。
+  notify-release:
+    name: Mail release trigger
+    needs: [sync, release]
+    if: always() && (needs.release.result == 'success' || needs.release.result == 'failure')
     runs-on: ubuntu-latest
     env:
       MAIL_SERVER: ${{ secrets.MAIL_SERVER }}
@@ -289,25 +331,30 @@ jobs:
       MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
       MAIL_TO: ${{ secrets.MAIL_TO }}
       UPSTREAM_LABEL: jay3-yy/BiliPai@${{ needs.sync.outputs.upstream_sha }}
+      VERSION_NAME: ${{ needs.release.outputs.version_name }}
+      VERSION_CODE: ${{ needs.release.outputs.version_code }}
+      TAG_NAME: ${{ needs.release.outputs.tag_name }}
     steps:
       - name: 生成邮件内容
         id: mail
         shell: bash
         run: |
           RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-          if [ "${{ needs.build.result }}" = "success" ]; then
-            STATE="✅ 合并后编译成功"
-            DETAIL="上游 ${UPSTREAM_LABEL} 合并后 assembleDebug 通过，debug APK 已作为构建产物上传。"
+          if [ "${{ needs.release.result }}" = "success" ]; then
+            STATE="✅ 上游合并完成，已触发发布"
+            DETAIL="上游 ${UPSTREAM_LABEL} 已合并进 ${TARGET_BRANCH}，并已创建 tag ${TAG_NAME}、触发 Release 构建发布（versionName ${VERSION_NAME}，versionCode ${VERSION_CODE}）。构建与发布结果由 Release 流程单独发信。"
           else
-            STATE="❌ 合并后编译失败"
-            DETAIL="上游 ${UPSTREAM_LABEL} 已成功合并，但 assembleDebug 编译失败，需要人工介入。"
+            STATE="❌ 上游合并成功但触发发布失败"
+            DETAIL="上游 ${UPSTREAM_LABEL} 已成功合并，但版本推导、打 tag 或触发 Release 失败，需要人工介入。"
           fi
           echo "state=${STATE}" >> "$GITHUB_OUTPUT"
           {
             echo "${DETAIL}"
             echo ""
             echo "目标分支：${TARGET_BRANCH}"
-            echo "产物名称：BiliPai-debug-${{ github.run_number }}"
+            echo "版本名：${VERSION_NAME}"
+            echo "版本号：${VERSION_CODE}"
+            echo "Tag：${TAG_NAME}"
             echo "运行记录：${RUN_URL}"
           } > body.txt
           echo "body<<EOF" >> "$GITHUB_OUTPUT"

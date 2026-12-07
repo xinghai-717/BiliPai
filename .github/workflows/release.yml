@@ -1,10 +1,31 @@
 name: Release
 
+# 发布正式 APK。
+#   1. push tag v* → 自动构建并发布（版本信息从 tag / gradle 基线推导）。
+#   2. workflow_dispatch → 由 upstream-sync 在合并成功后调用，显式传入版本号与 tag。
+# 版本规则：versionName = <上游版本>-bilipai.<N>，versionCode = 上游 build × 100 + N。
 on:
   push:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 构建成功后是否创建 GitHub Release
+        type: boolean
+        default: true
+      version_name:
+        description: 完整 versionName（留空则从 tag 或 app/build.gradle.kts 推导）
+        type: string
+        default: ''
+      version_code:
+        description: 完整 versionCode（留空则从 app/build.gradle.kts 推导）
+        type: string
+        default: ''
+      tag_name:
+        description: 发布使用的 tag（留空则使用当前 ref）
+        type: string
+        default: ''
 
 permissions:
   contents: write
@@ -17,9 +38,43 @@ jobs:
   release:
     name: Build signed release & publish
     runs-on: ubuntu-latest
+    outputs:
+      version_name: ${{ steps.version.outputs.name }}
+      version_code: ${{ steps.version.outputs.code }}
+      tag_name: ${{ steps.version.outputs.tag }}
     steps:
       - name: ⬇️ Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag_name != '' && inputs.tag_name || github.ref }}
+          fetch-depth: 0
+
+      - name: Resolve version
+        id: version
+        shell: bash
+        run: |
+          NAME="${{ inputs.version_name }}"
+          CODE="${{ inputs.version_code }}"
+          TAG="${{ inputs.tag_name }}"
+
+          if [ -z "${NAME}" ]; then
+            NAME="$(grep -m1 'versionName = ' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')"
+          fi
+          if [ -z "${CODE}" ]; then
+            CODE="$(grep -m1 'versionCode = ' app/build.gradle.kts | sed -E 's/^[^0-9]*([0-9]+).*/\1/')"
+          fi
+          if [ -z "${TAG}" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          fi
+
+          if [ -z "${NAME}" ] || [ -z "${CODE}" ]; then
+            echo "::error::无法解析版本号 name='${NAME}' code='${CODE}'"
+            exit 1
+          fi
+          echo "name=${NAME}" >> "$GITHUB_OUTPUT"
+          echo "code=${CODE}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "版本：${NAME} (${CODE})，tag=${TAG}"
 
       - name: Set up Java 21
         uses: actions/setup-java@v4
@@ -54,7 +109,9 @@ jobs:
           GRADLE_OPTS: "-Xmx6g -Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g"
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleRelease --no-daemon --stacktrace -Pbilipai.minify=false
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace -Pbilipai.minify=false \
+            -Pbilipai.versionName="${{ steps.version.outputs.name }}" \
+            -Pbilipai.versionCode="${{ steps.version.outputs.code }}"
 
       - name: Verify APK signature
         run: |
@@ -71,13 +128,71 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BiliPai-release
+          name: BiliPai-release-${{ steps.version.outputs.name }}
           path: out/*.apk
           retention-days: 30
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish == true
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: ${{ steps.version.outputs.name }}
           files: out/*.apk
           generate_release_notes: true
+          make_latest: true
+
+  notify:
+    name: Mail release result
+    needs: release
+    if: always()
+    runs-on: ubuntu-latest
+    env:
+      MAIL_SERVER: ${{ secrets.MAIL_SERVER }}
+      MAIL_PORT: ${{ secrets.MAIL_PORT }}
+      MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
+      MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
+      MAIL_TO: ${{ secrets.MAIL_TO }}
+      RESULT: ${{ needs.release.result }}
+      VERSION_NAME: ${{ needs.release.outputs.version_name }}
+      VERSION_CODE: ${{ needs.release.outputs.version_code }}
+      TAG_NAME: ${{ needs.release.outputs.tag_name }}
+    steps:
+      - name: 生成邮件内容
+        id: mail
+        shell: bash
+        run: |
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          if [ "${RESULT}" = "success" ]; then
+            STATE="✅ 版本发布成功"
+            DETAIL="v${VERSION_NAME}（versionCode ${VERSION_CODE}）已构建并发布为 GitHub Release。"
+          else
+            STATE="❌ 版本发布失败"
+            DETAIL="v${VERSION_NAME}（versionCode ${VERSION_CODE}）构建或发布失败，需要人工介入。"
+          fi
+          echo "state=${STATE}" >> "$GITHUB_OUTPUT"
+          {
+            echo "${DETAIL}"
+            echo ""
+            echo "版本名：${VERSION_NAME}"
+            echo "版本号：${VERSION_CODE}"
+            echo "Tag：${TAG_NAME}"
+            echo "运行记录：${RUN_URL}"
+          } > body.txt
+          echo "body<<EOF" >> "$GITHUB_OUTPUT"
+          cat body.txt >> "$GITHUB_OUTPUT"
+          echo "EOF" >> "$GITHUB_OUTPUT"
+
+      - name: Send mail
+        if: env.MAIL_USERNAME != '' && env.MAIL_PASSWORD != ''
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: ${{ secrets.MAIL_SERVER }}
+          server_port: ${{ secrets.MAIL_PORT }}
+          secure: ${{ secrets.MAIL_PORT == '465' }}
+          username: ${{ secrets.MAIL_USERNAME }}
+          password: ${{ secrets.MAIL_PASSWORD }}
+          subject: "[BiliPai] ${{ steps.mail.outputs.state }}"
+          to: ${{ secrets.MAIL_TO }}
+          from: BiliPai Release <${{ secrets.MAIL_USERNAME }}>
+          body: ${{ steps.mail.outputs.body }}

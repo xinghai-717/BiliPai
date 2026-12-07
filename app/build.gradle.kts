@@ -138,6 +138,11 @@ val buildReleaseTag = providers.gradleProperty("bili.build.releaseTag")
     .orElse("")
     .get()
 
+// 版本号可由 CI 注入。规则：versionCode = 上游 build × 100 + fork 序号，
+// versionName = <上游版本>-bilipai.<fork 序号>。本地不传参时沿用下面的基线值。
+val bilipaiVersionCodeOverride = providers.gradleProperty("bilipai.versionCode").orNull?.toIntOrNull()
+val bilipaiVersionNameOverride = providers.gradleProperty("bilipai.versionName").orNull?.takeIf { it.isNotBlank() }
+
 android {
     namespace = "com.android.purebilibili"
     androidResources {
@@ -157,8 +162,8 @@ android {
         targetSdk = 37
         // 版本名按发行计划确定；versionCode 每次发布单调 +1
         // 规范：docs/wiki/VERSIONING.md · 更新日志：CHANGELOG.md
-        versionCode = 647
-        versionName = "0.12.2"
+        versionCode = bilipaiVersionCodeOverride ?: 647
+        versionName = bilipaiVersionNameOverride ?: "0.12.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
