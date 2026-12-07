@@ -1,0 +1,98 @@
+name: Manual Merge Tree
+
+# 一次性工具：在云端做真实三方合并，只输出合并后的 tree sha，不推送。
+# 由本机用 GPG 签名构造合并提交后再更新 ref，保证合并提交也是 Verified。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: manual-merge-tree
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    name: Prepare merge tree
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout target branch
+        uses: actions/checkout@v4
+        with:
+          ref: feature/home-feed-app-source
+          fetch-depth: 0
+
+      - name: Fetch upstream and merge
+        shell: bash
+        run: |
+          set -o pipefail
+          git config user.name "xinghai-717"
+          git config user.email "3010662954@qq.com"
+          git config commit.gpgsign false
+          git remote add upstream "https://github.com/jay3-yy/BiliPai.git"
+          git fetch --no-tags upstream main
+          UPSTREAM_SHA="$(git rev-parse upstream/main)"
+          BASE_SHA="$(git rev-parse HEAD)"
+          echo "UPSTREAM_SHA=${UPSTREAM_SHA}"
+          echo "BASE_SHA=${BASE_SHA}"
+
+          GRADLE_UP="app/build.gradle.kts"
+          MAIN_ACTIVITY="app/src/main/java/com/android/purebilibili/MainActivity.kt"
+
+          if git merge --no-edit --no-gpg-sign "upstream/main"; then
+            echo "MERGE=clean"
+          else
+            CONFLICTS="$(git diff --name-only --diff-filter=U | tr '\n' ' ')"
+            echo "CONFLICTS=${CONFLICTS}"
+            case "${CONFLICTS}" in
+              "${GRADLE_UP} "|"${GRADLE_UP} ${MAIN_ACTIVITY} ")
+                git checkout --ours -- "${GRADLE_UP}"
+                if [ "${CONFLICTS}" = "${GRADLE_UP} ${MAIN_ACTIVITY} " ]; then
+                  # MainActivity 以最新的上游版本为准，本地两处「用户离开」标记由脚本补回
+                  git checkout --theirs -- "${MAIN_ACTIVITY}"
+                fi
+                echo "MERGE=resolved"
+                ;;
+              *)
+                git merge --abort || true
+                echo "::error::unexpected conflicts: ${CONFLICTS}"
+                exit 1
+                ;;
+            esac
+          fi
+
+          # 版本号始终对齐上游(不硬编码,跟随上游发版)。此处关闭 pipefail，
+          # 否则 grep -m1 提前关管道会让整步 SIGPIPE 失败。
+          set +o pipefail
+          UP_FILE="$(git show upstream/main:app/build.gradle.kts)"
+          UP_CODE="$(printf '%s\n' "$UP_FILE" | grep -m1 -oE 'versionCode = [0-9]+' | grep -oE '[0-9]+')" || true
+          UP_NAME="$(printf '%s\n' "$UP_FILE" | grep -m1 -oE 'versionName = "[^"]+"' | sed -e 's/versionName = //' -e 's/^"//' -e 's/"$//')" || true
+          set -o pipefail
+          echo "UPSTREAM_VERSION=${UP_CODE}/${UP_NAME}"
+          if [ -z "${UP_CODE}" ] || [ -z "${UP_NAME}" ]; then
+            echo "::error::cannot read upstream version"
+            exit 1
+          fi
+          sed -i -E "s/versionCode = [0-9]+/versionCode = ${UP_CODE}/; s/versionName = \"[^\"]+\"/versionName = \"${UP_NAME}\"/" app/build.gradle.kts
+          grep -nE 'versionCode = [0-9]+|versionName = "' app/build.gradle.kts || true
+
+          # 幂等补回本地 startup-recovery 修复（上游改动 MainActivity 时会冲突）
+          git show origin/main:scripts/resolve_merge_conflicts.py > "${RUNNER_TEMP}/resolve_merge_conflicts.py"
+          python3 "${RUNNER_TEMP}/resolve_merge_conflicts.py"
+
+          git add -A
+          echo "--- unmerged files (should be empty) ---"
+          git diff --name-only --diff-filter=U
+
+          TREE_SHA="$(git write-tree)"
+          echo "TREE_SHA=${TREE_SHA}"
+          echo "BASE_SHA_FINAL=$(git rev-parse HEAD)"
+
+          # tree 对象必须先推进仓库，本机造的签名提交才能引用它：先提交并推到临时分支。
+          git commit --no-gpg-sign -m "tmp: merged tree for signing"
+          MERGE_COMMIT="$(git rev-parse HEAD)"
+          echo "MERGE_COMMIT=${MERGE_COMMIT}"
+          git push --force origin "HEAD:refs/heads/tmp-merge-tree"
+          echo "--- changed files ---"
+          git diff --stat "${BASE_SHA}" | tail -n 30

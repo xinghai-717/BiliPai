@@ -4398,31 +4398,12 @@ private fun MusicVolumeSlider(
     modifier: Modifier = Modifier
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val audioManager = remember {
-        context.getSystemService(android.content.Context.AUDIO_SERVICE)
-            as? android.media.AudioManager
-    }
-    val maxVolume = remember(audioManager) {
-        audioManager?.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 15
-    }
-    fun readVolume(): Float = audioManager
-        ?.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
-        ?.toFloat()?.div(maxVolume) ?: 0f
 
-    var volume by remember(audioManager) { mutableFloatStateOf(readVolume()) }
-
-    DisposableEffect(audioManager) {
-        val observer = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
-            override fun onChange(selfChange: Boolean) {
-                volume = readVolume()
-            }
-        }
-        context.contentResolver.registerContentObserver(
-            android.provider.Settings.System.CONTENT_URI,
-            true,
-            observer
+    // 应用内音量：与系统媒体流解耦，改动写入统一偏好。
+    var volume by remember {
+        mutableFloatStateOf(
+            com.android.purebilibili.core.player.PlayerVolumeController.preferredVolumeSync()
         )
-        onDispose { context.contentResolver.unregisterContentObserver(observer) }
     }
 
     val inactiveTrackColor = lerp(
@@ -4452,21 +4433,18 @@ private fun MusicVolumeSlider(
         ) {
             MusicWavySlider(
                 value = volume,
-                onValueChange = { volume = it },
-                onValueChangeFinished = {
-                    audioManager?.setStreamVolume(
-                        android.media.AudioManager.STREAM_MUSIC,
-                        (volume * maxVolume).roundToInt(),
-                        0
-                    )
+                onValueChange = {
+                    volume = it
+                    com.android.purebilibili.core.player.PlayerVolumeController.setVolume(context, it)
                 },
+                onValueChangeFinished = {},
                 valueRange = 0f..1f,
                 wavy = false,
                 capsuleStyle = true,
                 activeColor = MusicContentColor.copy(alpha = 0.82f),
                 inactiveColor = inactiveTrackColor,
                 thumbColor = MusicAccentColor,
-                hapticStep = 1f / maxVolume.toFloat(),
+                hapticStep = 0.05f,
                 modifier = Modifier.height(40.dp)
             )
         }

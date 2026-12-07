@@ -377,7 +377,7 @@ fun OfflineVideoPlayerScreen(
     var startPosition by remember { mutableLongStateOf(0L) }
     var totalDragDistanceX by remember { mutableFloatStateOf(0f) }
     var totalDragDistanceY by remember { mutableFloatStateOf(0f) }
-    var startVolume by remember { mutableIntStateOf(0) }
+    var startVolume by remember { mutableFloatStateOf(1f) }
     var startBrightness by remember { mutableFloatStateOf(0.5f) }
 
     // 双击跳转反馈
@@ -1296,7 +1296,7 @@ fun OfflineVideoPlayerScreen(
                             totalDragDistanceY = 0f
                             totalDragDistanceX = 0f
 
-                            startVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                            startVolume = com.android.purebilibili.core.player.PlayerVolumeController.preferredVolumeSync()
                             startPosition = player.currentPosition
                             seekTargetTime = startPosition
 
@@ -1365,7 +1365,7 @@ fun OfflineVideoPlayerScreen(
                                         when (gestureMode) {
                                             VideoGestureMode.None -> isGestureVisible = false
                                             VideoGestureMode.Brightness -> gesturePercent = startBrightness
-                                            VideoGestureMode.Volume -> gesturePercent = startVolume.toFloat() / maxVolume
+                                            VideoGestureMode.Volume -> gesturePercent = startVolume
                                             else -> Unit
                                         }
                                     }
@@ -1413,10 +1413,9 @@ fun OfflineVideoPlayerScreen(
                                         totalDragDistanceY -= dragAmount.y
                                         val deltaPercent = totalDragDistanceY / size.height *
                                             playerInteractionSettings.gestureSensitivity
-                                        val newVolPercent = (startVolume.toFloat() / maxVolume + deltaPercent)
-                                            .coerceIn(0f, 1f)
-                                        val targetVol = (newVolPercent * maxVolume).toInt()
-                                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
+                                        val newVolPercent = (startVolume + deltaPercent).coerceIn(0f, 1f)
+                                        com.android.purebilibili.core.player.PlayerVolumeController
+                                            .setVolume(context, newVolPercent)
                                         gesturePercent = newVolPercent
                                     }
                                     VideoGestureMode.SwipeToFullscreen -> {

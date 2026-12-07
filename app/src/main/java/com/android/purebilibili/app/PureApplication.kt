@@ -270,6 +270,8 @@ class PureApplication : Application(), SingletonImageLoader.Factory, ComponentCa
     )
     override fun onCreate() {
         instance = this
+        // 预热应用内音量（与系统音量解耦），保证播放器接管/手势读取时立即拿到用户偏好。
+        com.android.purebilibili.core.player.PlayerVolumeController.prime(this)
         // 让 core-data 等下层模块的日志也进同一份日志文件（它们不能反向依赖 Logger）。
         com.android.purebilibili.core.util.CoreLogger.sink = { tag, message ->
             com.android.purebilibili.core.util.Logger.d(tag, message)

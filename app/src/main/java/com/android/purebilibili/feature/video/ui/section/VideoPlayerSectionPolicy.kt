@@ -353,6 +353,17 @@ fun resolveSystemStreamVolumeFromGesture(
     return (startVolumeStep + deltaStep).coerceIn(0, maxVolumeStep)
 }
 
+/** 应用内音量（0f..1f）的手势换算：上滑增大、下滑减小，不触碰系统媒体流。 */
+fun resolveAppVolumeFromGesture(
+    startVolume: Float,
+    totalDragDistanceY: Float,
+    screenHeightPx: Float,
+    gestureSensitivity: Float
+): Float {
+    if (screenHeightPx <= 0f) return startVolume.coerceIn(0f, 1f)
+    val delta = -totalDragDistanceY / screenHeightPx * gestureSensitivity
+    return (startVolume + delta).coerceIn(0f, 1f)
+}
 internal fun shouldTriggerPinchExitFullscreen(
     isFullscreen: Boolean,
     isScreenLocked: Boolean,

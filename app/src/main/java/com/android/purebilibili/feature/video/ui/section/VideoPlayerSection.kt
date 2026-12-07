@@ -198,6 +198,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import com.android.purebilibili.core.player.PlayerVolumeController
 import com.android.purebilibili.core.player.rememberPlaybackWindowMinimumLifecycle
 import com.android.purebilibili.core.ui.LocalVisualWorkAllowed
 import coil3.compose.AsyncImage
@@ -1812,7 +1813,7 @@ private fun VideoPlayerSectionContent(
 
 
     // 记录手势开始时的初始值
-    var startVolumeStep by remember { mutableIntStateOf(0) }
+    var startVolumeValue by remember { mutableFloatStateOf(1f) }
     var startBrightness by remember { mutableFloatStateOf(0f) }
 
     // 记录累计拖动距离
@@ -2678,7 +2679,7 @@ private fun VideoPlayerSectionContent(
                             totalDragDistanceY = 0f
                             totalDragDistanceX = 0f
 
-                            startVolumeStep = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                            startVolumeValue = PlayerVolumeController.preferredVolumeSync()
                             startPosition = resolveGestureSeekStartPositionMs(
                                 seekSession = sharedSeekSession,
                                 playbackPositionMs = playerState.player.currentPosition
@@ -2905,12 +2906,7 @@ private fun VideoPlayerSectionContent(
                                             )
                                         }
                                         VideoGestureMode.Volume -> {
-                                            val maxVolumeStep = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                                            gesturePercent = if (maxVolumeStep > 0) {
-                                                startVolumeStep.toFloat() / maxVolumeStep.toFloat()
-                                            } else {
-                                                0f
-                                            }
+                                            gesturePercent = startVolumeValue.coerceIn(0f, 1f)
                                             gestureIcon = resolveGestureLevelIcon(
                                                 style = gestureLevelOverlayStyle,
                                                 kind = com.android.purebilibili.feature.video.ui.gesture.GestureLevelKind.Volume,
@@ -3024,24 +3020,14 @@ private fun VideoPlayerSectionContent(
                                     )
                                 }
                                 VideoGestureMode.Volume -> {
-                                    val maxVolumeStep = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                                    val newVolumeStep = resolveSystemStreamVolumeFromGesture(
-                                        startVolumeStep = startVolumeStep,
-                                        maxVolumeStep = maxVolumeStep,
+                                    val newVolume = resolveAppVolumeFromGesture(
+                                        startVolume = startVolumeValue,
                                         totalDragDistanceY = totalDragDistanceY,
                                         screenHeightPx = context.resources.displayMetrics.heightPixels.toFloat(),
                                         gestureSensitivity = gestureSensitivity
                                     )
-                                    audioManager.setStreamVolume(
-                                        AudioManager.STREAM_MUSIC,
-                                        newVolumeStep,
-                                        0
-                                    )
-                                    gesturePercent = if (maxVolumeStep > 0) {
-                                        newVolumeStep.toFloat() / maxVolumeStep.toFloat()
-                                    } else {
-                                        0f
-                                    }
+                                    PlayerVolumeController.setVolume(context, newVolume)
+                                    gesturePercent = newVolume
                                     gestureIcon = resolveGestureLevelIcon(
                                         style = gestureLevelOverlayStyle,
                                         kind = com.android.purebilibili.feature.video.ui.gesture.GestureLevelKind.Volume,
@@ -5011,9 +4997,8 @@ private fun VideoPlayerSectionContent(
                 )
             }
         }
-        val subtitleAutoModeMuted = runCatching {
-            audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) <= 0
-        }.getOrDefault(false) || playerState.player.volume <= 0f
+        val subtitleAutoModeMuted = PlayerVolumeController.isMuted() ||
+            playerState.player.volume <= 0f
         val subtitleToggleKey = remember(uiState, bvid, subtitleAutoPreference) {
             val success = uiState as? VideoPlaybackUiState.Success
             if (success == null) {

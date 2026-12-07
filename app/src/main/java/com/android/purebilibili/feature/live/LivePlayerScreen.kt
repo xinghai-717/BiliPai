@@ -1784,21 +1784,19 @@ private fun LiveRoomScreen(
                         true
                     }
                     PlayerKeyAction.VolumeUp, PlayerKeyAction.VolumeDown -> {
-                        val direction = if (action == PlayerKeyAction.VolumeUp) {
-                            android.media.AudioManager.ADJUST_RAISE
+                        val delta = if (action == PlayerKeyAction.VolumeUp) {
+                            com.android.purebilibili.core.player.PlayerVolumeController.STEP
                         } else {
-                            android.media.AudioManager.ADJUST_LOWER
+                            -com.android.purebilibili.core.player.PlayerVolumeController.STEP
                         }
-                        (context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager)
-                            ?.adjustStreamVolume(
-                                android.media.AudioManager.STREAM_MUSIC,
-                                direction,
-                                android.media.AudioManager.FLAG_SHOW_UI,
-                            )
+                        val volume = com.android.purebilibili.core.player.PlayerVolumeController
+                            .adjustVolume(context, delta)
+                        exoPlayer.volume = volume
                         true
                     }
                     PlayerKeyAction.ToggleMute -> {
-                        exoPlayer.volume = if (exoPlayer.volume > 0f) 0f else 1f
+                        exoPlayer.volume = com.android.purebilibili.core.player.PlayerVolumeController
+                            .toggleMute(context)
                         true
                     }
                     PlayerKeyAction.ToggleFullscreen -> {
@@ -1976,6 +1974,8 @@ private fun LiveRoomScreen(
                 AppSlider(value = volume, onValueChange = {
                     volume = it
                     exoPlayer.volume = it
+                    // 与点播共用同一份应用内音量偏好，不动系统媒体音量。
+                    com.android.purebilibili.core.player.PlayerVolumeController.setVolume(context, it)
                 }, valueRange = 0f..1f)
             },
             confirmButton = { AppTextButton(onClick = { showVolumeDialog = false }) { AppText("完成") } },

@@ -430,10 +430,10 @@ fun LivePlayerControls(
                                             }
                                         }
                                         LiveGestureZone.Volume -> {
-                                            // 右侧：音量
-                                            val currentVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                                            maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                                            volumeAccumulator = currentVol.toFloat()
+                                            // 右侧：应用内音量（与系统媒体流解耦）
+                                            volumeAccumulator =
+                                                com.android.purebilibili.core.player.PlayerVolumeController
+                                                    .preferredVolumeSync()
                                         }
                                         else -> {}
                                     }
@@ -468,28 +468,16 @@ fun LivePlayerControls(
                                             gesturePercent = targetBrightness
                                         }
                                         LiveGestureZone.Volume -> {
-                                            // 调节音量 (maxVolume 比如 15)
-                                            if (maxVolume > 0) {
-                                                // 音量需要映射到 0~maxVolume
-                                                val targetVolFloat = (volumeAccumulator + delta * maxVolume * 1.2f).coerceIn(0f, maxVolume.toFloat())
-                                                volumeAccumulator = targetVolFloat
+                                            // 调节应用内音量（0f..1f），不触碰系统音量
+                                            val targetVolume = (volumeAccumulator + delta * 1.2f)
+                                                .coerceIn(0f, 1f)
+                                            volumeAccumulator = targetVolume
 
-                                                val newVolInt = targetVolFloat.toInt()
-                                                val currentVolInt = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                            com.android.purebilibili.core.player.PlayerVolumeController
+                                                .setVolume(context, targetVolume)
 
-                                                if (newVolInt != currentVolInt) {
-                                                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, newVolInt, 0)
-                                                    // 注意：不要在这里重置 volumeAccumulator，否则会丢失小数部分导致卡顿
-                                                }
-
-                                                val volumePercent = if (maxVolume > 0) {
-                                                    newVolInt.toFloat() / maxVolume.toFloat()
-                                                } else {
-                                                    0f
-                                                }
-                                                gestureKind = GestureLevelKind.Volume
-                                                gesturePercent = volumePercent
-                                            }
+                                            gestureKind = GestureLevelKind.Volume
+                                            gesturePercent = targetVolume
                                         }
                                         LiveGestureZone.FullscreenToggle -> {
                                             centerDragAccumulator += dragAmount
