@@ -49,7 +49,7 @@ class AppBuildVerificationPolicyTest {
         assertEquals("已验证", resolveAppBuildVerificationLabel(state.status))
         assertEquals(true, state.hasAttestation)
         assertTrue(state.summary.contains("SHA-256"))
-        assertTrue(state.summary.contains("Release 已锁定"))
+        assertTrue(state.summary.contains("发布已锁定"))
     }
 
     @Test
@@ -191,7 +191,7 @@ class AppBuildVerificationPolicyTest {
         assertEquals(AppBuildVerificationStatus.LIKELY_VERIFIED, state.status)
         assertEquals("v7.4.0", state.releaseTag)
         assertTrue(state.summary.contains("SHA-256"))
-        assertTrue(state.summary.contains("还可被修改"))
+        assertTrue(state.summary.contains("仍可修改"))
     }
 
     @Test
@@ -220,7 +220,7 @@ class AppBuildVerificationPolicyTest {
             hasAttestation = true
         )
 
-        assertEquals("SHA-256 与 GitHub Release 一致；发布已锁定，并有 provenance。", subtitle)
+        assertEquals("SHA-256与GitHub Release一致；发布已锁定，并有provenance。", subtitle)
     }
 
     @Test
