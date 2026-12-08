@@ -3,7 +3,9 @@ name: Release
 # 发布正式 APK。
 #   1. push tag v* → Build 会用同一个 tag 先出一份签好名的 release APK，
 #      这里直接复用那份产物发布，不再重复编译；找不到匹配产物时才回退到本流水线编译。
-#   2. workflow_dispatch → 由 upstream-sync 在合并成功后调用，显式传入版本号与 tag。
+#   2. workflow_dispatch → 由 upstream-sync 在合并成功后调用，显式传入版本号与 tag；
+#      也可以填 build_run_id 指定复用某次 Build 的 APK（配合 Build 的 release 构建，
+#      发布只编译一遍）。
 # 版本规则：versionName = <上游版本>-bilipai.<N>，versionCode = 上游 build × 100 + N。
 on:
   push:
@@ -24,7 +26,11 @@ on:
         type: string
         default: ''
       tag_name:
-        description: 发布使用的 tag（留空则使用当前 ref）
+        description: 发布使用的 tag（留空则使用当前 ref；无 tag 时自动分配下一个 -bilipai.N）
+        type: string
+        default: ''
+      build_run_id:
+        description: 复用指定 Build 运行的 APK（填 Actions 里 Build 的 run 编号，留空则本流水线编译）
         type: string
         default: ''
 
@@ -66,48 +72,72 @@ jobs:
 
       - name: Reuse Build artifact
         id: reuse
-        # 只有本地推送 tag 时 Build 才会同 tag 起跑；由 upstream-sync dispatch 的发布没有
-        # 对应的 Build 产物，直接走本流水线编译。
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        # 推 tag 时 Build 会同 tag 起跑，自动等它的产物；手动 dispatch 时可以用
+        # build_run_id 指定复用哪一次 Build 的 APK。
+        if: github.event_name == 'push' || inputs.build_run_id != ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           TARGET_SHA: ${{ github.sha }}
           TARGET_NAME: ${{ steps.version.outputs.name }}
           TARGET_CODE: ${{ steps.version.outputs.code }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
         run: |
           echo "hit=false" >> "$GITHUB_OUTPUT"
 
-          # 同一次发布不编译两遍：等同一提交的 Build 把签好名的 release APK 传上来，直接复用。
-          # tag 推送时 Build 与 Release 同时起跑，所以先给 Build 一点注册时间（3 次查询 ≈ 3 分钟）。
-          PICK=""
-          MISSES=0
-          for attempt in $(seq 1 40); do
-            RUNS=$(gh run list --workflow=Build --commit "$TARGET_SHA" --limit 10 \
-              --json databaseId,status,conclusion,createdAt 2>/dev/null || echo '[]')
-            PICK=$(echo "$RUNS" | jq -r '[.[] | select(.status=="completed" and .conclusion=="success")] | sort_by(.createdAt) | reverse | .[0].databaseId // empty')
-            PENDING=$(echo "$RUNS" | jq -r '[.[] | select(.status!="completed")] | length')
-            if [ -n "$PICK" ]; then break; fi
-            if [ "$PENDING" = "0" ]; then
-              MISSES=$(( MISSES + 1 ))
-              if [ "$MISSES" -ge 3 ]; then
-                echo "同一提交没有 Build 运行，回退到本流水线编译"
-                exit 0
-              fi
-            else
-              MISSES=0
-            fi
-            echo "等待 Build 产出 APK（第 ${attempt} 次）"
-            sleep 45
-          done
+          # 指定了 run 编号时要求严格匹配：复用失败就直接失败，绝不悄悄改成重新编译，
+          # 免得点了复用却发布了另一份包。
+          EXPLICIT=0
+          if [ -n "${BUILD_RUN_ID}" ]; then EXPLICIT=1; fi
 
-          if [ -z "$PICK" ]; then
-            echo "等待 Build 超时，回退到本流水线编译"
-            exit 0
+          PICK=""
+          if [ "${EXPLICIT}" = "1" ]; then
+            PICK="${BUILD_RUN_ID}"
+            PICK_SHA=$(gh api "repos/${{ github.repository }}/actions/runs/${PICK}" --jq '.head_sha' 2>/dev/null || true)
+            if [ -z "${PICK_SHA}" ]; then
+              echo "::error::找不到 Build 运行 ${PICK}，请确认 run 编号"
+              exit 1
+            fi
+            if [ "${PICK_SHA}" != "${TARGET_SHA}" ]; then
+              echo "::error::指定的 Build 运行属于提交 ${PICK_SHA:0:9}，与本次发布的 ${TARGET_SHA:0:9} 不一致；请用该提交触发 Release，或换一个 run"
+              exit 1
+            fi
+            echo "复用指定的 Build run ${PICK}"
+          else
+            # 同一次发布不编译两遍：等同一提交的 Build 把签好名的 release APK 传上来，直接复用。
+            # tag 推送时 Build 与 Release 同时起跑，所以先给 Build 一点注册时间（3 次查询 ≈ 3 分钟）。
+            MISSES=0
+            for attempt in $(seq 1 40); do
+              RUNS=$(gh run list --workflow=Build --commit "$TARGET_SHA" --limit 10 \
+                --json databaseId,status,conclusion,createdAt 2>/dev/null || echo '[]')
+              PICK=$(echo "$RUNS" | jq -r '[.[] | select(.status=="completed" and .conclusion=="success")] | sort_by(.createdAt) | reverse | .[0].databaseId // empty')
+              PENDING=$(echo "$RUNS" | jq -r '[.[] | select(.status!="completed")] | length')
+              if [ -n "$PICK" ]; then break; fi
+              if [ "$PENDING" = "0" ]; then
+                MISSES=$(( MISSES + 1 ))
+                if [ "$MISSES" -ge 3 ]; then
+                  echo "同一提交没有 Build 运行，回退到本流水线编译"
+                  exit 0
+                fi
+              else
+                MISSES=0
+              fi
+              echo "等待 Build 产出 APK（第 ${attempt} 次）"
+              sleep 45
+            done
+
+            if [ -z "$PICK" ]; then
+              echo "等待 Build 超时，回退到本流水线编译"
+              exit 0
+            fi
           fi
 
           rm -rf reuse && mkdir -p reuse
           if ! gh run download "$PICK" -n BiliPai -D reuse; then
+            if [ "${EXPLICIT}" = "1" ]; then
+              echo "::error::下载 Build run ${PICK} 的产物失败（可能已过期，产物保留 7 天）"
+              exit 1
+            fi
             echo "::warning::下载 Build 产物失败，回退到本流水线编译"
             exit 0
           fi
@@ -115,17 +145,23 @@ jobs:
           APK=$(find reuse -maxdepth 2 -name '*.apk' | head -n 1)
           META=$(find reuse -maxdepth 2 -name 'build-metadata.json' | head -n 1)
           if [ -z "$APK" ] || [ -z "$META" ]; then
+            if [ "${EXPLICIT}" = "1" ]; then
+              echo "::error::Build run ${PICK} 的产物里没有 APK 或 build-metadata.json"
+              exit 1
+            fi
             echo "::warning::Build 产物里没有 APK 或 build-metadata.json，回退到本流水线编译"
             exit 0
           fi
 
           # 只有版本号与提交都对得上才复用，避免把 dev 包或上一个版本当成正式包发出去。
-          if ! python3 - "$META" "$TARGET_NAME" "$TARGET_CODE" "$TARGET_SHA" <<'PY'
+          set +e
+          python3 - "$META" "$TARGET_NAME" "$TARGET_CODE" "$TARGET_SHA" "$EXPLICIT" <<'PY'
           import json
           import sys
 
           meta = json.load(open(sys.argv[1], encoding="utf-8"))
           expected_name, expected_code, expected_sha = sys.argv[2], int(sys.argv[3]), sys.argv[4]
+          explicit = sys.argv[5] == "1"
           problems = []
           if meta.get("versionName") != expected_name:
               problems.append(f"versionName={meta.get('versionName')} 期望 {expected_name}")
@@ -134,10 +170,18 @@ jobs:
           if meta.get("gitCommitSha") != expected_sha:
               problems.append(f"commit={meta.get('gitCommitSha')} 期望 {expected_sha}")
           if problems:
-              print("::warning::Build 产物与本次发布不匹配（" + "；".join(problems) + "），回退到本流水线编译")
+              level = "::error::" if explicit else "::warning::"
+              print(level + "Build 产物与本次发布不匹配（" + "；".join(problems) + "）")
               sys.exit(1)
           PY
-          then
+          CHECK_STATUS=$?
+          set -e
+          if [ "$CHECK_STATUS" -ne 0 ]; then
+            if [ "${EXPLICIT}" = "1" ]; then
+              echo "指定的 APK 版本号与本次发布不一致；如需发布这个包，请把 version_name/version_code 填成它自己的版本"
+              exit 1
+            fi
+            echo "回退到本流水线编译"
             exit 0
           fi
 

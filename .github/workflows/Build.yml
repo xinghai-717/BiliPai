@@ -26,6 +26,14 @@ on:
         options:
           - 'release'
           - 'dev'
+      version_name:
+        description: 'release 构建的 versionName（留空按 tag 或自动推导下一个 -bilipai.N）'
+        type: string
+        default: ''
+      version_code:
+        description: 'release 构建的 versionCode（留空自动推导）'
+        type: string
+        default: ''
 
 permissions:
   contents: write
@@ -61,6 +69,9 @@ jobs:
     steps:
       - name: ⬇️ Checkout Repository
         uses: actions/checkout@v4
+        with:
+          # 自动推导 fork 版本号要读已有 tag（v*-bilipai.*），浅克隆里拿不到。
+          fetch-tags: true
       
       - name: Set Build Type
         id: set_build_type
@@ -80,9 +91,13 @@ jobs:
         id: fork_version
         # tag 形如 v0.12.2-bilipai.1：把 fork 版本号在编译期就烧进 APK，
         # release.yml 复用产物时才能保证 versionCode 与 tag 对得上（自更新靠它比较）。
-        if: startsWith(github.ref, 'refs/tags/v')
+        # 手动 dispatch 的 release 构建同样推导版本，产物才能被 Release 按 build_run_id 复用。
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.build_type == 'release')
         shell: bash
-        run: bash .github/scripts/resolve-fork-version.sh "${GITHUB_REF_NAME}" "" ""
+        run: |
+          TAG=""
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then TAG="${GITHUB_REF_NAME}"; fi
+          bash .github/scripts/resolve-fork-version.sh "${TAG}" "${{ inputs.version_name }}" "${{ inputs.version_code }}"
   
       - name: Set up Java
         uses: actions/setup-java@v4
