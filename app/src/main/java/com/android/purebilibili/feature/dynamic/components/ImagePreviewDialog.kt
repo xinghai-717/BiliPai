@@ -836,19 +836,21 @@ private fun ImagePreviewOverlayContent(
         val currentLiveVideoUrl = currentLiveVideoUrlL
         val storagePermission = storagePermissionL
         val currentImageUrl = currentImageUrlL
-        fun handleImageSaveResult(success: Boolean, successMessage: String = "图片已保存到相册") {
+        fun handleImageSaveResult(
+            success: Boolean,
+            successMessage: String = context.getString(R.string.w11_image_saved),
+        ) {
             haptic(resolveImagePreviewSaveFeedback(success))
-            Toast.makeText(
+            AppStatusPillBus.showOrToast(
                 context,
-                if (success) successMessage else "保存失败，请重试",
-                Toast.LENGTH_SHORT
-            ).show()
+                if (success) successMessage else context.getString(R.string.w11_save_failed_retry),
+            )
         }
 
         fun handleImageShareResult(success: Boolean) {
             haptic(resolveImagePreviewSaveFeedback(success))
             if (!success) {
-                Toast.makeText(context, "分享失败，请重试", Toast.LENGTH_SHORT).show()
+                AppStatusPillBus.showOrToast(context, context.getString(R.string.w11_share_failed_retry))
             }
         }
 
@@ -884,7 +886,7 @@ private fun ImagePreviewOverlayContent(
                     val success = saveMotionPhotoToGallery(context, imageUrl, videoUrl)
                     isSaving = false
                     withContext(Dispatchers.Main.immediate) {
-                        handleImageSaveResult(success, successMessage = "实况照片已保存到相册")
+                        handleImageSaveResult(success, successMessage = context.getString(R.string.w11_motion_photo_saved))
                     }
                 }
             } else {
@@ -901,7 +903,7 @@ private fun ImagePreviewOverlayContent(
                     val success = saveLivePhotoVideoToGallery(context, videoUrl)
                     isSaving = false
                     withContext(Dispatchers.Main.immediate) {
-                        handleImageSaveResult(success, successMessage = "实况视频已保存到相册")
+                        handleImageSaveResult(success, successMessage = context.getString(R.string.w11_live_video_saved))
                     }
                 }
             } else {

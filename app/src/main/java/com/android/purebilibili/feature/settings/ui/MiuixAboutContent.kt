@@ -421,7 +421,7 @@ internal fun AboutDevelopersSection(modifier: Modifier = Modifier) {
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             when {
-                                developer.avatarUrl != null -> AsyncImage(
+                                developer.avatarUrl != null -> PageAwareAsyncImage(
                                     model = developer.avatarUrl,
                                     contentDescription = "${developer.name} 头像",
                                     contentScale = ContentScale.Crop,
