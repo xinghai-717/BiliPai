@@ -98,6 +98,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.blur.Backdrop
 import com.android.purebilibili.feature.video.ui.overlay.playerControlGlassSurface
 import com.android.purebilibili.feature.home.components.resolveBottomBarDarkTheme
+import androidx.compose.ui.res.stringResource
 
 /**
  * Theme-native volume / brightness feedback:
@@ -206,6 +207,7 @@ fun BoxScope.GestureLevelOverlayHost(
             )
     ) {
         if (glass) {
+            val glassGestureLabel = localizedGestureLevelLabel(kind)
             Row(
                 modifier = Modifier
                     .width(if (compact) 240.dp else 360.dp)
@@ -220,13 +222,22 @@ fun BoxScope.GestureLevelOverlayHost(
                     .pointerInput(Unit) { detectTapGestures(onTap = {}) }
                     .padding(horizontal = 14.dp, vertical = 6.dp)
                     .semantics(mergeDescendants = true) {
-                        contentDescription = resolveGestureLevelLabel(kind)
+                        contentDescription = glassGestureLabel
                         stateDescription = "$percentInt%"
                     },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                AppIcon(imageVector = icon, contentDescription = null, tint = glassContentColor, modifier = Modifier.size(20.dp))
+                if (kind == GestureLevelKind.Volume) {
+                    com.android.purebilibili.core.ui.components.AppMorphingMuteIcon(
+                        isMuted = percent < 0.01f,
+                        contentDescription = null,
+                        tint = glassContentColor,
+                        modifier = Modifier.size(20.dp),
+                    )
+                } else {
+                    AppIcon(imageVector = icon, contentDescription = null, tint = glassContentColor, modifier = Modifier.size(20.dp))
+                }
                 GlassGestureLevelRail(
                     fillColor = spec.fillColor,
                     contentColor = glassContentColor,
@@ -236,7 +247,7 @@ fun BoxScope.GestureLevelOverlayHost(
                         .weight(1f)
                         .height(if (compact) 16.dp else 24.dp)
                         .semantics {
-                            contentDescription = resolveGestureLevelLabel(kind)
+                            contentDescription = glassGestureLabel
                             stateDescription = "$percentInt%"
                         },
                 )
@@ -262,7 +273,8 @@ fun BoxScope.GestureLevelOverlayHost(
                 spec = spec,
                 icon = icon,
                 progress = progress,
-                percent = percentInt
+                percent = percentInt,
+                isVolumeMuted = if (kind == GestureLevelKind.Volume) percent < 0.01f else null,
             )
             GestureLevelOverlayStyle.Miuix -> MiuixGestureLevelSlider(
                 spec = spec,
@@ -324,6 +336,7 @@ private fun Md3GestureLevelIndicator(
         )
     ) {
         val panelWidth = (maxWidth.value - 24f).coerceIn(0f, if (compact) 168f else 200f).dp
+        val md3GestureLabel = localizedGestureLevelLabel(spec.kind)
         val panelModifier = Modifier
             .align(Alignment.TopCenter)
             .padding(top = (maxHeight.value * 0.08f).coerceIn(16f, 48f).dp)
@@ -331,7 +344,7 @@ private fun Md3GestureLevelIndicator(
             .clip(RoundedCornerShape(20.dp))
             .background(spec.containerColor)
             .semantics(mergeDescendants = true) {
-                contentDescription = resolveGestureLevelLabel(spec.kind)
+                contentDescription = md3GestureLabel
                 stateDescription = "$percent%"
             }
         Row(
@@ -426,13 +439,14 @@ private fun IosGestureLevelCapsule(
     spec: GestureLevelOverlaySpec,
     icon: ImageVector,
     progress: Float,
-    percent: Int
+    percent: Int,
+    isVolumeMuted: Boolean? = null,
 ) {
     val shape = AppShapes.container(ContainerLevel.Pill)
     AppSurface(
         shape = shape,
         color = spec.containerColor,
-        border = androidx.compose.foundation.BorderStroke(1.dp, spec.borderColor),
+        border = androidx.compose.foundation.BorderStroke(androidx.compose.ui.unit.Dp.Hairline, spec.borderColor),
         shadowElevation = 10.dp,
         tonalElevation = 0.dp
     ) {
@@ -447,11 +461,12 @@ private fun IosGestureLevelCapsule(
                 icon = icon,
                 tint = spec.accentColor,
                 sizeDp = spec.iconSizeDp,
-                glowColor = spec.accentColor.copy(alpha = 0.34f)
+                glowColor = spec.accentColor.copy(alpha = 0.34f),
+                isVolumeMuted = isVolumeMuted,
             )
             if (spec.showLabel) {
                 AppText(
-                    text = resolveGestureLevelLabel(spec.kind),
+                    text = localizedGestureLevelLabel(spec.kind),
                     color = Color.White.copy(alpha = 0.88f),
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium)
                 )
@@ -526,13 +541,14 @@ private fun MiuixGestureLevelSlider(
                 tint = Color.White,
                 modifier = Modifier.size(20.dp)
             )
+            val miuixGestureLabel = localizedGestureLevelLabel(spec.kind)
             Slider(
                 value = progress,
                 onValueChange = {},
                 modifier = Modifier
                     .weight(1f)
                     .semantics {
-                        contentDescription = resolveGestureLevelLabel(spec.kind)
+                        contentDescription = miuixGestureLabel
                         stateDescription = "${(progress * 100).roundToInt()}%"
                     },
                 enabled = false,
@@ -548,7 +564,8 @@ private fun GestureLevelIconSlot(
     icon: ImageVector,
     tint: Color,
     sizeDp: Int,
-    glowColor: Color
+    glowColor: Color,
+    isVolumeMuted: Boolean? = null,
 ) {
     val standardMotion = AppMotionTokens.standardSpec<Float>()
     val emphasizedMotion = AppMotionTokens.emphasizedSpec<Float>()
@@ -563,27 +580,36 @@ private fun GestureLevelIconSlot(
                 .background(glowColor, CircleShape)
                 .graphicsLayer { alpha = 0.9f }
         )
-        AnimatedContent(
-            targetState = icon,
-            transitionSpec = {
-                (fadeIn(standardMotion) +
-                    scaleIn(initialScale = 0.8f, animationSpec = emphasizedMotion))
-                    .togetherWith(
-                        fadeOut(expressiveMotion) +
-                            scaleOut(
-                                targetScale = 1.15f,
-                                animationSpec = standardMotion
-                            )
-                    )
-            },
-            label = "gesture-level-icon"
-        ) { target ->
-            AppIcon(
-                imageVector = target,
+        if (isVolumeMuted != null) {
+            com.android.purebilibili.core.ui.components.AppMorphingMuteIcon(
+                isMuted = isVolumeMuted,
                 contentDescription = null,
                 tint = tint,
-                modifier = Modifier.size(sizeDp.dp)
+                modifier = Modifier.size(sizeDp.dp),
             )
+        } else {
+            AnimatedContent(
+                targetState = icon,
+                transitionSpec = {
+                    (fadeIn(standardMotion) +
+                        scaleIn(initialScale = 0.8f, animationSpec = emphasizedMotion))
+                        .togetherWith(
+                            fadeOut(expressiveMotion) +
+                                scaleOut(
+                                    targetScale = 1.15f,
+                                    animationSpec = standardMotion
+                                )
+                        )
+                },
+                label = "gesture-level-icon"
+            ) { target ->
+                AppIcon(
+                    imageVector = target,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(sizeDp.dp)
+                )
+            }
         }
     }
 }
@@ -658,7 +684,8 @@ fun GestureLevelOverlayContent(
                 spec = spec,
                 icon = icon,
                 progress = progress,
-                percent = percentInt
+                percent = percentInt,
+                isVolumeMuted = if (kind == GestureLevelKind.Volume) percent < 0.01f else null,
             )
             GestureLevelOverlayStyle.Miuix -> MiuixGestureLevelSlider(
                 spec = spec,
@@ -723,7 +750,7 @@ fun BoxScope.SwipeToFullscreenHint(
                 modifier = Modifier.size(16.dp),
             )
             AppText(
-                text = if (isFullscreen) "松手退出全屏" else "松手进入全屏",
+                text = stringResource(if (isFullscreen) R.string.w9v_gesture_release_exit_fs else R.string.w9v_gesture_release_enter_fs),
                 color = Color.White,
                 fontSize = 12.sp,
                 maxLines = 1,

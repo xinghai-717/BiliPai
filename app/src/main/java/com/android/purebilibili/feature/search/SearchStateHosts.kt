@@ -45,6 +45,10 @@ internal fun SearchSuggestionsHost(
     source: State<SearchUiState>,
     onSuggestionClick: (String) -> Unit,
     modifier: Modifier = Modifier,
+    glassDropdownModifier: Modifier = modifier,
+    onFillQuery: (String) -> Unit = {},
+    onUpDirectClick: (SearchSuggestionUiModel) -> Unit = { onSuggestionClick(it.keyword) },
+    onPgcDirectClick: (SearchSuggestionUiModel) -> Unit = { onSuggestionClick(it.keyword) },
     glassEnabled: Boolean = false,
     backdrop: MiuixBackdrop? = null,
     tuning: LiquidGlassTuning? = null,
@@ -65,16 +69,17 @@ internal fun SearchSuggestionsHost(
         }
     }
     if (state.visible && state.suggestions.isNotEmpty()) {
-        SearchSuggestionDropdown(
+        SearchSuggestPage(
             suggestions = state.suggestions,
-            onSuggestionClick = onSuggestionClick,
+            onKeywordClick = onSuggestionClick,
+            onFillQuery = onFillQuery,
+            onUpDirectClick = onUpDirectClick,
+            onPgcDirectClick = onPgcDirectClick,
             modifier = modifier,
             glassEnabled = glassEnabled,
             backdrop = backdrop,
             tuning = tuning,
             darkTheme = darkTheme,
-            anchorBounds = anchorBounds,
-            onDismiss = onDismiss,
         )
     }
 }

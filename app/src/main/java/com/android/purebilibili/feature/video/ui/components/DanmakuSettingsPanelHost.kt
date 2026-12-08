@@ -1,7 +1,6 @@
 package com.android.purebilibili.feature.video.ui.components
 
 import com.android.purebilibili.core.theme.AppUiStyle
-import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -29,6 +28,8 @@ import com.android.purebilibili.core.ui.motion.rememberSystemReduceMotion
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.blur.Backdrop
+import androidx.compose.ui.res.stringResource
+import com.android.purebilibili.R
 
 internal val LocalDanmakuPanelBlurBackdrop = compositionLocalOf<Backdrop?> { null }
 
@@ -52,7 +53,7 @@ internal fun DanmakuSettingsPanelHost(
     if (!blurContainerOnly && com.android.purebilibili.core.ui.components.AppGlassMenu(
             expanded = true,
             onDismissRequest = onDismiss,
-            title = "弹幕设置",
+            title = stringResource(R.string.w9v_danmaku_settings_title),
             source = source,
             placement = if (source?.isAvailable == true) {
                 com.android.purebilibili.core.ui.components.AppGlassMenuPlacement.ANCHOR_END
@@ -69,20 +70,29 @@ internal fun DanmakuSettingsPanelHost(
                 PlayerNativeMenuTheme(uiStyle, useNativeControls = useNativeControls) { content(onDismiss) }
             }
         }) return
-    val offset = remember { mutableFloatStateOf(1f) }
+    val offset = remember { androidx.compose.animation.core.Animatable(1f, visibilityThreshold = 0.001f) }
     val reduceMotion = rememberSystemReduceMotion() || !LocalComponentMotionEnabled.current
-    val motion = if (reduceMotion) snap<Float>() else AppMotionTokens.resolveBottomSheetSlideSpec<Float>(uiStyle)
+    val motion = if (reduceMotion) snap<Float>() else AppMotionTokens.resolveInteractivePanelSpring(uiStyle)
     var gestureStart by remember { mutableFloatStateOf(0f) }
     var closing by remember { mutableStateOf(false) }
     var settlement by remember { mutableStateOf<Job?>(null) }
+    val gestureProgressChannel = remember {
+        kotlinx.coroutines.channels.Channel<Float>(kotlinx.coroutines.channels.Channel.CONFLATED)
+    }
     val scope = rememberCoroutineScope()
     val latestDismiss by rememberUpdatedState(onDismiss)
+    LaunchedEffect(offset) {
+        for (targetOffset in gestureProgressChannel) {
+            if (!closing) {
+                offset.snapTo(targetOffset)
+            }
+        }
+    }
     fun settle(target: Float) {
+        gestureProgressChannel.tryReceive()
         settlement?.cancel()
         settlement = scope.launch {
-            animate(offset.floatValue, target, animationSpec = motion) { value, _ ->
-                offset.floatValue = value.coerceIn(0f, 1f)
-            }
+            offset.animateTo(target, animationSpec = motion)
             if (target == 1f) latestDismiss()
         }
     }
@@ -104,12 +114,13 @@ internal fun DanmakuSettingsPanelHost(
             onStarted = {
                 if (!closing) {
                     settlement?.cancel()
-                    gestureStart = offset.floatValue
+                    gestureStart = offset.value
                 }
             },
             onProgress = { progress ->
                 if (!closing) {
-                    offset.floatValue = gestureStart + (1f - gestureStart) * progress * 0.25f
+                    val targetOffset = (gestureStart + (1f - gestureStart) * progress * 0.25f).coerceIn(0f, 1f)
+                    gestureProgressChannel.trySend(targetOffset)
                 }
             },
             onCancelled = { if (!closing) settle(0f) },
@@ -125,7 +136,7 @@ internal fun DanmakuSettingsPanelHost(
         ) {
             Box(
                 Modifier.matchParentSize()
-                    .graphicsLayer { alpha = 1f - offset.floatValue }
+                    .graphicsLayer { alpha = (1f - offset.value).coerceIn(0f, 1f) }
                     .background(Color.Black.copy(alpha = 0.32f))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -134,7 +145,7 @@ internal fun DanmakuSettingsPanelHost(
                     ),
             )
             Box(Modifier.graphicsLayer {
-                val fraction = offset.floatValue
+                val fraction = offset.value.coerceIn(0f, 1f)
                 if (layoutPolicy.anchor == DanmakuSettingsPanelAnchor.End) {
                     translationX = size.width * fraction
                 } else {
@@ -152,7 +163,8 @@ internal fun DanmakuSettingsPanelHost(
             LocalPlayerGlassSettingsSurface provides false,
         ) {
             PlayerNativeMenuTheme(uiStyle, useNativeControls = useNativeControls) {
-                panel(modifier.zIndex(1f).semantics { paneTitle = "弹幕设置" })
+                val danmakuPaneTitle = stringResource(R.string.w9v_danmaku_settings_title)
+    panel(modifier.zIndex(1f).semantics { paneTitle = danmakuPaneTitle })
             }
         }
     } else {
@@ -161,7 +173,7 @@ internal fun DanmakuSettingsPanelHost(
                 onDismissRequest = dismiss,
                 properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false),
             ) {
-                AppDialogWindowExitEffect(offset)
+                AppDialogWindowExitEffect(offset.asState())
                 ModalWindowBlurBehindEffect(enabled = false)
                 com.android.purebilibili.core.ui.AppPopupWindowHost(enableWindowMaterial = false) {
                     panel(modifier)

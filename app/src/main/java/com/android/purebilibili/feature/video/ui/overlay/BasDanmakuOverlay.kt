@@ -8,7 +8,6 @@ import android.net.Uri
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
-import android.widget.Toast
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -30,6 +29,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import kotlin.math.ceil
+import com.android.purebilibili.R
+import com.android.purebilibili.core.ui.AppStatusPillBus
 
 /** Mode 9 is a retained, native multi-object scene, not a Mode 7 text array. */
 @Composable
@@ -239,7 +240,7 @@ private class BasOverlayView(context: Context, private val player: Player) : Vie
         val browser = browsers.firstOrNull { it.activityInfo.packageName == preferred?.activityInfo?.packageName }
             ?: browsers.firstOrNull()
         if (browser == null) {
-            Toast.makeText(context, "未找到可打开弹幕链接的浏览器", Toast.LENGTH_SHORT).show()
+            AppStatusPillBus.showOrToast(context, context.getString(R.string.w9v_bas_no_browser))
             return
         }
         try {
@@ -248,9 +249,9 @@ private class BasOverlayView(context: Context, private val player: Player) : Vie
                 .setPackage(browser.activityInfo.packageName)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (_: ActivityNotFoundException) {
-            Toast.makeText(context, "无法打开弹幕链接", Toast.LENGTH_SHORT).show()
+            AppStatusPillBus.showOrToast(context, context.getString(R.string.w9v_bas_cannot_open))
         } catch (_: SecurityException) {
-            Toast.makeText(context, "浏览器拒绝打开弹幕链接", Toast.LENGTH_SHORT).show()
+            AppStatusPillBus.showOrToast(context, context.getString(R.string.w9v_bas_browser_rejected))
         }
     }
 

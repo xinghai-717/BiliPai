@@ -1,6 +1,7 @@
 /** 头像融合视图的 Compose 宿主与生命周期适配。 */
 package com.android.purebilibili.feature.profile
 
+import com.android.purebilibili.core.ui.components.PageAwareAsyncImage
 import android.view.View
 import android.widget.FrameLayout
 import androidx.compose.foundation.border
@@ -34,7 +35,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import com.android.purebilibili.core.ui.LocalComponentMotionEnabled
 import com.android.purebilibili.core.ui.motion.rememberSystemReduceMotion
@@ -42,6 +42,8 @@ import com.android.purebilibili.core.ui.performance.isLowBlurBudgetForced
 import com.android.purebilibili.feature.home.UserState
 import kotlin.math.roundToInt
 import com.android.purebilibili.core.ui.components.appScrollBoundaryHaptics
+import com.android.purebilibili.R
+import androidx.compose.ui.res.stringResource
 
 /** Keep native fusion off the page backdrop; only the avatar/cutout enter its buffers. */
 @Composable
@@ -112,9 +114,9 @@ internal fun ProfileAvatarEffect(
                                     .memoryCacheKey(com.android.purebilibili.feature.dynamic.components.resolveImagePreviewPlaceholderCacheKey(currentUser.face) ?: currentUser.face)
                                     .buildForProfileFusion()
                             }
-                            AsyncImage(
+                            PageAwareAsyncImage(
                                 model = avatarRequest,
-                                contentDescription = "${currentUser.name}的头像，查看大图",
+                                contentDescription = stringResource(R.string.w14_prof_avatar_view_cd_fmt, currentUser.name),
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
                                     .alpha(if (com.android.purebilibili.feature.dynamic.components.isImagePreviewSourceHidden(avatarSourceRect.value)) 0f else 1f)

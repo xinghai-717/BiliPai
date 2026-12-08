@@ -114,6 +114,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import com.android.purebilibili.core.ui.wallpaper.sharedGlobalWallpaperBackground
+import com.android.purebilibili.core.ui.AppStatusPillBus
 
 internal fun resolveDynamicDetailBottomBarColor(
     uiStyle: AppUiStyle,
@@ -377,7 +378,7 @@ fun DynamicDetailScreen(
                                 } else {
                                     rememberAppListLayoutIcon()
                                 },
-                                contentDescription = "切换图片展示（当前：${effectiveDetailImageLayout.label}）",
+                                contentDescription = stringResource(R.string.w11_switch_img_layout_cd_fmt, effectiveDetailImageLayout.label),
                             )
                         }
                     }
@@ -542,7 +543,7 @@ fun DynamicDetailScreen(
                                     onSaveDynamicClick = {
                                         detailScrollScope.launch {
                                             val saved = saveDynamicImageToGallery(context, state.item)
-                                            showFeedback(if (saved) "已保存动态图片" else "保存动态失败")
+                                            showFeedback(context.getString(if (saved) R.string.w11_dyn_img_saved else R.string.w11_dyn_img_save_failed))
                                         }
                                     },
                                     onShareToMessageClick = {
@@ -562,7 +563,7 @@ fun DynamicDetailScreen(
                                             onNotInterested = {
                                                 interactionViewModel.handleManageAction(it) { success, msg ->
                                                     if (success) {
-                                                        android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                                                        AppStatusPillBus.showOrToast(context, msg)
                                                         onBack()
                                                     } else {
                                                         showFeedback(msg)
@@ -582,7 +583,7 @@ fun DynamicDetailScreen(
                                     onDeleteClick = { action ->
                                         interactionViewModel.deleteDynamic(action) { success, msg ->
                                             if (success) {
-                                                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                                                AppStatusPillBus.showOrToast(context, msg)
                                                 onBack()
                                             } else {
                                                 showFeedback(msg)
@@ -913,7 +914,7 @@ fun DynamicDetailScreen(
                     var otherDesc by remember(reportAction.dynamicId) { mutableStateOf("") }
                     AppAlertDialog(
                         onDismissRequest = { pendingReport = null },
-                        title = { AppText("举报动态") },
+                        title = { AppText(stringResource(R.string.w11_report_dynamic)) },
                         text = {
                             Column {
                                 resolveDynamicReportReasons().forEach { reason ->
@@ -932,7 +933,7 @@ fun DynamicDetailScreen(
                                     AppTextField(
                                         value = otherDesc,
                                         onValueChange = { otherDesc = it },
-                                        placeholder = "补充详细说明",
+                                        placeholder = stringResource(R.string.w11_report_detail_hint),
                                         singleLine = false,
                                         minLines = 2,
                                     )
@@ -949,10 +950,10 @@ fun DynamicDetailScreen(
                                     showFeedback(msg)
                                     pendingReport = null
                                 }
-                            }) { AppText("提交") }
+                            }) { AppText(stringResource(R.string.w11_submit)) }
                         },
                         dismissButton = {
-                            AppDialogAction(onClick = { pendingReport = null }) { AppText("取消") }
+                            AppDialogAction(onClick = { pendingReport = null }) { AppText(stringResource(R.string.w11_cancel)) }
                         },
                     )
                 }

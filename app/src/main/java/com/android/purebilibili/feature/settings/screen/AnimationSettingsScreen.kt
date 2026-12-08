@@ -1,6 +1,8 @@
 // 文件路径: feature/settings/AnimationSettingsScreen.kt
 package com.android.purebilibili.feature.settings
 
+import com.android.purebilibili.core.ui.localizedDescription
+import com.android.purebilibili.core.ui.localizedLabel
 import com.android.purebilibili.app.StatusBarScrollableContent
 
 import com.android.purebilibili.core.ui.AppContentColors
@@ -10,7 +12,6 @@ import com.android.purebilibili.feature.settings.screen.rememberFoldableDiagnost
 import android.content.Intent
 import androidx.compose.ui.platform.LocalConfiguration
 import com.android.purebilibili.core.ui.findHostActivity
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -75,6 +76,7 @@ import kotlinx.coroutines.launch
 import android.os.Build
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.roundToInt
+import com.android.purebilibili.core.ui.AppStatusPillBus
 
 @Composable
 private fun localizedAnimationSettingTitle(settingId: String): String {
@@ -174,11 +176,10 @@ fun AnimationSettingsContent(
                 liquidGlassShareService.readLiquidGlassImportSession(uri)
                     .onSuccess { pendingLiquidGlassImport = it }
                     .onFailure { error ->
-                        Toast.makeText(
+                        AppStatusPillBus.showOrToast(
                             context,
                             error.message ?: context.getString(R.string.animation_glass_import_read_failed),
-                            Toast.LENGTH_SHORT,
-                        ).show()
+                        )
                     }
             } finally {
                 isLiquidGlassImporting = false
@@ -248,14 +249,24 @@ fun AnimationSettingsContent(
             initialValue = com.android.purebilibili.core.ui.foldable.FoldableUnfoldFoldMode.AUTO
         )
     var showFoldableDiagnosticsSheet by remember { mutableStateOf(false) }
+    var showCardTransitionMotionDialog by remember { mutableStateOf(false) }
     val globalDragFeedbackEnabled by remember(context) { SettingsManager.getGlobalDragFeedbackEnabled(context) }
         .collectAsStateWithLifecycle(initialValue = themeConfiguration.globalDragFeedbackEnabled)
     val externalDragShareEnabled by remember(context) { SettingsManager.getExternalDragShareEnabled(context) }
+        .collectAsStateWithLifecycle(initialValue = true)
+    val statusPillEnabled by remember(context) { SettingsManager.getStatusPillEnabled(context) }
+        .collectAsStateWithLifecycle(initialValue = true)
+    val modalSheetDepthEnabled by remember(context) { SettingsManager.getModalSheetDepthEnabled(context) }
+        .collectAsStateWithLifecycle(initialValue = true)
+    val interactiveImeScrollEnabled by remember(context) { SettingsManager.getInteractiveImeScrollEnabled(context) }
+        .collectAsStateWithLifecycle(initialValue = true)
+    val seekPreviewPendulumEnabled by remember(context) { SettingsManager.getSeekPreviewPendulumEnabled(context) }
         .collectAsStateWithLifecycle(initialValue = true)
     val skeletonBreathingEnabled = com.android.purebilibili.core.ui.skeleton.rememberSkeletonBreathingEnabled()
     val appNavigationSettings = rememberSettingsNavigationConfiguration()
     val transitionWindowConfiguration = LocalConfiguration.current
     val transitionMethod = homeConfiguration.cardTransitionMethod
+    val cardTransitionMotionConfig = homeConfiguration.cardTransitionMotionConfig
     val videoTransitionCapability = remember(context, transitionWindowConfiguration, transitionMethod, state.cardTransitionEnabled) {
         SystemVideoCardTransition.deviceCapability(context.findHostActivity(), transitionMethod)
     }
@@ -280,6 +291,11 @@ fun AnimationSettingsContent(
             stringResource(cardTransitionMethodLabel(last)),
         )
     } ?: transitionMethodStatus
+    val cardTransitionMotionSubtitle = when {
+        systemReduceMotion -> stringResource(R.string.animation_card_transition_source_reduced_motion)
+        !state.cardTransitionEnabled -> stringResource(R.string.animation_card_transition_method_disabled)
+        else -> formatCardTransitionMotionSummary(context, cardTransitionMotionConfig)
+    }
     val transitionBlurDescription = stringResource(
         when {
             !videoTransitionCapability.available -> R.string.animation_transition_blur_summary
@@ -436,7 +452,7 @@ fun AnimationSettingsContent(
                                 }
                             ),
                             options = com.android.purebilibili.core.ui.LiquidSwitchThumbMode.entries.map {
-                                AppSegmentOption(it, it.label)
+                                AppSegmentOption(it, it.localizedLabel())
                             },
                             selectedValue = themeConfiguration.liquidSwitchThumbMode,
                             enabled = switchThumbModeAvailable,
@@ -557,19 +573,17 @@ fun AnimationSettingsContent(
                                                 )
                                             )
                                         }.onFailure { error ->
-                                            Toast.makeText(
+                                            AppStatusPillBus.showOrToast(
                                                 context,
                                                 error.message ?: context.getString(R.string.animation_glass_share_failed),
-                                                Toast.LENGTH_SHORT,
-                                            ).show()
+                                            )
                                         }
                                     }
                                     .onFailure { error ->
-                                        Toast.makeText(
+                                        AppStatusPillBus.showOrToast(
                                             context,
                                             error.message ?: context.getString(R.string.animation_glass_export_failed),
-                                            Toast.LENGTH_SHORT,
-                                        ).show()
+                                        )
                                     }
                             }
                         },
@@ -620,7 +634,7 @@ fun AnimationSettingsContent(
                                 icon = rememberSettingsSemanticIcon(SettingsIconRole.PROGRESSIVE_BLUR_RENDERER),
                                 title = settingItemTitle(PROGRESSIVE_BLUR_RENDERER_SETTING_ID, context),
                                 subtitle = if (!state.progressiveTopBlurEnabled) {
-                                    "开启顶栏渐进模糊后生效"
+                                    stringResource(R.string.animation_progressive_renderer_enable_first)
                                 } else {
                                     stringResource(
                                         if (com.android.purebilibili.feature.home.components.isOfficialProgressiveBlurSupported())
@@ -657,7 +671,7 @@ fun AnimationSettingsContent(
                                 icon = rememberSettingsSemanticIcon(SettingsIconRole.PROGRESSIVE_TOP_FADE),
                                 title = localizedAnimationSettingTitle("animation.progressive_top_fade_enabled"),
                                 subtitle = if (state.headerBlurEnabled) {
-                                    "关闭顶栏磨砂后生效"
+                                    stringResource(R.string.w9u_require_header_blur_off)
                                 } else {
                                     stringResource(R.string.animation_progressive_fade_summary)
                                 },
@@ -787,6 +801,22 @@ fun AnimationSettingsContent(
                                 onSelectionChange = { method ->
                                     scope.launch { SettingsManager.setCardTransitionMethod(context, method) }
                                 },
+                                iconTint = AppContentColors.secondaryText(),
+                            )
+                        }
+                        AppPreferenceDivider()
+
+                        SettingsItemAnchor(CARD_TRANSITION_MOTION_SETTING_ID) {
+                            AppPreference(
+                                icon = rememberSettingsSemanticIcon(SettingsIconRole.CARD_TRANSITION_MOTION),
+                                title = stringResource(R.string.animation_card_transition_motion_title),
+                                subtitle = cardTransitionMotionSubtitle,
+                                onClick = if (state.cardTransitionEnabled) {
+                                    { showCardTransitionMotionDialog = true }
+                                } else {
+                                    null
+                                },
+                                showChevron = state.cardTransitionEnabled,
                                 iconTint = AppContentColors.secondaryText(),
                             )
                         }
@@ -1146,13 +1176,83 @@ fun AnimationSettingsContent(
                                 icon = rememberSettingsSemanticIcon(SettingsIconRole.SETTINGS_SHARE),
                                 title = settingItemTitle("animation.external_drag_share_enabled"),
                                 subtitle = if (externalDragShareEnabled) {
-                                    "允许长按分享卡片或用键鼠拖拽内容至中转站、原子岛与分屏窗口"
+                                    stringResource(R.string.animation_external_drag_share_on)
                                 } else {
-                                    "关闭后不再从卡片或分享预览发起跨应用系统拖拽"
+                                    stringResource(R.string.animation_external_drag_share_off)
                                 },
                                 checked = externalDragShareEnabled,
                                 onCheckedChange = { value ->
                                     scope.launch { SettingsManager.setExternalDragShareEnabled(context, value) }
+                                },
+                                iconTint = AppContentColors.secondaryText(),
+                            )
+                        }
+                        AppPreferenceDivider()
+                        SettingsItemAnchor("animation.status_pill_enabled") {
+                            AppSwitchPreference(
+                                icon = rememberSettingsSemanticIcon(SettingsIconRole.STATUS_PILL),
+                                title = settingItemTitle("animation.status_pill_enabled"),
+                                subtitle = if (statusPillEnabled) {
+                                    "应用内短提示以顶部胶囊呈现并支持上滑关闭"
+                                } else {
+                                    "已关闭，应用内短提示恢复使用系统原生 Toast"
+                                },
+                                checked = statusPillEnabled,
+                                onCheckedChange = { value ->
+                                    scope.launch { SettingsManager.setStatusPillEnabled(context, value) }
+                                },
+                                iconTint = AppContentColors.secondaryText(),
+                            )
+                        }
+                        AppPreferenceDivider()
+                        SettingsItemAnchor("animation.modal_sheet_depth_enabled") {
+                            AppSwitchPreference(
+                                icon = rememberSettingsSemanticIcon(SettingsIconRole.MODAL_SHEET_DEPTH),
+                                title = settingItemTitle("animation.modal_sheet_depth_enabled"),
+                                subtitle = if (modalSheetDepthEnabled) {
+                                    "Miuix 与液态玻璃下打开大屏底部弹窗时，底层页面随拖动微缩退让"
+                                } else {
+                                    "关闭后底层页面保持静态，不随底部弹窗缩放"
+                                },
+                                checked = modalSheetDepthEnabled,
+                                onCheckedChange = { value ->
+                                    scope.launch { SettingsManager.setModalSheetDepthEnabled(context, value) }
+                                },
+                                iconTint = AppContentColors.secondaryText(),
+                            )
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            AppPreferenceDivider()
+                            SettingsItemAnchor("animation.interactive_ime_scroll_enabled") {
+                                AppSwitchPreference(
+                                    icon = rememberSettingsSemanticIcon(SettingsIconRole.INTERACTIVE_IME_SCROLL),
+                                    title = settingItemTitle("animation.interactive_ime_scroll_enabled"),
+                                    subtitle = if (interactiveImeScrollEnabled) {
+                                        "私信等对话列表支持手指沿边缘推拉收放软键盘"
+                                    } else {
+                                        "关闭后仅按系统默认方式弹出与收起软键盘"
+                                    },
+                                    checked = interactiveImeScrollEnabled,
+                                    onCheckedChange = { value ->
+                                        scope.launch { SettingsManager.setInteractiveImeScrollEnabled(context, value) }
+                                    },
+                                    iconTint = AppContentColors.secondaryText(),
+                                )
+                            }
+                        }
+                        AppPreferenceDivider()
+                        SettingsItemAnchor("animation.seek_preview_pendulum_enabled") {
+                            AppSwitchPreference(
+                                icon = rememberSettingsSemanticIcon(SettingsIconRole.SEEK_PREVIEW_PENDULUM),
+                                title = settingItemTitle("animation.seek_preview_pendulum_enabled"),
+                                subtitle = if (seekPreviewPendulumEnabled) {
+                                    "拖动视频进度条时，预览气泡按拖动速度轻度惯性倾斜"
+                                } else {
+                                    "关闭后进度条预览气泡保持水平稳定"
+                                },
+                                checked = seekPreviewPendulumEnabled,
+                                onCheckedChange = { value ->
+                                    scope.launch { SettingsManager.setSeekPreviewPendulumEnabled(context, value) }
                                 },
                                 iconTint = AppContentColors.secondaryText(),
                             )
@@ -1174,12 +1274,12 @@ fun AnimationSettingsContent(
                                 SettingsSingleChoicePreference(
                                     icon = rememberSettingsSemanticIcon(SettingsIconRole.HAPTIC_TEXTURE),
                                     title = localizedAnimationSettingTitle(HAPTIC_TEXTURE_SETTING_ID),
-                                    subtitle = hapticTexture.description,
+                                    subtitle = hapticTexture.localizedDescription(),
                                     options = com.android.purebilibili.core.ui.AppHapticTexture.entries.map { texture ->
                                         AppSegmentOption(
                                             value = texture,
-                                            label = texture.label,
-                                            description = texture.description,
+                                            label = texture.localizedLabel(),
+                                            description = texture.localizedDescription(),
                                         )
                                     },
                                     selectedValue = hapticTexture,
@@ -1316,18 +1416,16 @@ fun AnimationSettingsContent(
                                 liquidGlassShareService.applyLiquidGlassImport(importSession)
                                     .onSuccess { result ->
                                         pendingLiquidGlassImport = null
-                                        Toast.makeText(
+                                        AppStatusPillBus.showOrToast(
                                             context,
                                             context.getString(R.string.animation_import_success, result.appliedKeys.size),
-                                            Toast.LENGTH_SHORT,
-                                        ).show()
+                                        )
                                     }
                                     .onFailure { error ->
-                                        Toast.makeText(
+                                        AppStatusPillBus.showOrToast(
                                             context,
                                             error.message ?: context.getString(R.string.animation_glass_import_failed),
-                                            Toast.LENGTH_SHORT,
-                                        ).show()
+                                        )
                                     }
                             } finally {
                                 isLiquidGlassImporting = false
@@ -1353,6 +1451,20 @@ fun AnimationSettingsContent(
     if (showFoldableDiagnosticsSheet) {
         FoldableUnfoldDiagnosticsSheet(
             onDismiss = { showFoldableDiagnosticsSheet = false },
+        )
+    }
+
+    if (showCardTransitionMotionDialog) {
+        CardTransitionMotionDialog(
+            initialConfig = cardTransitionMotionConfig,
+            usesSystemWindow = videoTransitionCapability.usesSystemWindow,
+            onDismiss = { showCardTransitionMotionDialog = false },
+            onConfirm = { updated ->
+                showCardTransitionMotionDialog = false
+                scope.launch {
+                    SettingsManager.setCardTransitionMotionConfig(context, updated)
+                }
+            },
         )
     }
 }

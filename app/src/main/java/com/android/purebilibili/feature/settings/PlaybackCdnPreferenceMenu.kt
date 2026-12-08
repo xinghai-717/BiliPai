@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,6 +53,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.android.purebilibili.core.ui.AppContentColors
 import com.android.purebilibili.core.ui.AppModalBottomSheet
 import com.android.purebilibili.core.ui.AppPopupWindowHost
+import com.android.purebilibili.core.ui.AppStatusPillBus
 import com.android.purebilibili.core.ui.components.AppButton
 import com.android.purebilibili.core.ui.components.AppCard
 import com.android.purebilibili.core.ui.components.AppLazyColumn
@@ -79,6 +81,7 @@ import com.android.purebilibili.feature.plugin.CdnSpeedTest
 import com.android.purebilibili.feature.plugin.CdnSpeedTestUpdate
 import com.android.purebilibili.feature.plugin.CdnTransferRuntime
 import com.android.purebilibili.feature.plugin.PlaybackCdnPreference
+import com.android.purebilibili.feature.plugin.buildCdnSpeedApplyComparison
 import com.android.purebilibili.feature.plugin.rankCdnSpeedResults
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineStart
@@ -91,6 +94,9 @@ import java.util.Locale
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import com.android.purebilibili.R
+import com.android.purebilibili.core.util.localizedString
+import androidx.compose.ui.res.stringResource
 
 @Composable
 internal fun PlaybackCdnPreferenceMenu(
@@ -99,11 +105,23 @@ internal fun PlaybackCdnPreferenceMenu(
     preference: PlaybackCdnPreference,
     onPreferenceChange: (PlaybackCdnPreference) -> Unit,
 ) {
+    val context = LocalContext.current
     var open by rememberSaveable { mutableStateOf(false) }
+    val initialResults = remember(context) { CdnSpeedTest.currentResults(context).orEmpty() }
+    val recentResults by remember(context) { CdnSpeedTest.observeResults(context) }
+        .collectAsStateWithLifecycle(initialValue = initialResults)
+    val recentComparison = remember(recentResults, preference) {
+        buildCdnSpeedApplyComparison(recentResults, preference)
+    }
+    val subtitle = if (recentComparison != null && recentComparison.bestPreference != preference) {
+        "最近测速最快：${recentComparison.bestPreference.displayName}（${cdnSpeedLabel(recentComparison.bestBytesPerSecond)}），点此一键切换"
+    } else {
+        stringResource(R.string.w16b_cdn_menu_sub)
+    }
     AppPreference(
         title = title,
         icon = icon,
-        subtitle = "测速、比较并选择新视频使用的线路",
+        subtitle = subtitle,
         value = preference.displayName,
         onClick = { open = true },
     )
@@ -149,6 +167,9 @@ private fun PlaybackCdnSpeedSheet(
     val testing = update as? CdnSpeedTestUpdate.Testing
     val running = testing != null || update == CdnSpeedTestUpdate.Preparing
     val best = cached.firstOrNull()?.takeIf { it.bytesPerSecond != null }
+    val applyComparison = remember(cached, preference) {
+        buildCdnSpeedApplyComparison(cached, preference)
+    }
     val maxDownloadMiB = (PlaybackCdnPreference.entries.size - 1) * CDN_SPEED_TEST_SAMPLE_BYTES / (1024 * 1024)
     val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.78f).dp
 
@@ -186,7 +207,7 @@ private fun PlaybackCdnSpeedSheet(
             ) {
                 item {
                     AppText(
-                        text = if (title == "CDN") "CDN 测速" else title,
+                        text = if (title == "CDN") localizedString(R.string.w16b_cdn_speed_test, "CDN 测速") else title,
                         modifier = Modifier.padding(bottom = 2.dp),
                         style = MaterialTheme.typography.titleLarge,
                         tapToCopyEnabled = false,
@@ -194,12 +215,12 @@ private fun PlaybackCdnSpeedSheet(
                 }
                 item(key = "cdn_live_speed_meter") {
                     val status = when (val current = update) {
-                        CdnSpeedTestUpdate.Preparing -> "正在获取测速视频"
+                        CdnSpeedTestUpdate.Preparing -> localizedString(R.string.w16b_cdn_fetching_sample, "正在获取测速视频")
                         is CdnSpeedTestUpdate.Testing ->
-                            "正在测试 ${current.tested.size + 1}/${current.total} · ${current.preference.displayName}"
-                        is CdnSpeedTestUpdate.Failed -> "测速中断"
-                        else -> best?.let { "最快线路 · ${it.preference.displayName}" }
-                            ?: if (cached.isNotEmpty()) "测速结束" else "准备就绪"
+                            stringResource(R.string.w16b_cdn_testing_fmt, current.tested.size + 1, current.total, current.preference.displayName)
+                        is CdnSpeedTestUpdate.Failed -> localizedString(R.string.w16b_cdn_aborted, "测速中断")
+                        else -> best?.let { stringResource(R.string.w16b_cdn_fastest_fmt, it.preference.displayName) }
+                            ?: if (cached.isNotEmpty()) localizedString(R.string.w16b_cdn_finished, "测速结束") else localizedString(R.string.w16b_ready, "准备就绪")
                     }
                     val speed = if (running || update is CdnSpeedTestUpdate.Failed) {
                         testing?.bytesPerSecond
@@ -215,17 +236,61 @@ private fun PlaybackCdnSpeedSheet(
                             !running && update !is CdnSpeedTestUpdate.Failed && cached.isNotEmpty() -> 1f
                             else -> 0f
                         },
-                        buttonLabel = if (running) "停止测速" else if (cached.isEmpty()) "开始测速" else "重新测速",
+                        buttonLabel = if (running) localizedString(R.string.w16b_cdn_stop_test, "停止测速") else if (cached.isEmpty()) localizedString(R.string.w16b_cdn_start_test, "开始测速") else localizedString(R.string.w16b_cdn_retest, "重新测速"),
                         onButtonClick = ::toggleMeasurement,
                     )
                 }
+                if (!running && applyComparison != null && applyComparison.bestPreference != preference) {
+                    item(key = "cdn_apply_fastest_banner") {
+                        val ratioText = applyComparison.speedupRatio?.takeIf { it >= 1.15 }?.let { ratio ->
+                            String.format(Locale.ROOT, "，较当前快 %.1f×", ratio)
+                        }.orEmpty()
+                        val latencyText = applyComparison.bestResponseMs?.let { " · 首包 ${it}ms" }.orEmpty()
+                        AppCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                AppText(
+                                    text = "实测最快：${applyComparison.bestPreference.displayName}（${cdnSpeedLabel(applyComparison.bestBytesPerSecond)}$ratioText）",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    tapToCopyEnabled = false,
+                                )
+                                val hintPrefix = if (preference == PlaybackCdnPreference.AUTO) {
+                                    "智能自动已参考本次测速排序，也可一键锁定为该线路"
+                                } else {
+                                    "已保留你当前的手动锁定线路，点下方按钮可切换"
+                                }
+                                AppText(
+                                    text = "$hintPrefix$latencyText",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = AppContentColors.secondaryText(),
+                                    tapToCopyEnabled = false,
+                                )
+                                AppButton(
+                                    onClick = {
+                                        onPreferenceChange(applyComparison.bestPreference)
+                                        AppStatusPillBus.showOrToast(
+                                            context,
+                                            "已切换至 ${applyComparison.bestPreference.displayName}（${cdnSpeedLabel(applyComparison.bestBytesPerSecond)}）",
+                                        )
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    AppText("一键切换到最快线路", tapToCopyEnabled = false)
+                                }
+                            }
+                        }
+                    }
+                }
                 item {
                     SettingsSingleChoicePreference(
-                        title = "视频线路",
+                        title = localizedString(R.string.w16b_cdn_video_routes, "视频线路"),
                         subtitle = if (preference != PlaybackCdnPreference.AUTO) {
-                            "线路不可用时自动切换备用"
+                            localizedString(R.string.w16b_cdn_auto_fb_sub, "线路不可用时自动切换备用")
                         } else {
-                            "优先使用当前视频可用线路，测速用于同等线路的排序"
+                            localizedString(R.string.w16b_cdn_prefer_cur_sub, "优先使用当前视频可用线路，测速用于同等线路的排序")
                         },
                         options = options,
                         selectedValue = preference,
@@ -234,7 +299,7 @@ private fun PlaybackCdnSpeedSheet(
                 }
                 item {
                     AppText(
-                        text = "逐条下载同一视频片段，最多使用 $maxDownloadMiB MiB",
+                        text = stringResource(R.string.w16b_cdn_data_cap_fmt, maxDownloadMiB),
                         style = MaterialTheme.typography.labelSmall,
                         color = AppContentColors.secondaryText(),
                         tapToCopyEnabled = false,
@@ -245,7 +310,7 @@ private fun PlaybackCdnSpeedSheet(
                         AppText(current.message, style = MaterialTheme.typography.bodySmall)
                     }
                     else -> if (!running && results.isNotEmpty() && best == null) item {
-                        AppText("本次测速没有可用线路", style = MaterialTheme.typography.bodySmall)
+                        AppText(localizedString(R.string.w16b_cdn_no_avail, "本次测速没有可用线路"), style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 if (ranked.isNotEmpty()) {
@@ -254,6 +319,7 @@ private fun PlaybackCdnSpeedSheet(
                         CdnResultSortSelector(sort) { sort = it }
                     }
                     itemsIndexed(ranked, key = { _, result -> result.preference.storageValue }) { rank, result ->
+                        val canTapApply = !running && result.bytesPerSecond != null && result.preference != preference
                         CdnSpeedResultRow(
                             result = result,
                             scale = scale,
@@ -264,6 +330,17 @@ private fun PlaybackCdnSpeedSheet(
                             completedRequests = result.host?.let(completedByHost::get),
                             fastest = !running && result == best,
                             selected = result.preference == preference,
+                            onSelect = if (canTapApply) {
+                                {
+                                    onPreferenceChange(result.preference)
+                                    AppStatusPillBus.showOrToast(
+                                        context,
+                                        "已切换至 ${result.preference.displayName}（${cdnSpeedLabel(result.bytesPerSecond!!)}）",
+                                    )
+                                }
+                            } else {
+                                null
+                            },
                             modifier = if (animateRanking) {
                                 Modifier.animateItem(fadeInSpec = null, placementSpec = placementSpec, fadeOutSpec = null)
                             } else Modifier,
@@ -477,7 +554,7 @@ private fun CdnLiveSpeedMeter(
         AppLinearProgressIndicator(
             progress = { progress.value },
             modifier = Modifier.widthIn(max = 280.dp).fillMaxWidth().semantics {
-                contentDescription = "线路测速总进度"
+                contentDescription = localizedString(R.string.w16b_cdn_progress_lbl, "线路测速总进度")
             },
         )
         AppButton(
@@ -511,6 +588,7 @@ private fun CdnSpeedResultRow(
     completedRequests: Int?,
     fastest: Boolean,
     selected: Boolean,
+    onSelect: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val gate = rememberDecorativeAnimationGate()
@@ -539,24 +617,31 @@ private fun CdnSpeedResultRow(
         }
     }
     Column(
-        modifier = modifier.then(gate.modifier).then(
-            if (canBlur && blur.isRunning) Modifier.graphicsLayer {
-                val radius = (blur.value * 2.dp.toPx()).roundToInt().toFloat()
-                renderEffect = rankEffect.resolve(radius)
-            } else Modifier,
-        ),
+        modifier = modifier
+            .then(if (onSelect != null) Modifier.clickable(onClick = onSelect).padding(vertical = 4.dp) else Modifier)
+            .then(gate.modifier)
+            .then(
+                if (canBlur && blur.isRunning) Modifier.graphicsLayer {
+                    val radius = (blur.value * 2.dp.toPx()).roundToInt().toFloat()
+                    renderEffect = rankEffect.resolve(radius)
+                } else Modifier,
+            ),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         AppText(
-            listOfNotNull(result.preference.displayName, "最快".takeIf { fastest }, "已选".takeIf { selected })
-                .joinToString(" · "),
+            listOfNotNull(
+                result.preference.displayName,
+                localizedString(R.string.w16b_cdn_fastest_tag, "最快").takeIf { fastest },
+                localizedString(R.string.w10v_selected, "已选").takeIf { selected },
+                "点按切换".takeIf { onSelect != null },
+            ).joinToString(" · "),
             style = MaterialTheme.typography.bodyMedium,
         )
         AppText(
             text = when {
-                isTesting -> speed?.let { "${cdnSpeedLabel(it)} · 测速中" } ?: "等待响应"
-                speed != null -> "${cdnSpeedLabel(speed)} · 响应 ${result.responseMs} ms"
-                else -> "测速失败"
+                isTesting -> speed?.let { stringResource(R.string.w16b_cdn_item_testing_fmt, cdnSpeedLabel(it)) } ?: stringResource(R.string.w16b_waiting_resp)
+                speed != null -> stringResource(R.string.w16b_cdn_item_done_fmt, cdnSpeedLabel(speed), result.responseMs ?: 0L)
+                else -> stringResource(R.string.w16b_cdn_test_fail)
             },
             style = MaterialTheme.typography.bodySmall,
             color = AppContentColors.secondaryText(),

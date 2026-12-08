@@ -8,7 +8,6 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.os.Build
-import android.widget.Toast
 import androidx.compose.foundation.layout.Column
 import com.android.purebilibili.core.ui.AppAlertDialog as AlertDialog
 import com.android.purebilibili.core.ui.components.AppOutlinedTextField as OutlinedTextField
@@ -17,11 +16,6 @@ import com.android.purebilibili.core.ui.components.AppTextButton as TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import com.android.purebilibili.core.ui.AppModalBottomSheet
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.C
@@ -39,9 +33,13 @@ import com.android.purebilibili.feature.plugin.CdnSpeedTest
 import com.android.purebilibili.feature.plugin.PlaybackCdnPreference
 import com.android.purebilibili.feature.plugin.applyPlaybackCdnPreference
 import com.android.purebilibili.feature.plugin.buildPlaybackCdnCandidates
+import com.android.purebilibili.feature.plugin.selectPlaybackCdnUrl
 import com.android.purebilibili.feature.video.ui.pager.buildPortraitCachedMediaSourceFactory
 import com.android.purebilibili.feature.web.WebViewScreen
 import kotlinx.coroutines.launch
+import androidx.compose.ui.res.stringResource
+import com.android.purebilibili.R
+import com.android.purebilibili.core.ui.AppStatusPillBus
 
 /** Actions must belong to the displayed media, never to an unrelated detail ViewModel. */
 data class PiliPlayerMenuActions(
@@ -219,21 +217,21 @@ fun rememberPiliPlayerMenuSession(
     var playingVideoCodec by remember(player) {
         mutableStateOf(player?.currentTracks?.let(::resolvePiliSelectedVideoCodec))
     }
-    val storedCdnService by remember(context) { PiliPlayerMenuStore.cdnService(context) }
-        .collectAsStateWithLifecycle(initialValue = PiliCdnService.AUTO.name)
-    val cdnService = remember(storedCdnService) {
-        PiliCdnService.entries.firstOrNull { it.name == storedCdnService } ?: PiliCdnService.AUTO
+    val storedCdnPreference by remember(context) { SettingsManager.getPlaybackCdnPreference(context) }
+        .collectAsStateWithLifecycle(initialValue = PlaybackCdnPreference.DEFAULT.storageValue)
+    val cdnPreference = remember(storedCdnPreference) {
+        PlaybackCdnPreference.fromStorageValue(storedCdnPreference)
     }
-    val cdnLabels = remember { PiliCdnService.entries.map { it.label } }
+    val cdnLabels = PlaybackCdnPreference.entries.map { stringResource(it.displayNameRes) }
     val originalVideos = remember(actions.videoUrlCandidates, videoUrl) {
         actions.videoUrlCandidates.ifEmpty { listOf(videoUrl) }.filter { it.isNotBlank() }
     }
     val originalAudios = remember(actions.audioUrlCandidates, audioUrl) {
         actions.audioUrlCandidates.ifEmpty { listOf(audioUrl) }.filter { it.isNotBlank() }
     }
-    fun applyCdn(service: PiliCdnService) {
+    fun applyCdn(preference: PlaybackCdnPreference) {
         if (originalVideos.isEmpty() || currentIdentity.first != bvid || currentIdentity.second != cid) return
-        val (video, audio) = if (service == PiliCdnService.AUTO) {
+        val (video, audio) = if (preference == PlaybackCdnPreference.AUTO) {
             val selected = applyPlaybackCdnPreference(
                 candidates = buildPlaybackCdnCandidates(originalVideos, originalAudios),
                 preference = PlaybackCdnPreference.AUTO,
@@ -241,8 +239,8 @@ fun rememberPiliPlayerMenuSession(
             ).first()
             selected.videoUrl to (selected.audioUrl ?: originalAudios.firstOrNull().orEmpty())
         } else {
-            selectPiliCdnUrl(originalVideos, service) to
-                if (originalAudios.isEmpty()) "" else selectPiliCdnUrl(originalAudios, service)
+            selectPlaybackCdnUrl(originalVideos, preference) to
+                if (originalAudios.isEmpty()) "" else selectPlaybackCdnUrl(originalAudios, preference)
         }
         if (video == videoUrl && audio == audioUrl) return
         val replacement = actions.onReplacePlaybackSources
@@ -309,7 +307,7 @@ fun rememberPiliPlayerMenuSession(
         val identity = bvid to cid
         AlertDialog(
             onDismissRequest = { editUrls = false },
-            title = { Text("编辑播放地址") },
+            title = { Text(stringResource(R.string.w9v_edit_play_urls)) },
             text = {
                 Column {
                     Text(title)
@@ -317,7 +315,7 @@ fun rememberPiliPlayerMenuSession(
                         OutlinedTextField(editedVideo, { editedVideo = it }, label = { Text("VIDEO URL") })
                     }
                     com.android.purebilibili.core.ui.ProvideAppHapticScene(com.android.purebilibili.core.ui.AppHapticScene.TEXT) {
-                        OutlinedTextField(editedAudio, { editedAudio = it }, label = { Text("AUDIO URL（可留空）") })
+                        OutlinedTextField(editedAudio, { editedAudio = it }, label = { Text(stringResource(R.string.w9v_audio_url_optional)) })
                     }
                 }
             },
@@ -329,30 +327,20 @@ fun rememberPiliPlayerMenuSession(
                         if (replacement != null) replacement(identity.first, identity.second, editedVideo.trim(), editedAudio.trim())
                         else if (player != null) replacePiliPlayerSources(context, player, editedVideo.trim(), editedAudio.trim())
                     }.onSuccess { editUrls = false }.onFailure {
-                        Toast.makeText(context, it.toUserFriendlyMessage("播放地址替换失败"), Toast.LENGTH_LONG).show()
+                        AppStatusPillBus.showOrToast(context, it.toUserFriendlyMessage(context.getString(R.string.w9v_play_url_replace_failed)))
                     }
-                }) { Text("应用") }
+                }) { Text(stringResource(R.string.w9v_apply)) }
             },
-            dismissButton = { TextButton(onClick = { editUrls = false }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = { editUrls = false }) { Text(stringResource(R.string.w9v_cancel)) } },
         )
     }
     if (showReport) {
-        val reportHeight = LocalConfiguration.current.screenHeightDp.dp * 0.9f
-        AppModalBottomSheet(
-            onDismissRequest = { showReport = false },
-            useWindowPredictiveBack = true,
-            dragHandle = null,
-        ) {
-            androidx.compose.foundation.layout.Box(
-                Modifier.fillMaxWidth().heightIn(max = reportHeight),
-            ) {
-                WebViewScreen(
-                    url = "https://www.bilibili.com/appeal/?avid=$aid",
-                    title = "举报视频",
-                    onBack = { showReport = false },
-                )
-            }
-        }
+        WebViewScreen(
+            url = "https://www.bilibili.com/appeal/?avid=$aid",
+            title = stringResource(R.string.w9v_report_video),
+            onBack = { showReport = false },
+            sheetHeightFraction = 0.9f,
+        )
     }
     return PiliPlayerMenuSession(
         onEditPlayUrl = if (player != null || actions.onReplacePlaybackSources != null) ({ editUrls = true }) else null,
@@ -364,7 +352,7 @@ fun rememberPiliPlayerMenuSession(
         playerVolumeUnavailableReason = if (audioSessionReady) {
             effectAvailability?.unavailableReason
         } else {
-            "音频会话尚未就绪"
+            stringResource(R.string.w9v_audio_session_not_ready)
         },
         audioEffectPreset = audioEffectPreset,
         onAudioEffectPresetChange = if (dspPresetAvailable) ({ preset ->
@@ -416,12 +404,12 @@ fun rememberPiliPlayerMenuSession(
         sleepTimerMinutes = timerMinutes,
         onSleepTimerChange = { minutes ->
             if (sleepTimer != null) sleepTimer.setTimer(minutes)
-            else Toast.makeText(context, "尚无活动播放器", Toast.LENGTH_SHORT).show()
+            else AppStatusPillBus.showOrToast(context, context.getString(R.string.w9v_no_active_player))
         },
         sleepWaitForCurrentVideoEnd = waitForCurrentEnd,
         onSleepWaitForCurrentVideoEndChange = { enabled ->
             if (sleepTimer == null) {
-                Toast.makeText(context, "尚无活动播放器", Toast.LENGTH_SHORT).show()
+                AppStatusPillBus.showOrToast(context, context.getString(R.string.w9v_no_active_player))
             } else if (enabled) {
                 sleepTimer.exitApp = exitApp ?: false
                 sleepTimer.waitForCurrentVideoEnd()
@@ -435,13 +423,13 @@ fun rememberPiliPlayerMenuSession(
             scope.launch { PiliPlayerMenuStore.setSleepExitApp(context, value) }
         },
         cdnServiceLabels = cdnLabels,
-        currentCdnServiceIndex = cdnService.ordinal,
+        currentCdnServiceIndex = cdnPreference.ordinal,
         onCdnServiceSelected = if (player != null || actions.onReplacePlaybackSources != null) ({ index ->
-            PiliCdnService.entries.getOrNull(index)?.let { selected ->
+            PlaybackCdnPreference.entries.getOrNull(index)?.let { selected ->
                 runCatching { applyCdn(selected) }.onSuccess {
-                    scope.launch { PiliPlayerMenuStore.setCdnService(context, selected.name) }
+                    scope.launch { SettingsManager.setPlaybackCdnPreference(context, selected.storageValue) }
                 }.onFailure {
-                    Toast.makeText(context, it.toUserFriendlyMessage("CDN 地址替换失败"), Toast.LENGTH_LONG).show()
+                    AppStatusPillBus.showOrToast(context, it.toUserFriendlyMessage(context.getString(R.string.w9v_cdn_url_replace_failed)))
                 }
             }
         }) else null,
@@ -451,7 +439,7 @@ fun rememberPiliPlayerMenuSession(
 
 /** Replaces only this ExoPlayer, retaining its metadata, playhead, speed and playback intent. */
 fun replacePiliPlayerSources(context: Context, player: ExoPlayer, videoUrl: String, audioUrl: String) {
-    require(isEditablePlaybackUrl(videoUrl) && isEditablePlaybackUrl(audioUrl, true)) { "请输入有效的 HTTP(S) 播放地址" }
+    require(isEditablePlaybackUrl(videoUrl) && isEditablePlaybackUrl(audioUrl, true)) { context.getString(R.string.w9v_invalid_http_play_url) }
     val factory = buildPortraitCachedMediaSourceFactory(context)
     val oldItem = player.currentMediaItem
     val videoItem = (oldItem?.buildUpon() ?: MediaItem.Builder())

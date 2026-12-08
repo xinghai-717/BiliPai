@@ -33,6 +33,9 @@ import androidx.compose.ui.unit.dp
 import com.android.purebilibili.core.ui.AppShapes
 import com.android.purebilibili.core.ui.AppAlertDialog
 import com.android.purebilibili.core.ui.ContainerLevel
+import com.android.purebilibili.R
+import com.android.purebilibili.core.util.localizedString
+import androidx.compose.ui.res.stringResource
 
 /** Material 3 renderer: native AlertDialog hierarchy and standard action buttons. */
 @Composable
@@ -54,12 +57,12 @@ internal fun Material3AppUpdateDialog(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        text = if (state.showReleaseNotesOnly) "更新日志" else "发现新版本",
+                        text = if (state.showReleaseNotesOnly) stringResource(R.string.w16a_upd_changelog_title) else stringResource(R.string.w16a_upd_available_title),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "版本 ${state.update.latestVersion}",
+                        text = stringResource(R.string.w16a_upd_ver_fmt, state.update.latestVersion),
                         style = MaterialTheme.typography.bodyMedium,
                         color = AppContentColors.secondaryText(),
                         maxLines = 1,
@@ -72,7 +75,7 @@ internal fun Material3AppUpdateDialog(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Close,
-                        contentDescription = "关闭",
+                        contentDescription = localizedString(R.string.w15_off, "关闭"),
                     )
                 }
             }
@@ -179,12 +182,12 @@ private fun Material3VersionCard(
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Material3VersionValue(
-                    label = "当前版本",
+                    label = localizedString(R.string.w16a_upd_cur_ver, "当前版本"),
                     value = state.update.currentVersion,
                     modifier = Modifier.weight(1f),
                 )
                 Material3VersionValue(
-                    label = "更新至",
+                    label = localizedString(R.string.w16a_upd_target_ver, "更新至"),
                     value = state.update.latestVersion,
                     emphasized = true,
                     modifier = Modifier.weight(1f),
@@ -192,7 +195,7 @@ private fun Material3VersionCard(
             }
             state.preferredAssetName?.takeUnless { state.showReleaseNotesOnly }?.let { assetName ->
                 Text(
-                    text = "安装包  $assetName",
+                    text = stringResource(R.string.w16a_upd_asset_fmt, assetName),
                     style = MaterialTheme.typography.bodySmall,
                     color = AppContentColors.secondaryText(),
                     maxLines = 1,
@@ -263,9 +266,9 @@ private fun Material3DownloadStatus(
             if (state.status == AppUpdateDownloadStatus.COMPLETED) {
                 Text(
                     text = if (state.checksumProvided) {
-                        "SHA-256 完整性校验已通过"
+                        stringResource(R.string.w16a_upd_sha_ok)
                     } else {
-                        "此 Release 未提供 SHA-256 校验信息"
+                        stringResource(R.string.w16a_upd_no_sha_info)
                     },
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -281,7 +284,7 @@ private fun Material3ReleaseNotes(
 ) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            text = "本次更新",
+            text = localizedString(R.string.about_current_release_title, "本次更新"),
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
         )

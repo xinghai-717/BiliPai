@@ -24,10 +24,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.unit.sp
+import com.android.purebilibili.core.ui.components.appDismissImeOnScroll
 import com.android.purebilibili.core.ui.components.AppLazyColumn as LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -80,7 +82,6 @@ import com.android.purebilibili.core.ui.popup.appGlassDrawerSurface
 import com.android.purebilibili.core.ui.popup.resolveAppGlassSurfaceColor
 import com.android.purebilibili.feature.home.components.LiquidGlassTuning
 import com.android.purebilibili.feature.home.components.LocalLiquidGlassRenderConfig
-import coil3.compose.AsyncImage
 import com.android.purebilibili.R
 import com.android.purebilibili.core.database.entity.SearchHistory
 import com.android.purebilibili.core.ui.AppAlertDialog
@@ -106,12 +107,13 @@ import com.android.purebilibili.navigation3.NavigationControlMotionGroup
 import com.android.purebilibili.navigation3.rememberSystemWindowControlNeighborModifier
 import com.android.purebilibili.navigation3.rememberSystemWindowNavigationControl
 import top.yukonga.miuix.kmp.blur.Backdrop as MiuixBackdrop
+import com.android.purebilibili.core.util.localizedString
 
 private const val SEARCH_HIGHLIGHT_START_TOKEN = "§hl§"
 private const val SEARCH_HIGHLIGHT_END_TOKEN = "§/hl§"
 
 internal fun resolveSearchKeywordSectionToggleLabel(enabled: Boolean): String {
-    return if (enabled) "隐藏" else "显示"
+    return if (enabled) localizedString(R.string.w14_srch_hide, "隐藏") else localizedString(R.string.w14_srch_show, "显示")
 }
 
 internal fun shouldShowSearchKeywordSectionVisibilityToggle(
@@ -124,7 +126,7 @@ internal fun resolveSearchKeywordSectionToggleContentDescription(
 ): String = resolveSearchKeywordSectionToggleLabel(enabled) + title
 
 internal fun resolveSearchKeywordSectionHiddenText(title: String): String {
-    return "已隐藏$title"
+    return localizedString(R.string.w14_srch_hidden_fmt, "已隐藏$title", title)
 }
 
 internal fun shouldUseCompactSearchSectionActions(widthDp: Int, fontScale: Float): Boolean =
@@ -284,7 +286,7 @@ fun SearchLandingContent(
     @Composable
     fun TrendingSection() {
         SearchKeywordSection(
-            title = "大家都在搜",
+            title = stringResource(R.string.w8h_search_hot_title),
             items = hotList,
             columns = layoutPolicy.hotSearchColumns,
             enabled = hotSearchEnabled,
@@ -396,6 +398,8 @@ fun SearchLandingContent(
             modifier = modifier
                 .responsiveContentWidth(maxWidth = resolveSearchMaxContentWidth())
                 .fillMaxSize()
+                .imePadding()
+                .appDismissImeOnScroll()
         ) {
             if (showHotSection || showDiscoverSection) LazyColumn(
                 modifier = Modifier
@@ -432,7 +436,9 @@ fun SearchLandingContent(
             state = historyListState,
             modifier = modifier
                 .fillMaxSize()
-                .responsiveContentWidth(),
+                .responsiveContentWidth()
+                .imePadding()
+                .appDismissImeOnScroll(),
             contentPadding = PaddingValues(
                 top = contentTopPadding,
                 bottom = bottomPadding,
@@ -517,6 +523,9 @@ fun SearchSuggestionDropdown(
     onDismiss: () -> Unit = {},
     /** 需要区分 UP 条目与关键词时由底栏传入；搜索页保持原有字符串回调。 */
     onSuggestionModelClick: ((SearchSuggestionUiModel) -> Unit)? = null,
+    onFillQuery: ((String) -> Unit)? = null,
+    onUpDirectClick: ((SearchSuggestionUiModel) -> Unit)? = null,
+    onPgcDirectClick: ((SearchSuggestionUiModel) -> Unit)? = null,
 ) {
     if (suggestions.isEmpty()) return
     val handleSuggestionClick: (SearchSuggestionUiModel) -> Unit = { suggestion ->
@@ -581,6 +590,9 @@ fun SearchSuggestionDropdown(
                     SearchSuggestionList(
                         suggestions = suggestions,
                         onSuggestionClick = handleSuggestionClick,
+                        onFillQuery = onFillQuery,
+                        onUpDirectClick = onUpDirectClick,
+                        onPgcDirectClick = onPgcDirectClick,
                         modifier = Modifier.padding(vertical = 8.dp),
                         dividerColor = outline,
                     )
@@ -615,6 +627,9 @@ fun SearchSuggestionDropdown(
             SearchSuggestionList(
                 suggestions = suggestions,
                 onSuggestionClick = handleSuggestionClick,
+                onFillQuery = onFillQuery,
+                onUpDirectClick = onUpDirectClick,
+                onPgcDirectClick = onPgcDirectClick,
                 modifier = Modifier.padding(vertical = 8.dp),
                 dividerColor = outline,
             )
@@ -627,76 +642,84 @@ fun SearchSuggestionDropdown(
     }
 }
 
-/** 联想条目列表由搜索页下拉框与底栏搜索面板共用，保证富文本高亮与分割线一致。 */
+/** 联想条目列表由搜索页下拉框与底栏搜索面板共用，保证富文本高亮、直达卡与分割线一致。 */
 @Composable
 internal fun SearchSuggestionList(
     suggestions: List<SearchSuggestionUiModel>,
     onSuggestionClick: (SearchSuggestionUiModel) -> Unit,
     modifier: Modifier = Modifier,
     dividerColor: Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+    onFillQuery: ((String) -> Unit)? = null,
+    onUpDirectClick: ((SearchSuggestionUiModel) -> Unit)? = null,
+    onPgcDirectClick: ((SearchSuggestionUiModel) -> Unit)? = null,
 ) {
     if (suggestions.isEmpty()) return
     // 同窗宿主会把正文先按 intrinsic 宽度测量；fillMaxWidth 让分隔线与条目通到弹窗右边缘。
     Column(modifier = modifier.fillMaxWidth()) {
         suggestions.forEachIndexed { index, suggestion ->
-            // 同窗玻璃菜单内由宿主负责命中项按压、滑选和点击分发；
-            // 普通内联列表（含底栏搜索面板的 Dialog）仍使用原有点击修饰。
-            val clickModifier = if (LocalAppGlassMenuScope.current != null) {
-                Modifier.glassMenuItem(
-                    enabled = true,
-                    dismissOnClick = true,
-                    onClick = { onSuggestionClick(suggestion) },
+            when (suggestion.kind) {
+                SearchSuggestionKind.UP_DIRECT -> UpDirectSuggestionRow(
+                    item = suggestion,
+                    onClick = {
+                        onUpDirectClick?.invoke(suggestion) ?: onSuggestionClick(suggestion)
+                    },
                 )
-            } else {
-                Modifier.appActionClickable { onSuggestionClick(suggestion) }
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(clickModifier)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (suggestion.kind == SearchSuggestionKind.FOLLOWED_UP) {
-                    // 关注 UP 用圆形头像，点击后由导航层直接页内筛选，不需要再输入一次。
-                    if (suggestion.avatarUrl.isNullOrBlank()) {
-                        AppIcon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = null,
-                            tint = AppContentColors.secondaryText().copy(alpha = 0.7f),
-                            modifier = Modifier.size(28.dp)
+                SearchSuggestionKind.PGC_DIRECT -> PgcDirectSuggestionRow(
+                    item = suggestion,
+                    onClick = {
+                        onPgcDirectClick?.invoke(suggestion) ?: onSuggestionClick(suggestion)
+                    },
+                )
+                SearchSuggestionKind.KEYWORD -> KeywordSuggestionRow(
+                    item = suggestion,
+                    onClick = { onSuggestionClick(suggestion) },
+                    onFillClick = onFillQuery?.let { fill -> { fill(suggestion.keyword) } },
+                )
+                SearchSuggestionKind.FOLLOWED_UP -> {
+                    // 同窗玻璃菜单内由宿主负责命中项按压、滑选和点击分发；
+                    // 普通内联列表（含底栏搜索面板的 Dialog）仍使用原有点击修饰。
+                    val clickModifier = if (LocalAppGlassMenuScope.current != null) {
+                        Modifier.glassMenuItem(
+                            enabled = true,
+                            dismissOnClick = true,
+                            onClick = { onSuggestionClick(suggestion) },
                         )
                     } else {
-                        PageAwareAsyncImage(
-                            model = suggestion.avatarUrl,
-                            contentDescription = null,
-                            modifier = Modifier.size(28.dp).clip(CircleShape),
+                        Modifier.appActionClickable { onSuggestionClick(suggestion) }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(clickModifier)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // 关注 UP 用圆形头像，点击后由导航层直接页内筛选，不需要再输入一次。
+                        if (suggestion.avatarUrl.isNullOrBlank()) {
+                            AppIcon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = AppContentColors.secondaryText().copy(alpha = 0.7f),
+                                modifier = Modifier.size(28.dp)
+                            )
+                        } else {
+                            PageAwareAsyncImage(
+                                model = suggestion.avatarUrl,
+                                contentDescription = null,
+                                modifier = Modifier.size(28.dp).clip(CircleShape),
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(AppSpacingTokens.Medium))
+                        AppText(
+                            text = androidx.compose.ui.text.AnnotatedString(suggestion.keyword),
+                            color = AppContentColors.primaryText(),
+                            style = MaterialTheme.typography.bodyLarge,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
                     }
-                } else {
-                    AppIcon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = null,
-                        tint = AppContentColors.secondaryText().copy(alpha = 0.7f),
-                        modifier = Modifier.size(18.dp)
-                    )
                 }
-                Spacer(modifier = Modifier.width(AppSpacingTokens.Medium))
-                AppText(
-                    text = if (suggestion.kind == SearchSuggestionKind.FOLLOWED_UP) {
-                        androidx.compose.ui.text.AnnotatedString(suggestion.keyword)
-                    } else {
-                        rememberSuggestionAnnotatedText(
-                            richText = suggestion.richText,
-                            fallback = suggestion.keyword
-                        )
-                    },
-                    color = AppContentColors.primaryText(),
-                    style = MaterialTheme.typography.bodyLarge,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
             }
             if (index != suggestions.lastIndex) {
                 AppHorizontalDivider(
@@ -775,36 +798,36 @@ private fun SearchKeywordSection(
                 }
                 if (error != null) {
                     SearchInlineMessage(
-                        title = "刷新失败",
+                        title = stringResource(R.string.w8h_search_refresh_failed),
                         message = error,
-                        actionLabel = "重试",
+                        actionLabel = stringResource(R.string.w8h_retry),
                         onAction = onRefresh
                     )
                 }
             }
             SearchLandingSectionMode.LOADING -> {
-                SearchInlineMessage(title = "正在加载")
+                SearchInlineMessage(title = stringResource(R.string.w8h_loading))
             }
             SearchLandingSectionMode.ERROR -> {
                 SearchInlineMessage(
-                    title = "加载失败",
+                    title = stringResource(com.android.purebilibili.R.string.w8s_load_failed),
                     message = error,
-                    actionLabel = "重试",
+                    actionLabel = stringResource(R.string.w8h_retry),
                     onAction = onRefresh
                 )
             }
             SearchLandingSectionMode.EMPTY -> {
                 SearchInlineMessage(
-                    title = "暂无内容",
-                    message = "稍后再试或直接输入关键词",
-                    actionLabel = "刷新",
+                    title = stringResource(com.android.purebilibili.R.string.w8s_empty_content),
+                    message = stringResource(R.string.w8h_search_empty_hint),
+                    actionLabel = stringResource(R.string.w8h_refresh),
                     onAction = onRefresh
                 )
             }
             SearchLandingSectionMode.HIDDEN -> {
                 Spacer(modifier = Modifier.height(12.dp))
                 AppText(
-                    text = resolveSearchKeywordSectionHiddenText(title),
+                    text = stringResource(R.string.w8h_search_hidden_section_format, title),
                     style = MaterialTheme.typography.bodyMedium,
                     color = AppContentColors.secondaryText()
                 )
@@ -894,7 +917,7 @@ private fun SearchKeywordSectionHeader(
                 )
                 if (!useCompactActions && trending != null) {
                     SearchKeywordHeaderTextAction(
-                        text = "完整榜单",
+                        text = stringResource(R.string.w8h_search_full_ranking),
                         icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                         onClick = trending.onClick,
                         modifier = trending.modifier,
@@ -910,7 +933,7 @@ private fun SearchKeywordSectionHeader(
                     AppIconButton(onClick = trending.onClick, modifier = Modifier.size(iconActionSize).then(trending.modifier)) {
                         AppIcon(
                             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = "完整榜单",
+                            contentDescription = stringResource(R.string.w8h_search_full_ranking),
                             tint = actionColor,
                             modifier = Modifier.size(20.dp),
                         )
@@ -945,7 +968,7 @@ private fun SearchKeywordSectionHeader(
                     AppIconButton(onClick = onToggleEnabled, modifier = Modifier.size(iconActionSize).then(toggleMotion)) {
                         AppIcon(
                             imageVector = if (enabled) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                            contentDescription = resolveSearchKeywordSectionToggleContentDescription(enabled, title),
+                            contentDescription = stringResource(if (enabled) R.string.w8h_search_hide_btn else R.string.w8h_search_show_btn) + title,
                             tint = actionColor,
                             modifier = Modifier.size(20.dp),
                         )
@@ -1024,7 +1047,7 @@ private fun SearchDiscoverOriginalCell(
                 when {
                     item.iconUrl != null -> {
                         Spacer(modifier = Modifier.width(AppSpacingTokens.ExtraSmall))
-                        AsyncImage(
+                        PageAwareAsyncImage(
                             model = item.iconUrl,
                             contentDescription = null,
                             modifier = Modifier.size(width = 20.dp, height = 15.dp)
@@ -1033,7 +1056,7 @@ private fun SearchDiscoverOriginalCell(
                     item.showLiveBadge -> {
                         Spacer(modifier = Modifier.width(AppSpacingTokens.ExtraSmall))
                         SearchKeywordBadge(
-                            text = "直播中",
+                            text = stringResource(R.string.w8h_live_streaming_badge),
                             containerColor = AppContentColors.error(),
                             contentColor = MaterialTheme.colorScheme.onError
                         )
@@ -1077,14 +1100,14 @@ private fun SearchKeywordCell(
         if (hasTrailing) {
             Spacer(modifier = Modifier.width(3.dp))
             when {
-                item.iconUrl != null -> AsyncImage(
+                item.iconUrl != null -> PageAwareAsyncImage(
                     model = item.iconUrl,
                     contentDescription = null,
                     contentScale = androidx.compose.ui.layout.ContentScale.Fit,
                     modifier = Modifier.height(14.dp).widthIn(max = 20.dp)
                 )
                 item.showLiveBadge -> SearchKeywordBadge(
-                    text = "直播中",
+                    text = stringResource(R.string.w8h_live_streaming_badge),
                     containerColor = AppContentColors.error(),
                     contentColor = MaterialTheme.colorScheme.onError
                 )
@@ -1150,7 +1173,7 @@ private fun SearchHistoryHeader(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 AppText(
-                    text = "搜索历史",
+                    text = stringResource(R.string.w8h_search_history_title),
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontWeight = FontWeight.SemiBold
                     )
@@ -1174,16 +1197,16 @@ private fun SearchHistoryHeader(
                     val recording = shouldRecordSearchHistory(recordSearchHistory, globalPrivacyMode)
                     AppIcon(
                         imageVector = if (recording) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
-                        contentDescription = if (recording) "关闭搜索历史记录" else "开启搜索历史记录",
+                        contentDescription = stringResource(if (recording) R.string.w8h_search_history_off_desc else R.string.w8h_search_history_on_desc),
                         modifier = Modifier.size(18.dp),
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     AppText(
-                        text = when {
-                            globalPrivacyMode -> "全局无痕"
-                            recording -> "记录中"
-                            else -> "无痕搜索"
-                        },
+                        text = stringResource(when {
+                            globalPrivacyMode -> R.string.w8h_search_privacy_global
+                            recording -> R.string.w8h_search_privacy_recording
+                            else -> R.string.w8h_search_privacy_paused
+                        }),
                         style = com.android.purebilibili.core.ui.appCompactChipBaseTextStyle(),
                     )
                 }
@@ -1191,16 +1214,16 @@ private fun SearchHistoryHeader(
                     AppTextButton(onClick = onClear) {
                         AppIcon(
                             imageVector = Icons.Outlined.ClearAll,
-                            contentDescription = "清空",
+                            contentDescription = stringResource(R.string.w8h_clear),
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(modifier = Modifier.width(2.dp))
-                        AppText(text = "清空", style = MaterialTheme.typography.labelLarge)
+                        AppText(text = stringResource(R.string.w8h_clear), style = MaterialTheme.typography.labelLarge)
                     }
                     AppIconButton(onClick = onToggleExpanded) {
                         AppIcon(
                             imageVector = Icons.Rounded.KeyboardArrowUp,
-                            contentDescription = if (expanded) "收起搜索历史" else "展开搜索历史",
+                            contentDescription = stringResource(if (expanded) R.string.w8h_search_history_collapse else R.string.w8h_search_history_expand),
                             modifier = Modifier
                                 .size(20.dp)
                                 .graphicsLayer { rotationZ = expandArrowRotation },
@@ -1212,7 +1235,7 @@ private fun SearchHistoryHeader(
         Spacer(modifier = Modifier.height(AppSpacingTokens.ExtraSmall))
         if (!hasHistory) {
             AppText(
-                text = if (recordSearchHistory && !globalPrivacyMode) "暂无搜索历史" else "新搜索不会记录到历史，已有记录会保留",
+                text = stringResource(if (recordSearchHistory && !globalPrivacyMode) R.string.w8h_search_history_empty else R.string.w8h_search_history_incognito_hint),
                 style = MaterialTheme.typography.bodyMedium,
                 color = AppContentColors.secondaryText(),
             )
@@ -1259,7 +1282,7 @@ private fun SearchHistoryRow(
                 ) {
                     AppIcon(
                         imageVector = Icons.Outlined.Close,
-                        contentDescription = "删除",
+                        contentDescription = stringResource(R.string.w8h_delete),
                         tint = AppContentColors.secondaryText().copy(0.5f),
                         modifier = Modifier.size(14.dp)
                     )

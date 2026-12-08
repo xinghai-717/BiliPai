@@ -31,6 +31,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import java.io.File
 import java.security.MessageDigest
+import com.android.purebilibili.R
+import com.android.purebilibili.core.util.localizedString
 
 /**
  * 播放器基类 ViewModel
@@ -141,7 +143,7 @@ abstract class BasePlayerViewModel : ViewModel() {
         val player = exoPlayer ?: return
         dismissSponsorSkipButton()
         player.seekTo(segment.endTimeMs)
-        onSponsorPlaybackFeedback("已跳过: ${segment.categoryName}")
+        onSponsorPlaybackFeedback(localizedString(R.string.w17_sb_skipped_cat_fmt, "已跳过: ${segment.categoryName}", segment.categoryName))
     }
 
     fun dismissSponsorSkipButton() {
@@ -232,7 +234,8 @@ abstract class BasePlayerViewModel : ViewModel() {
     ): MediaSource? {
         if (manifest.isNullOrBlank()) return null
         val context = NetworkModule.appContext ?: return null
-        val manifestUri = writeDashManifest(context, manifest) ?: return null
+        val manifestFactory = com.android.purebilibili.feature.video.playback.dash
+            .createInMemoryDashManifestDataSourceFactory(manifest)
         val headers = mapOf(
             "Referer" to referer,
             "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
@@ -243,25 +246,13 @@ abstract class BasePlayerViewModel : ViewModel() {
         val cachedFactory = PlaybackMediaCache.buildCachedDataSourceFactory(context, upstreamFactory)
         val dataSourceFactory: DataSource.Factory = DefaultDataSource.Factory(context, cachedFactory)
         val mediaItem = MediaItem.Builder()
-            .setUri(manifestUri)
+            .setUri(com.android.purebilibili.feature.video.playback.dash.IN_MEMORY_DASH_MANIFEST_URI)
             .setMimeType(MimeTypes.APPLICATION_MPD)
             .build()
-        return DashMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem)
-    }
-
-    private fun writeDashManifest(context: Context, manifest: String): Uri? {
-        return runCatching {
-            val digest = MessageDigest.getInstance("SHA-256")
-                .digest(manifest.toByteArray())
-                .take(12)
-                .joinToString(separator = "") { byte -> "%02x".format(byte) }
-            val directory = File(context.cacheDir, "bangumi_dash_manifests").apply { mkdirs() }
-            val file = File(directory, "dash_$digest.mpd")
-            if (!file.exists()) file.writeText(manifest)
-            Uri.fromFile(file)
-        }.onFailure { error ->
-            Logger.w(TAG, "⚠️ 无法写入课程 DASH manifest: ${error.message}")
-        }.getOrNull()
+        return DashMediaSource.Factory(
+            androidx.media3.exoplayer.dash.DefaultDashChunkSource.Factory(dataSourceFactory),
+            manifestFactory,
+        ).createMediaSource(mediaItem)
     }
 
     /**

@@ -1,5 +1,8 @@
 package com.android.purebilibili.feature.live
 
+import com.android.purebilibili.core.ui.components.PageAwareAsyncImage
+import androidx.compose.ui.res.stringResource
+import com.android.purebilibili.R
 import com.android.purebilibili.core.util.toUserFriendlyMessage
 
 import com.android.purebilibili.core.player.isInMultiWindowPlaybackMode
@@ -96,7 +99,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
-import coil3.compose.AsyncImage
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -107,7 +109,7 @@ import com.android.purebilibili.feature.video.danmaku.shouldUseIndependentDanmak
 import com.android.purebilibili.core.ui.LocalVisualWorkAllowed
 import com.android.purebilibili.core.ui.shouldRunVisualWork
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
@@ -207,6 +209,7 @@ import kotlin.math.roundToInt
 import androidx.lifecycle.compose.currentStateAsState
 import com.android.purebilibili.feature.video.playback.session.PlaybackWindowLifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.android.purebilibili.core.util.localizedString
 
 private const val TAG = "LivePlayerScreen"
 
@@ -226,6 +229,7 @@ fun LivePlayerScreen(
     onSearchSelectedText: ((String) -> Unit)? = null,
     onOpenSelectedVideo: ((BilibiliNavigationTarget.Video) -> Unit)? = null,
 ) {
+    val context = LocalContext.current
     val settingsStyle = LocalAppUiStyle.current
     val settingsIconStyle = LocalAppIconStyle.current
     LiveRoomTheme {
@@ -241,12 +245,12 @@ fun LivePlayerScreen(
                     buildList {
                         if (onOpenSelectedVideo != null) {
                             val video = BilibiliNavigationTargetParser.parse(selection) as? BilibiliNavigationTarget.Video
-                            if (video != null) add(AppSelectedTextAction("视频") {
+                            if (video != null) add(AppSelectedTextAction(context.getString(R.string.sm_live_action_video)) {
                                 onOpenSelectedVideo(video)
                             })
                         }
                         if (onSearchSelectedText != null) {
-                            add(AppSelectedTextAction("搜索", onSearchSelectedText))
+                            add(AppSelectedTextAction(context.getString(R.string.common_search), onSearchSelectedText))
                         }
                     }
                 },
@@ -332,7 +336,7 @@ private fun LiveRoomScreen(
     var showStreamSourceSheet by remember { mutableStateOf(false) }
     fun openDanmakuInput(showEmoticons: Boolean = false) {
         if (siteId == "bilibili" && !canInteractWithRoom) {
-            showLiveFeedback("账号未登录")
+            showLiveFeedback(context.getString(R.string.sm_live_not_logged_in))
             return
         }
         showEmoticonSheet = showEmoticons
@@ -425,7 +429,7 @@ private fun LiveRoomScreen(
         ?.qualityList
         ?.find { it.qn == successState.currentQuality }
         ?.desc
-        ?: "自动"
+        ?: context.getString(R.string.sm_live_quality_auto)
 
     // 当前线路描述（协议·编码·线路号），供手动线路切换入口展示
     // Haze blur 状态 (用于侧边栏实时模糊)
@@ -594,7 +598,7 @@ private fun LiveRoomScreen(
     fun captureLiveScreenshot() {
         val playerView = playerViewRef
         if (playerView == null) {
-            showLiveFeedback("截图失败：播放器未就绪")
+            showLiveFeedback(context.getString(R.string.sm_live_screenshot_not_ready))
         } else {
             captureAndShareScreenshot(playerView, 0, 0, liveRoomTitle)
         }
@@ -603,8 +607,8 @@ private fun LiveRoomScreen(
     fun copyLiveUrl() {
         val liveUrl = "https://live.bilibili.com/$roomId"
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("直播间链接", liveUrl))
-        showLiveFeedback("已复制直播间链接")
+        clipboard.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.sm_live_room_link_label), liveUrl))
+        showLiveFeedback(context.getString(R.string.sm_live_room_link_copied))
     }
 
     fun shareLiveUrl() {
@@ -613,7 +617,7 @@ private fun LiveRoomScreen(
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, liveUrl)
         }
-        context.startActivity(Intent.createChooser(sendIntent, "分享直播间"))
+        context.startActivity(Intent.createChooser(sendIntent, context.getString(R.string.sm_live_share_room)))
     }
 
     fun openLiveUrl() {
@@ -624,13 +628,13 @@ private fun LiveRoomScreen(
 
     fun openBlockSettings() {
         if (canInteractWithRoom) showBlockDialog = true
-        else showLiveFeedback("账号未登录")
+        else showLiveFeedback(context.getString(R.string.sm_live_not_logged_in))
     }
 
     fun openRedPocket(info: LiveRedPocketInfo) {
         val url = info.h5Url
         if (url.isBlank()) {
-            showLiveFeedback("红包入口暂不可用")
+            showLiveFeedback(context.getString(R.string.sm_live_red_pocket_unavailable))
             return
         }
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
@@ -651,7 +655,7 @@ private fun LiveRoomScreen(
                 .filter { it.isNotBlank() }
                 .joinToString(separator = "\n")
             SettingsManager.setDanmakuBlockRulesRaw(context, nextRaw, scope)
-            showLiveFeedback("已加入屏蔽词")
+            showLiveFeedback(context.getString(R.string.sm_live_block_word_added))
         }
     }
 
@@ -676,7 +680,7 @@ private fun LiveRoomScreen(
         }
         isPipRequested = false
         miniPlayerManager.updatePlaybackRoutePipRequest(false)
-        showLiveFeedback("无法进入画中画")
+        showLiveFeedback(context.getString(R.string.sm_live_pip_failed))
     }
 
     LaunchedEffect(viewModel) {
@@ -721,14 +725,17 @@ private fun LiveRoomScreen(
         val buvid3 = com.android.purebilibili.core.store.TokenManager.buvid3Cache ?: ""
         val cookies = "SESSDATA=$sessData; buvid3=$buvid3"
 
-        DefaultHttpDataSource.Factory()
+        // 直播流切至共享 playbackOkHttpClient，复用 AppDns、Happy Eyeballs、连接池及媒体分流代理策略。
+        OkHttpDataSource.Factory(
+            okhttp3.Call.Factory { request ->
+                com.android.purebilibili.core.network.NetworkModule.playbackOkHttpClient.newCall(request)
+            }
+        )
             .setDefaultRequestProperties(mapOf(
                 "Referer" to "https://live.bilibili.com/$roomId",
                 "User-Agent" to "Mozilla/5.0 (Linux; Android 11; Pixel 5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
                 "Cookie" to cookies
             ))
-            .setConnectTimeoutMs(15000)
-            .setReadTimeoutMs(15000)
     }
 
     val exoPlayer = remember(dataSourceFactory) {
@@ -761,7 +768,7 @@ private fun LiveRoomScreen(
         val newValue = !backgroundPlaybackEnabled
         backgroundSession.select(newValue)
         coroutineScope.launch { backgroundSession.saveIfRemembered(context, newValue) }
-        showLiveFeedback(if (newValue) "已开启后台播放" else "已关闭后台播放")
+        showLiveFeedback(context.getString(if (newValue) R.string.sm_live_bg_play_on else R.string.sm_live_bg_play_off))
     }
     com.android.purebilibili.feature.video.screen.VideoDetailKeepScreenOnEffect(
         window = activity?.window,
@@ -883,7 +890,7 @@ private fun LiveRoomScreen(
             miniPlayerManager.markLeavingByNavigation(forceStop = true)
             activity?.finishAffinity()
         } else {
-            showLiveFeedback("定时结束，已暂停直播")
+            showLiveFeedback(context.getString(R.string.sm_live_timer_paused_toast))
         }
     }
 
@@ -925,7 +932,7 @@ private fun LiveRoomScreen(
                 cover = liveCover,
                 player = exoPlayer,
                 qualityId = nearbyLiveQualityId,
-                qualityLabel = currentQualityDesc.takeUnless { it == "自动" }.orEmpty(),
+                qualityLabel = currentQualityDesc.takeUnless { it == context.getString(R.string.sm_live_quality_auto) }.orEmpty(),
                 danmakuEnabled = nearbyLiveDanmakuEnabled,
                 availableQualityIds = nearbyLiveAvailableQualities,
                 onChangeQuality = { viewModel.changeQuality(it) },
@@ -939,11 +946,29 @@ private fun LiveRoomScreen(
     // ... (播放监听与 URL 管理保持不变)
 
     // 播放状态监听
+    val playUrl = (uiState as? LivePlayerState.Success)?.playUrl
+    val currentPlaybackRevision = successState?.playbackRevision ?: 0L
+    val currentPlayUrlState by rememberUpdatedState(playUrl)
+    val currentPlaybackRevisionState by rememberUpdatedState(currentPlaybackRevision)
+    var livePlayWhenReady by remember(exoPlayer) { mutableStateOf(exoPlayer.playWhenReady) }
+    var liveReadySourceKey by remember(exoPlayer) { mutableStateOf<Pair<String, Long>?>(null) }
+    val hasPlaybackReadyForCurrentSource =
+        !playUrl.isNullOrEmpty() && liveReadySourceKey == (playUrl to currentPlaybackRevision)
+
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
                 liveVideoSize = videoSize
                 viewModel.updateVideoOrientation(videoSize.width, videoSize.height, videoSize.pixelWidthHeightRatio)
+            }
+
+            override fun onRenderedFirstFrame() {
+                currentPlayUrlState?.takeIf { it.isNotEmpty() }?.let { activeUrl ->
+                    liveReadySourceKey = activeUrl to currentPlaybackRevisionState
+                }
+                viewModel.onFirstFrameRendered()
+                CrashReporter.markLivePlaybackStage("first_frame_rendered")
+                Logger.d("LiveStartup", "room=$bilibiliRoomId stage=first_frame rev=$currentPlaybackRevisionState")
             }
 
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
@@ -962,7 +987,7 @@ private fun LiveRoomScreen(
                         CrashReporter.markLivePlaybackStage("recover_next_source")
                         Logger.w(
                             TAG,
-                            "直播源播放失败，切换备用线路：code=${httpResponseCode ?: error.errorCode}"
+                            localizedString(R.string.w12_live_source_failed_switch_fmt, localizedString(R.string.w12_live_source_failed_switch_fmt, "直播源播放失败，切换备用线路：code=${httpResponseCode ?: error.errorCode}", (httpResponseCode ?: error.errorCode).toString()), (httpResponseCode ?: error.errorCode).toString())
                         )
                         viewModel.tryNextUrl()
                     }
@@ -981,6 +1006,9 @@ private fun LiveRoomScreen(
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
                 if (playing) {
+                    currentPlayUrlState?.takeIf { it.isNotEmpty() }?.let { activeUrl ->
+                        liveReadySourceKey = activeUrl to currentPlaybackRevisionState
+                    }
                     viewModel.onPlaybackStarted()
                     if (currentAutoEnterFullscreen && !didAutoEnterFullscreen) {
                         didAutoEnterFullscreen = true
@@ -990,10 +1018,16 @@ private fun LiveRoomScreen(
                 CrashReporter.markLivePlaybackStage(if (playing) "playing" else "not_playing")
             }
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                livePlayWhenReady = playWhenReady
                 viewModel.setLivePlaybackRequested(playWhenReady)
             }
             // 📺 [新增] 直播流结束时自动关闭小窗
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) {
+                    currentPlayUrlState?.takeIf { it.isNotEmpty() }?.let { activeUrl ->
+                        liveReadySourceKey = activeUrl to currentPlaybackRevisionState
+                    }
+                }
                 val isMiniLiveMode = miniPlayerManager.isMiniMode && miniPlayerManager.isLiveMode
                 if (playbackState == Player.STATE_ENDED && isMiniLiveMode) {
                     Logger.d(TAG, "📺 直播流结束，自动关闭小窗")
@@ -1021,6 +1055,38 @@ private fun LiveRoomScreen(
         onDispose { exoPlayer.removeListener(listener) }
     }
 
+    // 慢源首帧等待预算：连得上但迟迟不出首帧且仍有备用线路时主动换源，避免死等 15s 读超时。
+    LaunchedEffect(
+        exoPlayer,
+        playUrl,
+        currentPlaybackRevision,
+        livePlayWhenReady,
+        hasPlaybackReadyForCurrentSource,
+    ) {
+        if (!shouldScheduleLiveFirstFrameTimeout(
+                playUrl = playUrl,
+                playWhenReady = livePlayWhenReady,
+                hasPlaybackReady = hasPlaybackReadyForCurrentSource,
+                hasAlternativeSource = viewModel.hasAlternativeLiveSource(),
+            )
+        ) {
+            return@LaunchedEffect
+        }
+        kotlinx.coroutines.delay(LIVE_FIRST_FRAME_TIMEOUT_MS)
+        if (exoPlayer.playWhenReady &&
+            exoPlayer.playbackState != Player.STATE_READY &&
+            !exoPlayer.isPlaying &&
+            viewModel.hasAlternativeLiveSource()
+        ) {
+            CrashReporter.markLivePlaybackStage("recover_first_frame_timeout")
+            Logger.w(
+                "LiveStartup",
+                "room=$bilibiliRoomId stage=first_frame_timeout_switch rev=$currentPlaybackRevision timeoutMs=$LIVE_FIRST_FRAME_TIMEOUT_MS"
+            )
+            viewModel.tryNextUrl()
+        }
+    }
+
     // 播放 URL 管理
     LaunchedEffect(siteId, roomId) {
         val savedQuality = SettingsManager.getLivePreferredQuality(
@@ -1029,7 +1095,6 @@ private fun LiveRoomScreen(
         viewModel.loadLiveStream(bilibiliRoomId, qn = savedQuality)
     }
     // 刷新地址即使返回相同 URL，也需要重新 prepare 已失败的播放源。
-    val playUrl = (uiState as? LivePlayerState.Success)?.playUrl
     LaunchedEffect(exoPlayer, playUrl, successState?.playbackRevision) {
         if (!playUrl.isNullOrEmpty()) {
             CrashReporter.markLivePlaybackStage("prepare_media_source")
@@ -1039,8 +1104,8 @@ private fun LiveRoomScreen(
                 exoPlayer.setMediaItem(MediaItem.fromUri(playUrl))
                 exoPlayer.prepare()
                 miniPlayerManager.updateMediaMetadata(
-                    title = liveTitle.ifBlank { "直播中" },
-                    artist = uname.ifBlank { "直播" },
+                    title = liveTitle.ifBlank { context.getString(R.string.sm_live_status_streaming) },
+                    artist = uname.ifBlank { context.getString(R.string.sm_live_generic) },
                     coverUrl = liveCover
                 )
                 CrashReporter.markLivePlaybackStage("media_source_prepared")
@@ -1067,7 +1132,9 @@ private fun LiveRoomScreen(
     DisposableEffect(lifecycleOwner, activity) {
         val playbackLifecycle = PlaybackWindowLifecycle()
         val observer = LifecycleEventObserver { _, event ->
-            when (playbackLifecycle.playbackEvent(event, activity.isInMultiWindowPlaybackMode())) {
+            val keepVisiblePlayback = activity.isInMultiWindowPlaybackMode() ||
+                com.android.purebilibili.feature.web.WebSheetWindows.contains(activity)
+            when (playbackLifecycle.playbackEvent(event, keepVisiblePlayback)) {
                 Lifecycle.Event.ON_PAUSE -> {
                     val isInPictureInPictureMode =
                         android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N &&
@@ -1272,7 +1339,7 @@ private fun LiveRoomScreen(
     }
     val onSuperChatReport: (LiveDanmakuItem) -> Unit = { item ->
         if (canInteractWithRoom) reportTarget = item
-        else showLiveFeedback("账号未登录")
+        else showLiveFeedback(context.getString(R.string.sm_live_not_logged_in))
     }
     var superChatDialogWindow by remember(roomId, siteId) { mutableStateOf<WindowInfo?>(null) }
     val onSuperChatDialogWindowChanged: (WindowInfo, Boolean) -> Unit = remember(roomId, siteId) {
@@ -1403,7 +1470,7 @@ private fun LiveRoomScreen(
                 }
                 // 封面常驻就绪，避免侧滑或点击返回隐藏 PlayerView 首帧才异步挂载封面造成闪黑。
                 if (liveCover.isNotBlank()) {
-                    AsyncImage(
+                    PageAwareAsyncImage(
                         model = com.android.purebilibili.core.util.FormatUtils.fixImageUrl(liveCover),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
@@ -1451,7 +1518,7 @@ private fun LiveRoomScreen(
                     onUserClick = onUserClick,
                     onReport = { item ->
                         if (canInteractWithRoom) reportTarget = item
-                        else showLiveFeedback("请先登录")
+                        else showLiveFeedback(context.getString(R.string.sm_live_login_required))
                     },
                     isFullscreen = isFullscreen,
                     displayArea = liveDanmakuDisplayArea,
@@ -1564,7 +1631,7 @@ private fun LiveRoomScreen(
                     interactionWindowVisible = landscapeInteractionVisible,
                     interactionWindowSource = liveInteractionWindowSource,
                     onToggleInteractionWindow = { showLandscapeInteraction = !showLandscapeInteraction },
-                    videoFitDesc = videoAspectRatio.displayName,
+                    videoFitDesc = localizedVideoAspectRatioLabel(videoAspectRatio),
                     videoFitOptions = remember(videoAspectRatio) {
                         listOf(VideoAspectRatio.STRETCH, VideoAspectRatio.FIT, VideoAspectRatio.FILL,
                             VideoAspectRatio.FIT_WIDTH, VideoAspectRatio.FIT_HEIGHT, VideoAspectRatio.ORIGINAL,
@@ -1614,7 +1681,7 @@ private fun LiveRoomScreen(
                         qualityIds = liveQualityIds,
                         qualityLabels = liveQualityLabels,
                         onSelectLowerQuality = { target -> viewModel.changeQuality(target.qualityId) },
-                        secondaryActionLabel = "切换线路",
+                        secondaryActionLabel = stringResource(R.string.sm_live_switch_route),
                         onSecondaryAction = { showStreamSourceSheet = true },
                         useGlass = livePageGlassSupported,
                         modifier = Modifier
@@ -1646,7 +1713,7 @@ private fun LiveRoomScreen(
                         )
                 ) {
                     AppText(
-                        text = "仅播放音频",
+                        text = stringResource(R.string.sm_live_audio_only),
                         color = roomColorTokens.inputOverlayColor,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold
@@ -1671,7 +1738,7 @@ private fun LiveRoomScreen(
                             (uiState as LivePlayerState.Error).message,
                             color = roomColorTokens.inputOverlayColor
                         )
-                        AppButton(onClick = { viewModel.retry() }) { AppText("重试") }
+                        AppButton(onClick = { viewModel.retry() }) { AppText(stringResource(R.string.common_retry)) }
                     }
                 }
             }
@@ -1728,7 +1795,7 @@ private fun LiveRoomScreen(
             selectedPage = selectedInteractionTab,
             showPageIndicator = liveSuperChatEnabled && liveSuperChatPanelEnabled,
             canLike = canInteractWithRoom,
-            onLikeUnavailable = { showLiveFeedback("账号未登录") },
+            onLikeUnavailable = { showLiveFeedback(context.getString(R.string.sm_live_not_logged_in)) },
             medalContent = medalContent,
         )
     }
@@ -1922,7 +1989,7 @@ private fun LiveRoomScreen(
                     ) {
                         AppTextButton(onClick = { selectedInteractionTab = if (selectedInteractionTab == 0) 1 else 0 }) {
                             AppText(
-                                if (selectedInteractionTab == 1) "弹幕" else "SC(${if (superChatCount > 99) "99+" else superChatCount.toString()})",
+                                if (selectedInteractionTab == 1) stringResource(R.string.sm_live_danmaku_short) else stringResource(R.string.sm_live_sc_count, if (superChatCount > 99) "99+" else superChatCount.toString()),
                                 maxLines = 1,
                             )
                         }
@@ -1953,8 +2020,8 @@ private fun LiveRoomScreen(
         if (showError) AppAlertDialog(
             onDismissRequest = { showError = false },
             title = { AppText(error) },
-            confirmButton = { AppTextButton(onClick = { showError = false; exitLiveRoom() }) { AppText("退出直播间") } },
-            dismissButton = { AppTextButton(onClick = { showError = false }) { AppText("关闭") } },
+            confirmButton = { AppTextButton(onClick = { showError = false; exitLiveRoom() }) { AppText(stringResource(R.string.sm_live_exit_room)) } },
+            dismissButton = { AppTextButton(onClick = { showError = false }) { AppText(stringResource(R.string.common_close)) } },
         )
     }
 
@@ -1969,7 +2036,7 @@ private fun LiveRoomScreen(
         var volume by remember(exoPlayer) { mutableFloatStateOf(exoPlayer.volume) }
         AppAlertDialog(
             onDismissRequest = { showVolumeDialog = false },
-            title = { AppText("播放器音量：${(volume * 100).roundToInt()}%") },
+            title = { AppText(stringResource(R.string.sm_live_volume_title, (volume * 100).roundToInt())) },
             text = {
                 AppSlider(value = volume, onValueChange = {
                     volume = it
@@ -1978,7 +2045,7 @@ private fun LiveRoomScreen(
                     com.android.purebilibili.core.player.PlayerVolumeController.setVolume(context, it)
                 }, valueRange = 0f..1f)
             },
-            confirmButton = { AppTextButton(onClick = { showVolumeDialog = false }) { AppText("完成") } },
+            confirmButton = { AppTextButton(onClick = { showVolumeDialog = false }) { AppText(stringResource(R.string.common_done)) } },
         )
     }
 
@@ -2051,7 +2118,7 @@ private fun LiveRoomScreen(
                         throw cancelled
                     } catch (error: Exception) {
                         if (pendingLiveDanmakuStyles[option] == value) pendingLiveDanmakuStyles.remove(option)
-                        showLiveFeedback("弹幕设置保存失败，请重试")
+                        showLiveFeedback(context.getString(R.string.sm_live_dm_save_failed))
                     }
                 }
             },
@@ -2161,7 +2228,7 @@ private fun LiveRoomScreen(
             roomId = bilibiliRoomId,
             roomTitle = liveRoomTitle,
             currentQuality = currentQualityDesc,
-            videoFit = videoAspectRatio.displayName,
+            videoFit = localizedVideoAspectRatioLabel(videoAspectRatio),
             isAudioOnly = successState?.isAudioOnly ?: false,
             isPlaying = isPlaying,
             playUrl = successState?.playUrl.orEmpty(),
@@ -2180,11 +2247,11 @@ private fun LiveRoomScreen(
                 shutdownAtMillis = shutdownMinutes?.let { SystemClock.elapsedRealtime() + it * 60_000L }
                 showShutdownTimerDialog = false
                 val message = if (minutes == 0) {
-                    "已取消定时关闭"
+                    context.getString(R.string.sm_live_timer_cancelled)
                 } else if (shutdownExitsApp) {
-                    "${minutes}分钟后退出应用"
+                    context.getString(R.string.sm_live_timer_exit_app_in, minutes)
                 } else {
-                    "${minutes}分钟后暂停直播"
+                    context.getString(R.string.sm_live_timer_pause_in, minutes)
                 }
                 showLiveFeedback(message)
             },
@@ -2203,25 +2270,13 @@ private fun LiveRoomScreen(
     }
 
     fansPanelUrl?.let { url ->
-        AppModalBottomSheet(
-            onDismissRequest = { fansPanelUrl = null },
-            useWindowPredictiveBack = true,
-            dragHandle = null,
-        ) {
-            Box(
-                modifier = Modifier.fillMaxWidth().height(configuration.screenHeightDp.dp * 0.8f),
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(Modifier.widthIn(max = 600.dp).fillMaxSize()) {
-                    com.android.purebilibili.feature.web.WebViewScreen(
-                        url = url,
-                        title = "粉丝团",
-                        onBack = { fansPanelUrl = null },
-                        mobileUserAgent = true,
-                    )
-                }
-            }
-        }
+        com.android.purebilibili.feature.web.WebViewScreen(
+            url = url,
+            title = stringResource(R.string.sm_live_fans_club),
+            onBack = { fansPanelUrl = null },
+            mobileUserAgent = true,
+            sheetHeightFraction = 0.8f,
+        )
     }
 
     if (showShareMessageSheet) {
@@ -2267,7 +2322,7 @@ private fun LiveRoomScreen(
                         val maxLength = successState?.danmakuPermission?.maxLength?.takeIf { it > 0 } ?: 40
                         insertLiveTextEmoticon(danmakuDraft, item, maxLength)
                             .onSuccess { danmakuDraft = it }
-                            .onFailure { showLiveFeedback(it.toUserFriendlyMessage("插入表情失败")) }
+                            .onFailure { showLiveFeedback(it.toUserFriendlyMessage(context.getString(R.string.sm_live_emoji_failed))) }
                     },
                     onSendEmoticon = viewModel::sendEmoticon,
                 )
@@ -2278,11 +2333,24 @@ private fun LiveRoomScreen(
     if (showStreamSourceSheet) {
         val candidates = viewModel.playbackCandidatesSnapshot()
         val (activeCandidateIndex, activeUrlIndex) = viewModel.currentPlaybackPosition()
+        val liveSourceProbes by viewModel.liveSourceProbes.collectAsStateWithLifecycle()
+        val isProbingLiveSources by viewModel.isProbingLiveSources.collectAsStateWithLifecycle()
         if (candidates.isNotEmpty()) {
             LiveStreamSourceSheet(
                 candidates = candidates,
                 activeCandidateIndex = activeCandidateIndex,
                 activeUrlIndex = activeUrlIndex,
+                probeResults = liveSourceProbes,
+                isProbing = isProbingLiveSources,
+                onProbeSources = viewModel::probeLiveSources,
+                onApplyFastest = {
+                    if (viewModel.selectFastestProbedSource()) {
+                        showStreamSourceSheet = false
+                        showLiveFeedback("已切换至实测最快直播线路")
+                    } else {
+                        showLiveFeedback("当前已是实测最快线路")
+                    }
+                },
                 onSelect = { candidateIndex, urlIndex ->
                     viewModel.switchPlaybackCandidate(candidateIndex, urlIndex)
                     showStreamSourceSheet = false
@@ -2292,7 +2360,7 @@ private fun LiveRoomScreen(
         } else {
             // 无候选时直接关闭并提示
             LaunchedEffect(Unit) {
-                showLiveFeedback("暂无可用线路")
+                showLiveFeedback(context.getString(R.string.sm_live_no_route_available))
                 showStreamSourceSheet = false
             }
         }
@@ -2343,7 +2411,7 @@ private fun LivePortraitOverlayAppBar(
             ) {
                 AppIcon(
                     backIcon,
-                    contentDescription = "返回",
+                    contentDescription = stringResource(R.string.common_back),
                     tint = roomColorTokens.inputOverlayColor
                 )
             }
@@ -2355,9 +2423,9 @@ private fun LivePortraitOverlayAppBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            AsyncImage(
+            PageAwareAsyncImage(
                 model = anchorInfo.face,
-                contentDescription = "主播头像",
+                contentDescription = stringResource(R.string.sm_live_streamer_avatar),
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.size(34.dp).clip(CircleShape),
             )
@@ -2405,27 +2473,27 @@ private fun LivePortraitOverlayAppBar(
                             ))
                         }
                         if (onOpenFansPanel != null) add(AppWindowAction(
-                            label = "粉丝团",
+                            label = stringResource(R.string.sm_live_fans_club),
                             icon = Icons.Outlined.Groups,
                             onClick = onOpenFansPanel,
                         ))
                         add(AppWindowAction(
-                            label = "复制链接",
+                            label = stringResource(R.string.sm_live_copy_link),
                             icon = Icons.Outlined.ContentCopy,
                             onClick = onCopyLink,
                         ))
                         add(AppWindowAction(
-                            label = "分享直播间",
+                            label = stringResource(R.string.sm_live_share_room),
                             icon = Icons.Outlined.Share,
                             onClick = onShare,
                         ))
                         add(AppWindowAction(
-                            label = "浏览器打开",
+                            label = stringResource(R.string.sm_live_open_in_browser),
                             icon = Icons.Outlined.OpenInBrowser,
                             onClick = onOpenBrowser,
                         ))
                         add(AppWindowAction(
-                            label = "分享至消息",
+                            label = stringResource(R.string.sm_live_share_to_chat),
                             icon = Icons.AutoMirrored.Outlined.ForwardToInbox,
                             onClick = onShareToMessage,
                         ))
@@ -2434,7 +2502,7 @@ private fun LivePortraitOverlayAppBar(
             ) {
                 AppIcon(
                     Icons.Filled.MoreVert,
-                    contentDescription = "更多直播间操作",
+                    contentDescription = stringResource(R.string.sm_live_more_actions),
                     tint = roomColorTokens.inputOverlayColor
                 )
             }
@@ -2461,6 +2529,7 @@ private fun LiveRoomHeaderGlassButton(
         elasticFeedbackEnabled = true,
         useNeutralLiquidContainer = true,
         shellLensIntensity = com.android.purebilibili.feature.home.components.resolveFloatingDockGeometryScale(34f),
+        captureShellForContent = false,
     ) {
         CompositionLocalProvider(
             com.android.purebilibili.core.ui.components.LocalAppIconButtonGlassSurfaceProvided provides true,
@@ -2596,15 +2665,15 @@ private fun LiveDanmakuSettingsDialog(
             com.android.purebilibili.feature.video.ui.components.DanmakuSettingsPanelBody(
                 onDismiss = requestDismiss,
                 title = if (glass) when (section) {
-                    1 -> "弹幕高级设置"
-                    2 -> "直播弹幕选项"
-                    else -> "弹幕设置"
-                } else "弹幕设置",
+                    1 -> stringResource(R.string.sm_live_dm_title_adv)
+                    2 -> stringResource(R.string.sm_live_dm_title_opts)
+                    else -> stringResource(R.string.sm_live_dm_title_basic)
+                } else stringResource(R.string.sm_live_dm_title_basic),
                 onBack = if (glass && section != 0) ({ section = 0 }) else null,
                 scrollState = sectionScrollStates[section],
                 navigation = {
                     if (!glass) AppThemeAdaptiveTabRow(
-                        options = listOf("基础", "样式", "直播").mapIndexed { index, label -> AppSegmentOption(index, label) },
+                        options = listOf(stringResource(R.string.sm_live_dm_tab_basic), stringResource(R.string.sm_live_dm_tab_style), stringResource(R.string.sm_live_dm_tab_live)).mapIndexed { index, label -> AppSegmentOption(index, label) },
                         selectedValue = section,
                         onSelectionChange = { section = it },
                         role = com.android.purebilibili.core.ui.components.AppTabRowRole.SECONDARY,
@@ -2617,7 +2686,7 @@ private fun LiveDanmakuSettingsDialog(
                 when (section) {
                     0 -> {
                         LiveSettingSwitchRow(
-                            title = "弹幕显示",
+                            title = stringResource(R.string.sm_live_dm_display_toggle),
                             checked = danmakuEnabled,
                             onCheckedChange = { onToggleDanmaku() }
                         )
@@ -2626,7 +2695,7 @@ private fun LiveDanmakuSettingsDialog(
                             onAreaSelected = onDisplayAreaSelected
                         )
                         LiveDanmakuStyleSliderRow(
-                            label = "普通字号",
+                            label = stringResource(R.string.sm_live_dm_normal_size),
                             valueText = { "${(it * 100).roundToInt()}%" },
                             value = normalFontScale,
                             valueRange = 0.5f..2.5f,
@@ -2636,7 +2705,7 @@ private fun LiveDanmakuSettingsDialog(
                             onValueChangeFinished = { onStyleChanged(LiveDanmakuStyleOption.NormalFontScale, it) }
                         )
                         LiveDanmakuStyleSliderRow(
-                            label = "全屏字号",
+                            label = stringResource(R.string.sm_live_dm_full_size),
                             valueText = { "${(it * 100).roundToInt()}%" },
                             value = fullscreenFontScale,
                             valueRange = 0.5f..2.5f,
@@ -2646,7 +2715,7 @@ private fun LiveDanmakuSettingsDialog(
                             onValueChangeFinished = { onStyleChanged(LiveDanmakuStyleOption.FullscreenFontScale, it) }
                         )
                         LiveDanmakuStyleSliderRow(
-                            label = "不透明度",
+                            label = stringResource(R.string.sm_live_dm_opacity),
                             valueText = { "${(it * 100).roundToInt()}%" },
                             value = opacity,
                             valueRange = 0f..1f,
@@ -2656,7 +2725,7 @@ private fun LiveDanmakuSettingsDialog(
                             onValueChangeFinished = { onStyleChanged(LiveDanmakuStyleOption.Opacity, it) }
                         )
                         LiveDanmakuStyleSliderRow(
-                            label = "滚动速度",
+                            label = stringResource(R.string.sm_live_dm_speed),
                             valueText = { "${(it * 100).roundToInt()}%" },
                             value = speed,
                             valueRange = 0.5f..3.0f,
@@ -2665,12 +2734,12 @@ private fun LiveDanmakuSettingsDialog(
                             onValuePreview = { onStylePreview(LiveDanmakuStyleOption.Speed, it) },
                             onValueChangeFinished = { onStyleChanged(LiveDanmakuStyleOption.Speed, it) }
                         )
-                        AppText("按类型屏蔽", style = com.android.purebilibili.core.ui.appSectionLabelTextStyle())
+                        AppText(stringResource(R.string.sm_live_dm_filter_type), style = com.android.purebilibili.core.ui.appSectionLabelTextStyle())
                         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            com.android.purebilibili.core.ui.components.AppFilterChip(!allowScroll, onToggleAllowScroll, label = { AppText("滚动") })
-                            com.android.purebilibili.core.ui.components.AppFilterChip(!allowTop, onToggleAllowTop, label = { AppText("顶部") })
-                            com.android.purebilibili.core.ui.components.AppFilterChip(!allowBottom, onToggleAllowBottom, label = { AppText("底部") })
-                            com.android.purebilibili.core.ui.components.AppFilterChip(!allowColorful, onToggleAllowColorful, label = { AppText("彩色") })
+                            com.android.purebilibili.core.ui.components.AppFilterChip(!allowScroll, onToggleAllowScroll, label = { AppText(stringResource(R.string.sm_live_dm_scroll)) })
+                            com.android.purebilibili.core.ui.components.AppFilterChip(!allowTop, onToggleAllowTop, label = { AppText(stringResource(R.string.sm_live_dm_top)) })
+                            com.android.purebilibili.core.ui.components.AppFilterChip(!allowBottom, onToggleAllowBottom, label = { AppText(stringResource(R.string.sm_live_dm_bottom)) })
+                            com.android.purebilibili.core.ui.components.AppFilterChip(!allowColorful, onToggleAllowColorful, label = { AppText(stringResource(R.string.sm_live_dm_color)) })
                         }
                     }
                     1 -> LiveDanmakuAdvancedSettings(
@@ -2684,24 +2753,24 @@ private fun LiveDanmakuSettingsDialog(
                         onFixedVelocityChanged = onFixedVelocityChanged,
                     )
                     else -> {
-                        if (glass) com.android.purebilibili.feature.video.ui.components.DanmakuSettingsSectionTitle("醒目留言")
+                        if (glass) com.android.purebilibili.feature.video.ui.components.DanmakuSettingsSectionTitle(stringResource(R.string.sm_live_sc_section))
                         LiveSettingSwitchRow(
-                            title = "显示醒目留言",
+                            title = stringResource(R.string.sm_live_sc_show),
                             checked = superChatEnabled,
                             onCheckedChange = onSuperChatEnabledChange,
                         )
                         LiveSettingSwitchRow(
-                            title = "聊天区显示 SC 页面",
+                            title = stringResource(R.string.sm_live_sc_chat_tab),
                             checked = superChatPanelEnabled,
                             onCheckedChange = { onToggleSuperChatPanel() },
                         )
                         LiveSettingSwitchRow(
-                            title = "显示 SC 横排和弹窗",
+                            title = stringResource(R.string.sm_live_sc_banner_popup),
                             checked = superChatFlashEnabled,
                             onCheckedChange = { onToggleSuperChatFlash() }
                         )
                         LiveSettingSwitchRow(
-                            title = "SC 卡片常驻显示",
+                            title = stringResource(R.string.sm_live_sc_sticky),
                             checked = superChatPersistent,
                             onCheckedChange = { onToggleSuperChatPersistent() }
                         )
@@ -2712,7 +2781,7 @@ private fun LiveDanmakuSettingsDialog(
                             modifier = Modifier.fillMaxWidth(),
                         )
                         LiveDanmakuStyleSliderRow(
-                            label = "SC 详情宽度",
+                            label = stringResource(R.string.sm_live_sc_width),
                             valueText = { "${it.roundToInt()} dp" },
                             value = superChatMaxWidthDp.toFloat(),
                             valueRange = 260f..640f,
@@ -2722,7 +2791,7 @@ private fun LiveDanmakuSettingsDialog(
                             onValueChangeFinished = { onStyleChanged(LiveDanmakuStyleOption.SuperChatWidth, it) }
                         )
                         LiveDanmakuStyleSliderRow(
-                            label = "SC 不透明度",
+                            label = stringResource(R.string.sm_live_sc_opacity),
                             valueText = { "${(it * 100).roundToInt()}%" },
                             value = superChatOpacity,
                             valueRange = 0.1f..1f,
@@ -2732,7 +2801,7 @@ private fun LiveDanmakuSettingsDialog(
                             onValueChangeFinished = { onStyleChanged(LiveDanmakuStyleOption.SuperChatOpacity, it) },
                         )
                         LiveDanmakuStyleSliderRow(
-                            label = "SC 缩放",
+                            label = stringResource(R.string.sm_live_sc_scale),
                             valueText = { "${(it * 100).roundToInt()}%" },
                             value = superChatScale,
                             valueRange = 0.1f..1f,
@@ -2748,16 +2817,16 @@ private fun LiveDanmakuSettingsDialog(
                                 onStyleChanged(LiveDanmakuStyleOption.SuperChatOpacity, 1f)
                                 onStyleChanged(LiveDanmakuStyleOption.SuperChatScale, 1f)
                             },
-                        ) { AppText("恢复 SC 默认样式") }
-                        if (glass) com.android.purebilibili.feature.video.ui.components.DanmakuSettingsSectionTitle("操作")
+                        ) { AppText(stringResource(R.string.sm_live_sc_reset)) }
+                        if (glass) com.android.purebilibili.feature.video.ui.components.DanmakuSettingsSectionTitle(stringResource(R.string.sm_live_section_actions))
                         LiveSettingSwitchRow(
-                            title = "键盘控制",
+                            title = stringResource(R.string.sm_live_keyboard_controls),
                             checked = keyboardControlsEnabled,
                             onCheckedChange = { onToggleKeyboardControls() }
                         )
                         if (keyboardControlsEnabled) {
                             AppText(
-                                "Space/K 播放暂停 · F 全屏 · D 弹幕 · M 静音 · 方向键音量 · Q 点赞 · S 截图",
+                                stringResource(R.string.sm_live_keyboard_desc),
                                 color = AppContentColors.secondaryText(),
                                 style = MaterialTheme.typography.bodySmall,
                             )
@@ -2766,14 +2835,14 @@ private fun LiveDanmakuSettingsDialog(
                 }
                 if (glass && section == 0) {
                     com.android.purebilibili.feature.video.ui.components.DanmakuSettingsAction(
-                        title = "高级设置", onClick = { section = 1 },
+                        title = stringResource(R.string.sm_live_adv_settings), onClick = { section = 1 },
                     )
                     com.android.purebilibili.feature.video.ui.components.DanmakuSettingsAction(
-                        title = "直播弹幕选项", onClick = { section = 2 },
+                        title = stringResource(R.string.sm_live_dm_title_opts), onClick = { section = 2 },
                     )
                 }
                 com.android.purebilibili.feature.video.ui.components.DanmakuSettingsAction(
-                    title = "屏蔽管理",
+                    title = stringResource(R.string.sm_live_block_manager),
                     onClick = onOpenBlock,
                 )
             }
@@ -2806,7 +2875,7 @@ private fun LiveDanmakuAreaSelector(
     onAreaSelected: (Float) -> Unit
 ) {
     com.android.purebilibili.feature.video.ui.components.DanmakuSettingsSlider(
-        label = "显示区域",
+        label = stringResource(R.string.sm_live_display_area),
         value = currentArea,
         valueRange = 0.25f..1f,
         steps = 2,
@@ -2847,20 +2916,20 @@ private fun LivePlayerInfoDialog(
 ) {
     AppAlertDialog(
         onDismissRequest = onDismiss,
-        title = { AppText("播放信息") },
+        title = { AppText(stringResource(R.string.sm_live_info_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(AppSpacingTokens.Small)) {
-                LiveInfoLine("房间", roomId.toString())
-                LiveInfoLine("标题", roomTitle.ifBlank { "-" })
-                LiveInfoLine("画质", currentQuality)
-                LiveInfoLine("画面比例", videoFit)
-                LiveInfoLine("播放模式", if (isAudioOnly) "仅音频" else "视频")
-                LiveInfoLine("状态", if (isPlaying) "播放中" else "已暂停")
-                LiveInfoLine("地址", playUrl.take(96).ifBlank { "-" })
+                LiveInfoLine(stringResource(R.string.sm_live_info_room), roomId.toString())
+                LiveInfoLine(stringResource(R.string.sm_live_info_title_field), roomTitle.ifBlank { "-" })
+                LiveInfoLine(stringResource(R.string.sm_live_info_quality), currentQuality)
+                LiveInfoLine(stringResource(R.string.sm_live_info_ratio), videoFit)
+                LiveInfoLine(stringResource(R.string.sm_live_info_mode), stringResource(if (isAudioOnly) R.string.sm_live_info_mode_audio else R.string.sm_live_info_mode_video))
+                LiveInfoLine(stringResource(R.string.sm_live_info_state), stringResource(if (isPlaying) R.string.sm_live_info_state_playing else R.string.sm_live_info_state_paused))
+                LiveInfoLine(stringResource(R.string.sm_live_info_url), playUrl.take(96).ifBlank { "-" })
             }
         },
         confirmButton = {
-            AppTextButton(onClick = onDismiss) { AppText("关闭") }
+            AppTextButton(onClick = onDismiss) { AppText(stringResource(R.string.common_close)) }
         }
     )
 }
@@ -2914,7 +2983,7 @@ private fun LiveShutdownTimerDialog(
     }
     AppAlertDialog(
         onDismissRequest = onDismiss,
-        title = { AppText("定时关闭") },
+        title = { AppText(stringResource(R.string.sm_live_timer_title)) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -2923,7 +2992,7 @@ private fun LiveShutdownTimerDialog(
                 remainingSeconds?.let { seconds ->
                     val minutes = seconds / 60
                     val secondsWithinMinute = (seconds % 60).toString().padStart(2, '0')
-                    AppText("剩余 $minutes:$secondsWithinMinute", color = AppContentColors.accent())
+                    AppText(stringResource(R.string.sm_live_timer_remaining, minutes, secondsWithinMinute), color = AppContentColors.accent())
                 }
                 resolvePlayerSleepTimerPresets(selectedMinutes).forEach { minutes ->
                     val selected = (selectedMinutes ?: 0) == minutes
@@ -2935,7 +3004,7 @@ private fun LiveShutdownTimerDialog(
                         modifier = Modifier.fillMaxWidth().semantics { this.selected = selected },
                     ) {
                         AppText(
-                            text = if (minutes == 0) "禁用" else "${minutes}分钟",
+                            text = if (minutes == 0) stringResource(R.string.sm_live_timer_disabled) else stringResource(R.string.sm_live_timer_minutes, minutes),
                             modifier = Modifier.padding(
                                 horizontal = AppSpacingTokens.Medium,
                                 vertical = AppSpacingTokens.Medium,
@@ -2943,7 +3012,7 @@ private fun LiveShutdownTimerDialog(
                         )
                     }
                 }
-                AppTextButton(onClick = { editingCustomTime = !editingCustomTime }) { AppText("自定义") }
+                AppTextButton(onClick = { editingCustomTime = !editingCustomTime }) { AppText(stringResource(R.string.common_custom)) }
                 if (editingCustomTime) {
                     AppDurationPicker(
                         minutes = customMinutes,
@@ -2951,20 +3020,35 @@ private fun LiveShutdownTimerDialog(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                AppText("倒计时结束")
+                AppText(stringResource(R.string.sm_live_timer_end_action))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(AppSpacingTokens.Small)) {
-                    AppFilterChip(selected = !exitApp, onClick = { onExitAppChange(false) }, label = { AppText("暂停直播") })
-                    AppFilterChip(selected = exitApp, onClick = { onExitAppChange(true) }, label = { AppText("退出应用") })
+                    AppFilterChip(selected = !exitApp, onClick = { onExitAppChange(false) }, label = { AppText(stringResource(R.string.sm_live_timer_pause_live)) })
+                    AppFilterChip(selected = exitApp, onClick = { onExitAppChange(true) }, label = { AppText(stringResource(R.string.sm_live_timer_exit_app)) })
                 }
             }
         },
         confirmButton = {
             if (editingCustomTime) {
                 AppTextButton(enabled = customMinutes > 0, onClick = { onSetMinutes(customMinutes) }) {
-                    AppText("应用")
+                    AppText(stringResource(R.string.sm_live_apply))
                 }
             }
         },
-        dismissButton = { AppTextButton(onClick = onDismiss) { AppText("关闭") } },
+        dismissButton = { AppTextButton(onClick = onDismiss) { AppText(stringResource(R.string.common_close)) } },
     )
+}
+
+
+@Composable
+private fun localizedVideoAspectRatioLabel(
+    ratio: com.android.purebilibili.feature.video.ui.components.VideoAspectRatio,
+): String = when (ratio) {
+    com.android.purebilibili.feature.video.ui.components.VideoAspectRatio.FIT -> stringResource(R.string.sm_live_ratio_fit)
+    com.android.purebilibili.feature.video.ui.components.VideoAspectRatio.FILL -> stringResource(R.string.sm_live_ratio_fill)
+    com.android.purebilibili.feature.video.ui.components.VideoAspectRatio.STRETCH -> stringResource(R.string.sm_live_ratio_stretch)
+    com.android.purebilibili.feature.video.ui.components.VideoAspectRatio.FIT_WIDTH -> stringResource(R.string.sm_live_ratio_fit_width)
+    com.android.purebilibili.feature.video.ui.components.VideoAspectRatio.FIT_HEIGHT -> stringResource(R.string.sm_live_ratio_fit_height)
+    com.android.purebilibili.feature.video.ui.components.VideoAspectRatio.ORIGINAL -> stringResource(R.string.sm_live_ratio_original)
+    com.android.purebilibili.feature.video.ui.components.VideoAspectRatio.SCALE_DOWN -> stringResource(R.string.sm_live_ratio_scale_down)
+    else -> ratio.displayName
 }

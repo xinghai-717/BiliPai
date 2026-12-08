@@ -1,5 +1,6 @@
 package com.android.purebilibili.feature.live.components
 
+import com.android.purebilibili.core.ui.components.PageAwareAsyncImage
 import com.android.purebilibili.core.ui.AppContentColors
 import com.android.purebilibili.core.ui.components.AppIcon
 import com.android.purebilibili.core.ui.components.AppText
@@ -15,7 +16,6 @@ import androidx.compose.ui.platform.LocalDensity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -66,7 +66,6 @@ import com.android.purebilibili.feature.live.resolveLiveSuperChatColor
 import com.android.purebilibili.feature.live.shouldRenderLiveDanmaku
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Send
-import coil3.compose.AsyncImage
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -80,6 +79,10 @@ import com.android.purebilibili.core.ui.components.AppFilledIconButton
 import com.android.purebilibili.core.ui.components.AppIconButton
 import com.android.purebilibili.core.ui.components.AppIconButtonDefaults
 import com.android.purebilibili.core.ui.components.AppSurface
+import com.android.purebilibili.R
+import androidx.compose.ui.res.stringResource
+import com.android.purebilibili.core.util.localizedString
+import com.android.purebilibili.core.ui.AppStatusPillBus
 
 /**
  * 直播聊天区域组件
@@ -214,7 +217,7 @@ fun LiveChatSection(
                         )
                         Spacer(Modifier.width(AppSpacingTokens.ExtraSmall))
                         AppText(
-                            text = "回到底部",
+                            text = stringResource(R.string.w12_live_scroll_to_bottom),
                             color = if (darkOverlay) LiveStatusPalette.MediaContent else palette.primaryText,
                             style = MaterialTheme.typography.labelMedium
                         )
@@ -249,7 +252,7 @@ private fun ChatMessageItem(
             onUserClick = { onUserClick(item.uid) },
             onReport = {
                 if (canInteract) onReportDanmaku(item)
-                else Toast.makeText(context, "账号未登录", Toast.LENGTH_SHORT).show()
+                else AppStatusPillBus.showOrToast(context, context.getString(R.string.w12_not_logged_in))
             },
         )
         return
@@ -318,14 +321,14 @@ private fun ChatMessageItem(
                 androidx.compose.ui.text.buildAnnotatedString {
                     if (isAnchor) {
                         pushStyle(androidx.compose.ui.text.SpanStyle(color = anchorColor, fontWeight = FontWeight.Medium))
-                        append("主播 ")
+                        append(localizedString(R.string.w12_live_host_badge_prefix, "主播 "))
                         pop()
                     }
                     if (medal != null) appendInlineContent("sender-medal", "${medal.name} ${medal.level} ")
                     with(androidx.compose.ui.text.SpanStyle(color = usernameColor, fontWeight = FontWeight.Medium)) {
                         pushStyle(this)
                         val start = length
-                        append("${item.uname.ifBlank { "直播观众" }}: ")
+                        append("${item.uname.ifBlank { localizedString(R.string.w12_live_viewer_fallback, "直播观众") }}: ")
                         pop()
                         addLink(androidx.compose.ui.text.LinkAnnotation.Clickable(
                             tag = "sender", linkInteractionListener = { showMenu = true },
@@ -370,7 +373,7 @@ private fun ChatMessageItem(
                                     height = (height * scale / density.fontScale).sp,
                                     placeholderVerticalAlign = androidx.compose.ui.text.PlaceholderVerticalAlign.Center,
                                 )
-                            ) { AsyncImage(model = emoteRequest, contentDescription = null, modifier = Modifier.fillMaxSize()) })
+                            ) { PageAwareAsyncImage(model = emoteRequest, contentDescription = null, modifier = Modifier.fillMaxSize()) })
                         }
                         if (direct != null) {
                             addEmote("direct-emote", direct, true)
@@ -451,7 +454,7 @@ private fun LiveDanmakuUserMenu(
         AppDropdownMenuItem(
             text = {
                 AppText(
-                    text = item.uname.ifBlank { "弹幕" },
+                    text = item.uname.ifBlank { stringResource(R.string.w12_live_danmaku_noun) },
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -461,14 +464,14 @@ private fun LiveDanmakuUserMenu(
         )
         AppHorizontalDivider()
         AppDropdownMenuItem(
-            text = { AppText("复制弹幕信息") },
+            text = { AppText(stringResource(R.string.w12_live_copy_danmaku_info)) },
             onClick = {
                 onDismiss()
                 onCopyInfo()
             }
         )
         AppDropdownMenuItem(
-            text = { AppText("去TA的个人空间") },
+            text = { AppText(stringResource(R.string.w12_live_visit_space)) },
             enabled = item.uid > 0L,
             onClick = {
                 onDismiss()
@@ -485,7 +488,7 @@ private fun LiveDanmakuUserMenu(
             }
         )
         AppDropdownMenuItem(
-            text = { AppText("屏蔽发送者") },
+            text = { AppText(stringResource(R.string.w12_live_block_sender)) },
             enabled = item.uname.isNotBlank() || item.uid > 0L,
             onClick = {
                 onDismiss()
@@ -493,7 +496,7 @@ private fun LiveDanmakuUserMenu(
             }
         )
         AppDropdownMenuItem(
-            text = { AppText("举报选中弹幕") },
+            text = { AppText(stringResource(R.string.w12_live_report_selected_dm)) },
             enabled = item.text.isNotBlank(),
             onClick = {
                 onDismiss()
@@ -510,11 +513,11 @@ private fun copyLiveDanmakuInfo(
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     clipboard.setPrimaryClip(
         ClipData.newPlainText(
-            "直播弹幕信息",
+            context.getString(R.string.w12_live_dm_clip_label),
             encodeLiveDanmakuInfo(item)
         )
     )
-    Toast.makeText(context, "已复制弹幕信息", Toast.LENGTH_SHORT).show()
+    AppStatusPillBus.showOrToast(context, context.getString(R.string.w12_live_dm_copied))
 }
 
 // [新增] 用户等级组件
@@ -558,12 +561,10 @@ internal fun LiveChatInputBar(
 ) {
     val palette = rememberLiveChromePalette()
     val foreground = if (isOverlay) LiveStatusPalette.MediaContent else palette.primaryText
-    AppSurface(
-        modifier = modifier,
-        color = if (compact) Color.Transparent else if (isOverlay) foreground.copy(alpha = 0.10f) else palette.surfaceElevated,
-        shape = if (compact) RectangleShape else RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-        border = null,
-    ) {
+    val liquidGlassEnabled = !compact && com.android.purebilibili.core.ui.LocalAppThemeConfig.current.liquidGlassEnabled
+    val containerShape = if (compact) RectangleShape else RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+    val containerColor = if (compact) Color.Transparent else if (isOverlay) foreground.copy(alpha = 0.10f) else palette.surfaceElevated
+    val barContent: @Composable () -> Unit = {
         Box {
         if (!compact) androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(20.dp)) {
             val radius = 20.dp.toPx()
@@ -608,13 +609,30 @@ internal fun LiveChatInputBar(
                 )
             }
             if (!compact) medalContent?.invoke()
-            AppText("发送弹幕", modifier = Modifier.weight(1f).padding(top = if (compact) 0.dp else 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, color = foreground.copy(alpha = 0.8f), style = MaterialTheme.typography.bodyMedium)
+            AppText(stringResource(R.string.w12_live_send_danmaku_hint), modifier = Modifier.weight(1f).padding(top = if (compact) 0.dp else 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, color = foreground.copy(alpha = 0.8f), style = MaterialTheme.typography.bodyMedium)
             LiveLikeButton(tint = foreground, onLike = onLike, modifier = Modifier.size(34.dp), canLike = canLike, onUnavailable = onLikeUnavailable)
             AppIconButton(onClick = onOpenEmote, modifier = Modifier.size(34.dp)) {
-                AppIcon(Icons.Outlined.EmojiEmotions, "表情", tint = foreground)
+                AppIcon(Icons.Outlined.EmojiEmotions, stringResource(R.string.w12_emote), tint = foreground)
             }
         }
         }
+    }
+    if (liquidGlassEnabled) {
+        com.android.purebilibili.core.ui.AppPopupSurface(
+            type = com.android.purebilibili.core.ui.AppPopupSurfaceType.SHEET,
+            shape = containerShape,
+            containerColor = containerColor,
+            modifier = modifier,
+            content = barContent,
+        )
+    } else {
+        AppSurface(
+            modifier = modifier,
+            color = containerColor,
+            shape = containerShape,
+            border = null,
+            content = barContent,
+        )
     }
 }
 
@@ -688,7 +706,7 @@ internal fun LiveLikeButton(
         ) {
             AppIcon(
                 imageVector = Icons.Outlined.ThumbUpOffAlt,
-                contentDescription = "点赞",
+                contentDescription = stringResource(R.string.w12_like),
                 tint = tint,
                 modifier = Modifier.size(visualSpec.iconSizeDp.dp)
             )

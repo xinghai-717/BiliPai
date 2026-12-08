@@ -32,15 +32,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
 import com.android.purebilibili.core.ui.*
 import com.android.purebilibili.core.ui.common.verticalPriorityHorizontalPagerSwipe
 import com.android.purebilibili.core.ui.components.*
+import com.android.purebilibili.core.ui.components.appDismissImeOnScroll
 import com.android.purebilibili.core.ui.components.AppLazyVerticalGrid as LazyVerticalGrid
 import com.android.purebilibili.core.ui.ImmersiveAppScaffold as AppScaffold
 import com.android.purebilibili.core.ui.skeleton.ContentMediaListSkeleton
@@ -54,6 +55,8 @@ import com.android.purebilibili.data.repository.LiveRepository
 import com.android.purebilibili.data.repository.LiveSearchType
 import com.android.purebilibili.navigation.animatePagerSelection
 import kotlinx.coroutines.launch
+import com.android.purebilibili.R
+import androidx.compose.ui.res.stringResource
 
 @Composable
 fun LiveSearchScreen(
@@ -63,6 +66,7 @@ fun LiveSearchScreen(
 ) {
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     val focusRequester = remember { FocusRequester() }
     val pager = rememberPagerState(pageCount = { 2 })
     val liveGrid = rememberLazyGridState()
@@ -102,6 +106,7 @@ fun LiveSearchScreen(
         val value = query.trim()
         if (value.isEmpty()) return
         keyboard?.hide()
+        focusManager.clearFocus(force = true)
         value.takeIf { it.all(Char::isDigit) }?.toLongOrNull()?.takeIf { it > 0 }?.let {
             onLiveClick(it, "", "")
             return
@@ -123,8 +128,8 @@ fun LiveSearchScreen(
         }
     }
     val tabs = listOf(
-        liveSearchTab(0, "正在直播", roomResults.total),
-        liveSearchTab(1, "主播", userResults.total),
+        liveSearchTab(0, stringResource(R.string.w12_live_tab_streaming), roomResults.total),
+        liveSearchTab(1, stringResource(R.string.w12_live_tab_hosts), userResults.total),
     )
     suspend fun scrollResultsToTop(page: Int) {
         val grid = if (page == 0) liveGrid else userList
@@ -147,7 +152,7 @@ fun LiveSearchScreen(
                         .padding(horizontal = spec.homeMetrics.safeSpaceDp.dp, vertical = AppSpacingTokens.ExtraSmall),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    AppIconButton(onClick = onBack) { AppIcon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
+                    AppIconButton(onClick = onBack) { AppIcon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.w12_back)) }
                     com.android.purebilibili.core.ui.ProvideAppHapticScene(com.android.purebilibili.core.ui.AppHapticScene.TEXT) {
                         BasicTextField(
                             value = query,
@@ -160,7 +165,7 @@ fun LiveSearchScreen(
                             keyboardActions = KeyboardActions(onSearch = { submit() }),
                             decorationBox = { input ->
                                 Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
-                                    if (query.isEmpty()) AppText("搜索房间或主播", color = AppContentColors.secondaryText())
+                                    if (query.isEmpty()) AppText(stringResource(R.string.w12_live_search_hint), color = AppContentColors.secondaryText())
                                     input()
                                 }
                             },
@@ -173,10 +178,10 @@ fun LiveSearchScreen(
                             keyboard?.show()
                         }
                     }) {
-                        AppIcon(Icons.Outlined.Close, "清空")
+                        AppIcon(Icons.Outlined.Close, stringResource(R.string.w12_clear))
                     }
                     AppIconButton(onClick = { submit() }, enabled = query.isNotBlank()) {
-                        AppIcon(Icons.Outlined.Search, "搜索")
+                        AppIcon(Icons.Outlined.Search, stringResource(R.string.w12_search))
                     }
                 }
                 if (submitted) {
@@ -237,12 +242,15 @@ fun LiveSearchScreen(
                         }
                         results.error != null -> LiveSearchState(results.error.orEmpty(), onRetry = refresh)
                         results.items.isEmpty() -> LiveSearchState(
-                            if (page == 0) "暂无相关直播间" else "暂无相关主播",
+                            stringResource(if (page == 0) R.string.w12_live_search_no_rooms else R.string.w12_live_search_no_hosts),
                         )
                         else -> LazyVerticalGrid(
                             columns = if (page == 0) LiveRoomGridCells() else LiveRoomGridCells(480.dp),
                             state = grid,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .imePadding()
+                                .appDismissImeOnScroll(),
                             contentPadding = PaddingValues(
                                 start = spec.homeMetrics.safeSpaceDp.dp,
                                 end = spec.homeMetrics.safeSpaceDp.dp,
@@ -302,7 +310,7 @@ private fun liveSearchTab(page: Int, title: String, total: Int?): AppSegmentOpti
 private fun LiveSearchState(message: String, modifier: Modifier = Modifier.fillMaxSize(), onRetry: (() -> Unit)? = null) {
     Column(modifier, verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         AppText(message, color = AppContentColors.secondaryText())
-        if (onRetry != null) AppTextButton(onClick = onRetry) { AppText("重新加载") }
+        if (onRetry != null) AppTextButton(onClick = onRetry) { AppText(stringResource(R.string.w12_reload)) }
     }
 }
 
@@ -310,7 +318,7 @@ private fun LiveSearchState(message: String, modifier: Modifier = Modifier.fillM
 private fun LiveSearchUserCard(item: LiveAppSearchUser, pageActive: Boolean, onClick: () -> Unit) {
     AppSurface(onClick = onClick, enabled = item.roomid > 0, color = MaterialTheme.colorScheme.background) {
         Row(Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 15.dp), verticalAlignment = Alignment.CenterVertically) {
-            AsyncImage(
+            PageAwareAsyncImage(
                 model = normalizeSearchImageUrl(item.face),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
@@ -323,16 +331,17 @@ private fun LiveSearchUserCard(item: LiveAppSearchUser, pageActive: Boolean, onC
                     if (item.liveStatus == 1) {
                         PlaybackBarsIndicator(
                             isPlaying = pageActive,
-                            contentDescription = "直播中",
+                            contentDescription = stringResource(R.string.w12_live_status_on_air),
                             color = AppContentColors.accent(),
                             modifier = Modifier.padding(start = 10.dp).size(16.dp),
                         )
                     }
                 }
+                val lfmtLiveSearchCtx = androidx.compose.ui.platform.LocalContext.current
                 AppText(
                     buildList {
-                        if (item.areaName.isNotBlank()) add("分区：${cleanSearchText(item.areaName)}")
-                        item.fansNum?.let { add("关注数：${formatLiveViewerCount(it)}") }
+                        if (item.areaName.isNotBlank()) add(stringResource(R.string.w12_live_search_area_fmt, cleanSearchText(item.areaName)))
+                        item.fansNum?.let { add(stringResource(R.string.w12_live_search_fans_fmt, formatLiveViewerCount(it) { v -> com.android.purebilibili.core.util.LocalizedFormatUtils.formatStat(lfmtLiveSearchCtx, v) })) }
                     }.joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall,
                     color = AppContentColors.secondaryText(),

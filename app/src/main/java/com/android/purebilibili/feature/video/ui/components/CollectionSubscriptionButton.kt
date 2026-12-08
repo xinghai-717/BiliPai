@@ -3,8 +3,6 @@ package com.android.purebilibili.feature.video.ui.components
 import com.android.purebilibili.core.util.HapticType
 
 import com.android.purebilibili.core.ui.AppContentColors
-
-import android.widget.Toast
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -31,6 +29,9 @@ import com.android.purebilibili.core.store.SettingsManager
 import com.android.purebilibili.core.store.TokenManager
 import com.android.purebilibili.data.repository.ActionRepository
 import kotlinx.coroutines.launch
+import androidx.compose.ui.res.stringResource
+import com.android.purebilibili.R
+import com.android.purebilibili.core.ui.AppStatusPillBus
 
 @Composable
 internal fun CollectionSubscriptionButton(
@@ -86,7 +87,7 @@ internal fun CollectionSubscriptionButton(
                     return@AppTextButton
                 }
                 if (collectionId <= 0L) {
-                    Toast.makeText(context, "无法识别合集 ID", Toast.LENGTH_SHORT).show()
+                    AppStatusPillBus.showOrToast(context, context.getString(R.string.w10v_collection_id_invalid))
                     return@AppTextButton
                 }
                 if (isUpdating) return@AppTextButton
@@ -106,19 +107,15 @@ internal fun CollectionSubscriptionButton(
                                 if (subscribed != isSubscribed) subscriptionHaptic(HapticType.LIGHT)
                                 remoteIsSubscribed = subscribed
                                 SettingsManager.setCollectionSubscription(context, collectionId, subscribed)
-                                Toast.makeText(
+                                AppStatusPillBus.showOrToast(
                                     context,
-                                    if (subscribed) "已订阅合集" else "已取消订阅合集",
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                                    context.getString(if (subscribed) R.string.w10v_collection_subscribed else R.string.w10v_collection_unsubscribed))
                             }
                             .onFailure { error ->
                                 if (identity != TokenManager.accountIdentity.value) return@onFailure
-                                Toast.makeText(
+                                AppStatusPillBus.showOrToast(
                                     context,
-                                    error.message ?: "合集订阅操作失败",
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                                    error.message ?: context.getString(R.string.w10v_collection_sub_failed))
                             }
                     } finally {
                         if (identity == TokenManager.accountIdentity.value) {
@@ -137,9 +134,9 @@ internal fun CollectionSubscriptionButton(
                     Icons.Default.NotificationsActive
                 },
                 contentDescription = when {
-                    isSubscribed == true -> "取消订阅合集"
-                    isSubscribed == false -> "订阅合集"
-                    queryFailed -> "重试订阅查询"
+                    isSubscribed == true -> stringResource(R.string.w10v_unsubscribe_collection)
+                    isSubscribed == false -> stringResource(R.string.w10v_subscribe_collection)
+                    queryFailed -> stringResource(R.string.w10v_retry_sub_query)
                     else -> null
                 },
                 tint = if (immersive) {

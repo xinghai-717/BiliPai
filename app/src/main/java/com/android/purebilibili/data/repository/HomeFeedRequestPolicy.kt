@@ -9,12 +9,21 @@ import com.android.purebilibili.data.model.response.VideoItem
 import com.android.purebilibili.feature.home.HomeFeedMergePolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
+import com.android.purebilibili.R
+import com.android.purebilibili.core.util.localizedString
 
-internal enum class HomeFeedSource(val label: String) {
+internal enum class HomeFeedSource(private val defaultLabel: String) {
     APP("App 端"),
-    MOBILE("手机端"),
     WEB("网页端"),
-    DESKTOP("PC 端"),
+    MOBILE("手机端"),
+    DESKTOP("PC 端");
+    val label: String
+        get() = when (this) {
+            APP -> R.string.settings_feed_api_app
+            WEB -> R.string.settings_feed_api_web
+            MOBILE -> R.string.w14_phone_short
+            DESKTOP -> R.string.settings_feed_api_desktop
+        }.let { localizedString(it, defaultLabel) } ?: defaultLabel
 }
 
 internal fun SettingsManager.FeedSource.toHomeFeedSource(): HomeFeedSource = when (this) {
@@ -143,9 +152,9 @@ internal fun buildSignedHomePhoneFeedParams(
     timestampSec: Long = AppSignUtils.getTimestamp(),
     wideMobileCovers: Boolean = true,
 ): Map<String, String> {
-    require(accessToken.isNotBlank()) { "缺少移动端登录凭证" }
+    require(accessToken.isNotBlank()) { localizedString(R.string.w17_no_app_token, "缺少移动端登录凭证") }
     require(platform == TokenManager.ACCESS_TOKEN_PLATFORM_TV ||
-        platform == TokenManager.ACCESS_TOKEN_PLATFORM_ANDROID) { "当前授权不支持手机端推荐" }
+        platform == TokenManager.ACCESS_TOKEN_PLATFORM_ANDROID) { localizedString(R.string.w17_home_mob_unauth, "当前授权不支持手机端推荐") }
     val android = platform == TokenManager.ACCESS_TOKEN_PLATFORM_ANDROID
     val params = mapOf(
         "idx" to idx.toString(),
@@ -379,7 +388,7 @@ internal fun mergeOrderedHomeFeedResults(
         (result.exceptionOrNull() as? CancellationException)?.let { throw it }
     }
     if (orderedResults.isEmpty()) {
-        return Result.failure(IllegalStateException("未配置推荐来源"))
+        return Result.failure(IllegalStateException(localizedString(R.string.w17_home_no_src, "未配置推荐来源")))
     }
     val succeededFeeds = mutableListOf<List<VideoItem>>()
     val succeededSources = linkedSetOf<HomeFeedSource>()
@@ -400,7 +409,7 @@ internal fun mergeOrderedHomeFeedResults(
     }
 
     if (succeededFeeds.isEmpty()) {
-        return Result.failure(firstFailure ?: IllegalStateException("获取推荐流失败"))
+        return Result.failure(firstFailure ?: IllegalStateException(localizedString(R.string.w17_home_feed_fail, "获取推荐流失败")))
     }
 
     val fallbackMessage = if (failedSources.isEmpty()) {
@@ -411,11 +420,11 @@ internal fun mergeOrderedHomeFeedResults(
     ) {
         val failed = failedSources.single()
         val active = succeededSources.single()
-        "${failed.label}推荐不可用，当前仅使用${active.label}推荐"
+        localizedString(R.string.w17_home_fb_one_fmt, "${failed.label}推荐不可用，当前仅使用${active.label}推荐", failed.label, active.label)
     } else {
         val failedLabels = failedSources.joinToString("、") { it.label }
         val activeLabels = succeededSources.joinToString("、") { it.label }
-        "${failedLabels}推荐不可用，当前已使用${activeLabels}推荐"
+        localizedString(R.string.w17_home_fb_multi_fmt, "${failedLabels}推荐不可用，当前已使用${activeLabels}推荐", failedLabels, activeLabels)
     }
 
     return Result.success(

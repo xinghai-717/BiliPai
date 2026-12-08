@@ -1,6 +1,7 @@
 // 文件路径: feature/bangumi/ui/detail/BangumiDetailComponents.kt
 package com.android.purebilibili.feature.bangumi.ui.detail
 
+import com.android.purebilibili.core.ui.components.PageAwareAsyncImage
 import com.android.purebilibili.core.ui.components.rememberContentImageDimFilter
 import com.android.purebilibili.core.ui.AppContentColors
 import com.android.purebilibili.core.ui.resolveFilledButtonContainerColor
@@ -29,7 +30,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
@@ -41,6 +41,8 @@ import com.android.purebilibili.data.model.response.BangumiDetail
 import com.android.purebilibili.data.model.response.BangumiEpisode
 import com.android.purebilibili.data.model.response.SeasonInfo
 import com.android.purebilibili.core.player.PlaybackProgressManager
+import com.android.purebilibili.R
+import androidx.compose.ui.res.stringResource
 
 /** 每集本地观看进度（0..1）；无 bvid / 无时长 / 无观看记录时返回 null。 */
 @Composable
@@ -73,13 +75,14 @@ fun BangumiDetailHeader(
     paddingValues: PaddingValues,
     modifier: Modifier = Modifier
 ) {
+    val lfmtContext = androidx.compose.ui.platform.LocalContext.current
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(320.dp)
     ) {
         // 封面背景（模糊）
-        AsyncImage(
+        PageAwareAsyncImage(
             colorFilter = rememberContentImageDimFilter(),
             model = FormatUtils.fixImageUrl(detail.cover),
             contentDescription = null,
@@ -110,7 +113,7 @@ fun BangumiDetailHeader(
             verticalAlignment = Alignment.Bottom
         ) {
             // 封面图
-            AsyncImage(
+            PageAwareAsyncImage(
                 colorFilter = rememberContentImageDimFilter(),
                 model = FormatUtils.fixImageUrl(detail.cover),
                 contentDescription = detail.title,
@@ -158,7 +161,7 @@ fun BangumiDetailHeader(
                 // 播放量
                 detail.stat?.let { stat ->
                     AppText(
-                        text = "${FormatUtils.formatStat(stat.views)}播放 · ${FormatUtils.formatStat(stat.favorites)}追番",
+                        text = stringResource(R.string.w12_pgm_detail_stats_fmt, com.android.purebilibili.core.util.LocalizedFormatUtils.formatStat(lfmtContext, stat.views), com.android.purebilibili.core.util.LocalizedFormatUtils.formatStat(lfmtContext, stat.favorites)),
                         color = Color.White.copy(alpha = 0.7f),
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -194,7 +197,7 @@ fun RatingRow(
             fontWeight = FontWeight.Bold
         )
         AppText(
-            text = " (${count}人评分)",
+            text = stringResource(R.string.w12_pgm_score_users_fmt, count.toString()),
             color = Color.White.copy(alpha = 0.7f),
             style = MaterialTheme.typography.bodySmall
         )
@@ -229,7 +232,7 @@ fun FollowButton(
                 modifier = Modifier.size(18.dp)
             )
             Spacer(modifier = Modifier.width(4.dp))
-            AppText("已追番", maxLines = 1, softWrap = false)
+            AppText(stringResource(R.string.w12_pgm_followed_anime), maxLines = 1, softWrap = false)
         }
     } else {
         AppButton(
@@ -247,7 +250,7 @@ fun FollowButton(
                 modifier = Modifier.size(18.dp)
             )
             Spacer(modifier = Modifier.width(4.dp))
-            AppText("追番", maxLines = 1, softWrap = false)
+            AppText(stringResource(R.string.w12_pgm_follow_anime), maxLines = 1, softWrap = false)
         }
     }
 }
@@ -266,7 +269,7 @@ fun SeasonSelector(
 
     Column(modifier = modifier) {
         AppText(
-            text = "相关季度",
+            text = stringResource(R.string.w12_pgm_related_seasons),
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold
@@ -328,7 +331,7 @@ fun EpisodeChip(
     ) {
         Box {
             // 封面
-            AsyncImage(
+            PageAwareAsyncImage(
                 colorFilter = rememberContentImageDimFilter(),
                 model = FormatUtils.fixImageUrl(episode.cover),
                 contentDescription = null,
@@ -365,7 +368,7 @@ fun EpisodeChip(
                     .padding(8.dp)
             ) {
                 AppText(
-                    text = episode.title.ifEmpty { "第${episode.id}话" },
+                    text = episode.title.ifEmpty { stringResource(R.string.w12_pgm_ep_hua_fmt, episode.id) },
                     color = Color.White,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
@@ -458,11 +461,11 @@ fun EpisodePreviewRow(
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             AppIcon(
                                 Icons.Outlined.MoreHoriz,
-                                contentDescription = "更多",
+                                contentDescription = stringResource(R.string.w12_more),
                                 tint = AppContentColors.secondaryText()
                             )
                             AppText(
-                                text = "全部${episodes.size}集",
+                                text = stringResource(R.string.w12_pgm_all_episodes_fmt, episodes.size),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = AppContentColors.secondaryText()
                             )

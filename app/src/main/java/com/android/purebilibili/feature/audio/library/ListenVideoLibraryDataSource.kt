@@ -9,10 +9,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import com.android.purebilibili.R
+import com.android.purebilibili.core.util.localizedString
 
 private const val LISTEN_VIDEO_PAGE_SIZE = 20
 private const val LISTEN_VIDEO_REQUEST_INTERVAL_MILLIS = 600L
 private const val LISTEN_VIDEO_PREVIEW_FOLDER_LIMIT = 8
+private const val LISTEN_VIDEO_PAGE_CACHE_MAX_ENTRIES = 64
 
 internal data class ListenVideoCollectedFoldersPage(
     val folders: List<FavFolder>,
@@ -90,9 +93,30 @@ internal class ListenVideoLibraryLoader(
     }
 ) {
     private val folderRequestMutex = Mutex()
-    private val folderPages = mutableMapOf<Pair<Long, Int>, FavoriteResourceData>()
-    private val albumPages = mutableMapOf<Pair<Long, Int>, FavoriteResourceData>()
+    private val folderPages = object : LinkedHashMap<Pair<Long, Int>, FavoriteResourceData>(
+        32,
+        0.75f,
+        true
+    ) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<Pair<Long, Int>, FavoriteResourceData>?
+        ): Boolean = size > LISTEN_VIDEO_PAGE_CACHE_MAX_ENTRIES
+    }
+    private val albumPages = object : LinkedHashMap<Pair<Long, Int>, FavoriteResourceData>(
+        32,
+        0.75f,
+        true
+    ) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<Pair<Long, Int>, FavoriteResourceData>?
+        ): Boolean = size > LISTEN_VIDEO_PAGE_CACHE_MAX_ENTRIES
+    }
     private var lastFolderRequestAtMillis: Long? = null
+
+    suspend fun clearPageCaches() = folderRequestMutex.withLock {
+        folderPages.clear()
+        albumPages.clear()
+    }
 
     suspend fun loadCollectedFolders(mid: Long): Result<List<FavFolder>> {
         return loadPages { page -> source.collectedFolders(mid, page) }
@@ -118,13 +142,35 @@ internal class ListenVideoLibraryLoader(
         var lastRequestedPage = 1
         return loadResourcePages(onPageLoaded) { page ->
             lastRequestedPage = page
-            albumPages[seasonId to page]?.let { return@loadResourcePages Result.success(it) }
-            source.albumPage(seasonId, page).also { result ->
-                result.getOrNull()?.let { albumPages[seasonId to page] = it }
-            }
+            requestAlbumPage(seasonId, page)
         }.also { result ->
             if (result.isFailure) albumPages.remove(seasonId to lastRequestedPage)
         }
+    }
+
+    suspend fun loadAlbumPreviewCovers(
+        albums: List<ListenVideoAlbum>
+    ): Map<Long, String> {
+        val coversBySeason = linkedMapOf<Long, String>()
+        albums.asSequence()
+            .filter { it.seasonId > 0L && it.coverUrl.isBlank() }
+            .take(LISTEN_VIDEO_PREVIEW_FOLDER_LIMIT)
+            .forEach { album ->
+                val result = requestAlbumPage(album.seasonId, 1)
+                if (result.isFailure && isFavoriteRiskControlError(result.exceptionOrNull()!!)) {
+                    return coversBySeason
+                }
+                val data = result.getOrNull() ?: return@forEach
+                val cover = data.info?.cover?.trim()?.takeIf(String::isNotEmpty)
+                    ?: data.medias.orEmpty()
+                        .asSequence()
+                        .map { it.cover.trim() }
+                        .firstOrNull(String::isNotEmpty)
+                if (!cover.isNullOrBlank()) {
+                    coversBySeason[album.seasonId] = cover
+                }
+            }
+        return coversBySeason
     }
 
     suspend fun loadPlaylistPreviewCovers(
@@ -139,10 +185,16 @@ internal class ListenVideoLibraryLoader(
                 if (result.isFailure && isFavoriteRiskControlError(result.exceptionOrNull()!!)) {
                     return coversByFolder
                 }
-                val covers = result.getOrNull()?.medias.orEmpty()
-                    .map(FavoriteData::cover)
-                    .filter(String::isNotBlank)
-                previewCoverSelector(covers)?.let { cover -> coversByFolder[folder.id] = cover }
+                val data = result.getOrNull()
+                val customCover = data?.info?.cover?.trim()?.takeIf(String::isNotEmpty)
+                if (customCover != null) {
+                    coversByFolder[folder.id] = customCover
+                } else {
+                    val covers = data?.medias.orEmpty()
+                        .map(FavoriteData::cover)
+                        .filter(String::isNotBlank)
+                    previewCoverSelector(covers)?.let { cover -> coversByFolder[folder.id] = cover }
+                }
             }
         return coversByFolder
     }
@@ -201,10 +253,10 @@ internal class ListenVideoLibraryLoader(
             do {
                 val response = request(page).getOrThrow()
                 if (response.hasMore && response.folders.isEmpty()) {
-                    error("收藏夹分页返回空数据，请稍后重试")
+                    error(localizedString(R.string.w13_aud_fav_page_empty, "收藏夹分页返回空数据，请稍后重试"))
                 }
                 if (response.hasMore && response.folders.none { next -> folders.none { it.id == next.id } }) {
-                    error("收藏夹分页没有新内容，请稍后重试")
+                    error(localizedString(R.string.w13_aud_fav_page_no_new, "收藏夹分页没有新内容，请稍后重试"))
                 }
                 folders += response.folders
                 page += 1
@@ -233,7 +285,7 @@ internal class ListenVideoLibraryLoader(
                 }
                 onPageLoaded(resources.values.toList())
                 if (response.has_more && resources.size == previousSize) {
-                    error("列表分页没有新内容，已保留读取的曲目，请稍后重试")
+                    error(localizedString(R.string.w13_aud_list_page_no_new, "列表分页没有新内容，已保留读取的曲目，请稍后重试"))
                 }
                 page += 1
             } while (response.has_more)
@@ -266,6 +318,30 @@ internal class ListenVideoLibraryLoader(
         }
         result.getOrNull()?.let { response ->
             folderPages[mediaId to page] = response
+        }
+        result
+    }
+
+    private suspend fun requestAlbumPage(
+        seasonId: Long,
+        page: Int
+    ): Result<FavoriteResourceData> = folderRequestMutex.withLock {
+        albumPages[seasonId to page]?.let { return@withLock Result.success(it) }
+        val lastRequest = lastFolderRequestAtMillis
+        if (lastRequest != null) {
+            val elapsed = (nowMillis() - lastRequest).coerceAtLeast(0L)
+            val remaining = minimumRequestIntervalMillis - elapsed
+            if (remaining > 0L) delayAction(remaining)
+        }
+        val result = try {
+            source.albumPage(seasonId, page)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } finally {
+            lastFolderRequestAtMillis = nowMillis()
+        }
+        result.getOrNull()?.let { response ->
+            albumPages[seasonId to page] = response
         }
         result
     }

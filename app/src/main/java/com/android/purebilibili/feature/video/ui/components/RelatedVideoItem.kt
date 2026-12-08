@@ -1,13 +1,12 @@
 package com.android.purebilibili.feature.video.ui.components
 
+import com.android.purebilibili.core.ui.components.PageAwareAsyncImage
 import com.android.purebilibili.core.ui.components.rememberContentImageDimFilter
 import com.android.purebilibili.core.ui.transition.NavigationReturnLandingStyle
 import com.android.purebilibili.core.ui.transition.videoCardSourceAnchor
 import com.android.purebilibili.core.ui.AppContentColors
 
 import coil3.request.crossfade
-
-import android.widget.Toast
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -68,7 +67,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import com.android.purebilibili.core.store.HomeFeedCardStyle
 import com.android.purebilibili.core.store.SettingsManager
@@ -81,6 +79,7 @@ import com.android.purebilibili.core.ui.videoCardTitleMaxLines
 import com.android.purebilibili.core.ui.videoCardTitleOverflow
 import com.android.purebilibili.core.ui.LocalSharedTransitionScope
 import com.android.purebilibili.core.ui.components.UpBadgeName
+import com.android.purebilibili.core.ui.components.VideoStatusBadges
 import com.android.purebilibili.core.ui.transition.LocalVideoCardSharedElementSourceRoute
 import com.android.purebilibili.core.ui.transition.LocalVideoSharedTransitionSpeedSettings
 import com.android.purebilibili.core.ui.transition.LocalVideoTransitionAdaptiveInfo
@@ -108,6 +107,9 @@ import com.android.purebilibili.navigation.VideoRoute
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.ui.res.stringResource
+import com.android.purebilibili.R
+import com.android.purebilibili.core.ui.AppStatusPillBus
 
 /**
  * PiliPlus horizontal cards use a 16:10 cover.
@@ -216,6 +218,7 @@ fun RelatedVideoItem(
     moreMenuSource: AppGlassMenuSource? = null,
     moreMenu: @Composable () -> Unit = {},
 ) {
+    val lfmtContext = androidx.compose.ui.platform.LocalContext.current
     val configuration = LocalConfiguration.current
     val density = LocalDensity.current
     val screenWidthPx = remember(configuration.screenWidthDp, density) {
@@ -314,14 +317,14 @@ fun RelatedVideoItem(
                 title = video.title,
                 ownerName = video.owner.name,
                 ownerFaceUrl = video.owner.face,
-                viewText = FormatUtils.formatStat(video.stat.view.toLong()),
-                danmakuText = FormatUtils.formatStat(video.stat.danmaku.toLong()),
+                viewText = com.android.purebilibili.core.util.LocalizedFormatUtils.formatStat(lfmtContext, video.stat.view.toLong()),
+                danmakuText = com.android.purebilibili.core.util.LocalizedFormatUtils.formatStat(lfmtContext, video.stat.danmaku.toLong()),
                 durationText = FormatUtils.formatDuration(video.duration),
                 followed = isFollowed,
                 // Related horizontal card keeps play/danmaku in the info column.
                 infoPresentation = com.android.purebilibili.core.ui.transition
                     .resolveVideoCardSourceInfoPresentation(
-                        publishTimeText = FormatUtils.formatPublishTime(video.pubdate),
+                        publishTimeText = com.android.purebilibili.core.util.LocalizedFormatUtils.formatPublishTime(lfmtContext, video.pubdate),
                         showStatsInInfo = true,
                         showOverflowMenu = onMoreClick != null,
                     ),
@@ -373,7 +376,7 @@ fun RelatedVideoItem(
             },
             coverOverlayModifier = nativeCardSnapshot.coverOverlayModifier,
             coverContent = {
-                AsyncImage(
+                PageAwareAsyncImage(
                     colorFilter = rememberContentImageDimFilter(),
                     model = coverRequest,
                     contentDescription = null,
@@ -383,6 +386,10 @@ fun RelatedVideoItem(
                 )
             },
             coverOverlayContent = {
+                VideoStatusBadges(
+                    labels = video.statusLabels,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(AppSpacingTokens.ExtraSmall),
+                )
                 com.android.purebilibili.feature.home.components.cards.VideoCardCoverDurationText(
                     text = FormatUtils.formatDuration(video.duration),
                     modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp),
@@ -407,7 +414,7 @@ fun RelatedVideoItem(
                         horizontalArrangement = Arrangement.spacedBy(AppSpacingTokens.Small),
                     ) {
                         val publishTime = remember(video.pubdate) {
-                            FormatUtils.formatPublishTime(video.pubdate)
+                            com.android.purebilibili.core.util.LocalizedFormatUtils.formatPublishTime(lfmtContext, video.pubdate)
                         }
                         if (publishTime.isNotBlank()) {
                             AppText(
@@ -429,7 +436,7 @@ fun RelatedVideoItem(
                                         darkTheme = true,
                                     )
                                     AppText(
-                                        text = "已关注",
+                                        text = stringResource(R.string.w10v_followed),
                                         style = MaterialTheme.typography.labelSmall.copy(
                                             fontWeight = FontWeight.Medium,
                                         ),
@@ -453,7 +460,7 @@ fun RelatedVideoItem(
                                             .crossfade(false)
                                             .build()
                                     }
-                                    AsyncImage(
+                                    PageAwareAsyncImage(
                                         model = avatarRequest,
                                         contentDescription = null,
                                         contentScale = ContentScale.Crop,
@@ -478,8 +485,8 @@ fun RelatedVideoItem(
                         )
                     }
                     HorizontalVideoStatRow(
-                        playText = FormatUtils.formatStat(video.stat.view.toLong()),
-                        danmakuText = FormatUtils.formatStat(video.stat.danmaku.toLong()),
+                        playText = com.android.purebilibili.core.util.LocalizedFormatUtils.formatStat(lfmtContext, video.stat.view.toLong()),
+                        danmakuText = com.android.purebilibili.core.util.LocalizedFormatUtils.formatStat(lfmtContext, video.stat.danmaku.toLong()),
                     )
                 }
             },
@@ -501,7 +508,7 @@ fun RelatedVideoItem(
                     ) {
                         AppIcon(
                             imageVector = Icons.Outlined.MoreVert,
-                            contentDescription = "更多操作",
+                            contentDescription = stringResource(R.string.w10v_more_actions),
                             tint = AppContentColors.secondaryText(),
                             modifier = Modifier.size(17.dp),
                         )
@@ -558,20 +565,20 @@ internal fun RelatedVideoGridRow(
                         if (video.bvid.isNotBlank()) {
                             AppDropdownMenuItem(text = { AppText(video.bvid) }, leadingIcon = { AppIcon(Icons.Outlined.ContentCopy, null) }, onClick = {
                                 menuVideo = null
-                                copyPlainTextToClipboard(context, video.bvid, "BV号")
-                                Toast.makeText(context, "已复制 ${video.bvid}", Toast.LENGTH_SHORT).show()
+                                copyPlainTextToClipboard(context, video.bvid, context.getString(R.string.w10v_bvid_label))
+                                AppStatusPillBus.showOrToast(context, context.getString(R.string.w10v_copied_item_fmt, video.bvid))
                             })
                         }
-                        AppDropdownMenuItem(text = { AppText("稍后再看") }, leadingIcon = { AppIcon(Icons.Outlined.WatchLater, null) }, onClick = {
+                        AppDropdownMenuItem(text = { AppText(stringResource(R.string.w10v_watch_later)) }, leadingIcon = { AppIcon(Icons.Outlined.WatchLater, null) }, onClick = {
                             menuVideo = null
                             scope.launch {
                                 val result = withContext(Dispatchers.IO) { ActionRepository.toggleWatchLater(video.aid, true) }
-                                Toast.makeText(context, result.fold({ "已添加到稍后再看" }, { it.message ?: "添加失败" }), Toast.LENGTH_SHORT).show()
+                                AppStatusPillBus.showOrToast(context, result.fold({ context.getString(R.string.w10v_watch_later_added) }, { it.message ?: context.getString(R.string.w10v_add_failed) }))
                             }
                         })
                         if (video.bvid.isNotBlank()) {
                             AppDropdownMenuItem(
-                                text = { AppText("下一集播放") },
+                                text = { AppText(stringResource(R.string.w10v_play_next_in_queue)) },
                                 leadingIcon = { AppIcon(Icons.AutoMirrored.Outlined.PlaylistPlay, null) },
                                 onClick = {
                                     menuVideo = null
@@ -586,15 +593,14 @@ internal fun RelatedVideoGridRow(
                                             duration = video.duration.toLong(),
                                         )
                                     )
-                                    Toast.makeText(
+                                    AppStatusPillBus.showOrToast(
                                         context,
-                                        if (added) "已设为下一集播放" else "当前正在播放该视频",
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
+                                        context.getString(if (added) R.string.w10v_set_play_next_done else R.string.w10v_already_playing_this)
+                                    )
                                 }
                             )
                             AppDropdownMenuItem(
-                                text = { AppText("加入待播队列") },
+                                text = { AppText(stringResource(R.string.w10v_add_to_queue)) },
                                 leadingIcon = { AppIcon(Icons.Outlined.QueueMusic, null) },
                                 onClick = {
                                     menuVideo = null
@@ -609,31 +615,30 @@ internal fun RelatedVideoGridRow(
                                             duration = video.duration.toLong(),
                                         )
                                     )
-                                    Toast.makeText(
+                                    AppStatusPillBus.showOrToast(
                                         context,
-                                        if (added) "已加入待播队列" else "已在待播队列中",
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
+                                        context.getString(if (added) R.string.w10v_added_to_queue else R.string.w10v_already_in_queue)
+                                    )
                                 }
                             )
                         }
                         if (video.cid > 0L && video.bvid.isNotBlank()) {
-                            AppDropdownMenuItem(text = { AppText("AI总结") }, leadingIcon = { com.android.purebilibili.core.ui.ClientAiSummaryIcon(Modifier.size(20.dp)) }, onClick = {
+                            AppDropdownMenuItem(text = { AppText(stringResource(R.string.w10v_ai_summary_nospace)) }, leadingIcon = { com.android.purebilibili.core.ui.ClientAiSummaryIcon(Modifier.size(20.dp)) }, onClick = {
                                 menuVideo = null
                                 summaryVideo = video
                                 summaryLoading = true
                                 summaryText = ""
                                 scope.launch {
                                     VideoRepository.getAiSummary(video.bvid, video.cid, video.owner.mid).fold(
-                                        { summaryText = it.data?.modelResult?.summary?.takeIf(String::isNotBlank) ?: "该视频暂无 AI 总结" },
-                                        { summaryText = it.message ?: "获取 AI 总结失败" },
+                                        { summaryText = it.data?.modelResult?.summary?.takeIf(String::isNotBlank) ?: context.getString(R.string.w10v_ai_summary_none) },
+                                        { summaryText = it.message ?: context.getString(R.string.w10v_ai_summary_failed) },
                                     )
                                     summaryLoading = false
                                 }
                             })
                         }
                         if (video.owner.mid > 0L && onUpClick != null) {
-                            AppDropdownMenuItem(text = { AppText("访问：${video.owner.name}") }, leadingIcon = { AppIcon(Icons.Outlined.Person, null) }, onClick = {
+                            AppDropdownMenuItem(text = { AppText(stringResource(R.string.w10v_visit_owner_fmt, video.owner.name)) }, leadingIcon = { AppIcon(Icons.Outlined.Person, null) }, onClick = {
                                 menuVideo = null
                                 onUpClick(video.owner.mid)
                             })
@@ -647,9 +652,9 @@ internal fun RelatedVideoGridRow(
     if (summaryVideo != null) {
         AppAlertDialog(
             onDismissRequest = { summaryVideo = null },
-            title = { AppText("AI 总结") },
-            text = { Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) { AppText(if (summaryLoading) "正在获取 AI 总结…" else summaryText) } },
-            confirmButton = { AppDialogAction(onClick = { summaryVideo = null }) { AppText("关闭") } },
+            title = { AppText(stringResource(R.string.w10v_ai_summary)) },
+            text = { Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) { AppText(if (summaryLoading) stringResource(R.string.w10v_loading_ai_summary) else summaryText) } },
+            confirmButton = { AppDialogAction(onClick = { summaryVideo = null }) { AppText(stringResource(R.string.w10v_close)) } },
         )
     }
 

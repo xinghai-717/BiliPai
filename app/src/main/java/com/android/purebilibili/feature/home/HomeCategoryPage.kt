@@ -1,5 +1,6 @@
 package com.android.purebilibili.feature.home
 
+import com.android.purebilibili.R
 import androidx.compose.foundation.layout.offset
 
 import com.android.purebilibili.core.ui.AppContentColors
@@ -745,12 +746,13 @@ internal fun HomeCategoryPageContent(
                 LocalHomeCardCoverLoadingAllowed provides cardCoverWorkAllowed,
                 LocalHomeCardAuxiliaryWorkAllowed provides (cardImageWorkAllowed && auxiliaryWorkAllowed),
             ) {
+                val selectToggleLabel = stringResource(if (selectedForDownload) R.string.w8h_deselect_download else R.string.w8h_select_download)
                 Box(
                     modifier = if (selecting) Modifier.clearAndSetSemantics {
                         if (canSelect) {
                             contentDescription = video.title
                             selected = selectedForDownload
-                            semanticClick(if (selectedForDownload) "取消选择" else "选择下载") {
+                            semanticClick(selectToggleLabel) {
                                 downloadSelection?.toggle(video)
                                 true
                             }
@@ -946,7 +948,7 @@ internal fun HomeCategoryPageContent(
         categoryState.refreshError?.let { message ->
             item(key = "refresh_error", fullLine = true) {
                 ListLoadError(
-                    message = "刷新失败，已保留现有内容：$message",
+                    message = stringResource(R.string.w8h_refresh_failed_keep, message),
                     onRetry = onRetryRefresh,
                     modifier = Modifier.fillMaxWidth().padding(AppSpacingTokens.Medium),
                 )
@@ -963,17 +965,17 @@ internal fun HomeCategoryPageContent(
                     verticalArrangement = Arrangement.spacedBy(AppSpacingTokens.Medium),
                 ) {
                     AppText(
-                        text = "直播首页已独立",
+                        text = stringResource(R.string.w8h_live_home_moved_title),
                         style = MaterialTheme.typography.titleMedium,
                         color = AppContentColors.primaryText(),
                     )
                     AppText(
-                        text = "与底栏「直播」相同，支持分区、排序与下拉刷新",
+                        text = stringResource(R.string.w8h_live_home_moved_sub),
                         style = MaterialTheme.typography.bodySmall,
                         color = AppContentColors.secondaryText(),
                     )
                     AppTextButton(onClick = onOpenLiveHome) {
-                        AppText("打开直播首页")
+                        AppText(stringResource(R.string.w8h_open_live_home))
                     }
                 }
             }
@@ -1003,7 +1005,7 @@ internal fun HomeCategoryPageContent(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 AppText(
-                                    text = "登录解锁个性化推荐与 1080P60/4K 高画质",
+                                    text = stringResource(R.string.w8h_guest_login_banner),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = AppContentColors.secondaryText(),
                                     maxLines = 2,
@@ -1011,7 +1013,7 @@ internal fun HomeCategoryPageContent(
                                 )
                                 AppTextButton(onClick = onGuestLoginClick) {
                                     AppText(
-                                        text = "去登录",
+                                        text = stringResource(R.string.w8h_go_login),
                                         style = MaterialTheme.typography.labelLarge,
                                         color = AppContentColors.accent(),
                                     )
@@ -1022,7 +1024,7 @@ internal fun HomeCategoryPageContent(
                                 ) {
                                     com.android.purebilibili.core.ui.components.AppIcon(
                                         imageVector = androidx.compose.material.icons.Icons.Rounded.Close,
-                                        contentDescription = "关闭登录提示",
+                                        contentDescription = stringResource(R.string.w8h_dismiss_login_hint),
                                         tint = AppContentColors.secondaryText(),
                                         modifier = Modifier.size(16.dp),
                                     )
@@ -1154,7 +1156,7 @@ internal fun HomeCategoryPageContent(
                             .heightIn(min = 48.dp)
                             .then(archive.modifier),
                     ) {
-                        AppText("查看往期每周必看")
+                        AppText(stringResource(R.string.w8h_past_weekly_picks))
                     }
                 }
             }
@@ -1222,7 +1224,7 @@ internal fun HomeCategoryPageContent(
             ) {
                 if (loadMoreError != null) {
                     ListLoadError(
-                        message = "加载更多失败：$loadMoreError",
+                        message = stringResource(R.string.w8h_load_more_failed, loadMoreError),
                         onRetry = onRetryLoadMore,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1282,6 +1284,7 @@ internal fun PopularSubCategorySegmentedControl(
     modifier: Modifier = Modifier,
     indicatorPositionProvider: (() -> Float)? = null,
     isScrollInProgressProvider: () -> Boolean = { false },
+    contentBackdrop: MiuixBackdrop? = null,
 ) {
     val subCategories = PopularSubCategory.entries
     val selectedIndex = subCategories.indexOf(selectedSubCategory).coerceAtLeast(0)
@@ -1305,8 +1308,9 @@ internal fun PopularSubCategorySegmentedControl(
                     com.android.purebilibili.core.ui.components.AppSegmentOption(category, labels[index])
                 }
             }
-            // 页内标签栏只取壁纸层，避免采到包含自身的首页内容录制层。
+            // 优先采样热门子列表内容层（与当前控件同级，不采自身）；无内容采样时退回壁纸层。
             val wallpaperBackdrop = LocalHomeWallpaperBackdrop.current
+            val resolvedBackdrop = contentBackdrop ?: wallpaperBackdrop
             val glassContainerColor = wallpaperBackdrop?.let {
                 resolveGlobalWallpaperProtectiveColor(
                     baseColor = AppSurfaceTokens.cardContainer(),
@@ -1321,7 +1325,7 @@ internal fun PopularSubCategorySegmentedControl(
                 selectedValue = selectedSubCategory,
                 onSelectionChange = onSubCategoryChange,
                 role = com.android.purebilibili.core.ui.components.AppTabRowRole.SECONDARY,
-                miuixBackdrop = wallpaperBackdrop,
+                miuixBackdrop = resolvedBackdrop,
                 glassContainerColor = glassContainerColor,
                 indicatorPositionProvider = indicatorPositionProvider,
                 isScrollInProgressProvider = isScrollInProgressProvider,
@@ -1509,7 +1513,7 @@ private fun TodayWatchPlanCard(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             AppText(
-                                text = "今日推荐单",
+                                text = stringResource(R.string.w8h_today_watch_title),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = AppContentColors.primaryText(),
@@ -1527,9 +1531,9 @@ private fun TodayWatchPlanCard(
                                 ) {
                                     AppText(
                                         text = if (totalMinutes > 0) {
-                                            "${visibleQueue.size} 支 · ${totalMinutes} 分"
+                                            stringResource(R.string.w8h_today_watch_count_min, visibleQueue.size, totalMinutes)
                                         } else {
-                                            "${visibleQueue.size} 支"
+                                            stringResource(R.string.w8h_today_watch_count_only, visibleQueue.size)
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Medium,
@@ -1552,7 +1556,7 @@ private fun TodayWatchPlanCard(
                                 ) {
                                     AppIcon(
                                         imageVector = Icons.Outlined.Tune,
-                                        contentDescription = "兴趣画像与负反馈管理",
+                                        contentDescription = stringResource(R.string.w8h_today_watch_taste_desc),
                                         tint = AppContentColors.secondaryText(),
                                         modifier = Modifier.size(18.dp),
                                     )
@@ -1570,7 +1574,7 @@ private fun TodayWatchPlanCard(
                                 ) {
                                     AppIcon(
                                         imageVector = Icons.Outlined.AutoAwesome,
-                                        contentDescription = "帮我随机挑一支",
+                                        contentDescription = stringResource(R.string.w8h_today_watch_random_desc),
                                         tint = AppContentColors.accent(),
                                         modifier = Modifier.size(18.dp),
                                     )
@@ -1586,7 +1590,7 @@ private fun TodayWatchPlanCard(
                             ) {
                                 AppIcon(
                                     imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = "换一批",
+                                    contentDescription = stringResource(R.string.w8h_today_watch_swap_desc),
                                     tint = AppContentColors.secondaryText(),
                                     modifier = Modifier.size(18.dp),
                                 )
@@ -1600,7 +1604,7 @@ private fun TodayWatchPlanCard(
                             ) {
                                 AppIcon(
                                     imageVector = if (collapsed) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess,
-                                    contentDescription = if (collapsed) "展开今日推荐单" else "收起今日推荐单",
+                                    contentDescription = stringResource(if (collapsed) R.string.w8h_today_watch_expand_desc else R.string.w8h_today_watch_collapse_desc),
                                     tint = AppContentColors.secondaryText(),
                                     modifier = Modifier.size(20.dp),
                                 )
@@ -1622,7 +1626,7 @@ private fun TodayWatchPlanCard(
                 if (collapsed) {
                     val count = plan?.videoQueue?.size ?: 0
                     AppText(
-                        text = if (count > 0) "已收起 · 备选 $count 支精选，展开即可选看" else "已收起推荐单 · 点右侧展开",
+                        text = if (count > 0) stringResource(R.string.w8h_today_watch_collapsed_count, count) else stringResource(R.string.w8h_today_watch_collapsed_empty),
                         style = MaterialTheme.typography.labelSmall,
                         color = AppContentColors.secondaryText(),
                         modifier = Modifier.clickable { onCollapsedChange(false) },
@@ -1657,7 +1661,7 @@ private fun TodayWatchPlanCard(
                             size = AppSpacingTokens.Medium + AppSpacingTokens.Micro,
                             strokeWidth = AppSpacingTokens.Micro * 0.9f,
                         )
-                        AppText("正在结合你的完播偏好定制今日片单…", style = MaterialTheme.typography.bodySmall)
+                        AppText(stringResource(R.string.w8h_today_watch_building), style = MaterialTheme.typography.bodySmall)
                     }
                 }
 
@@ -1684,10 +1688,16 @@ private fun TodayWatchPlanCard(
                         val bucketCount = countsByFilter[filter] ?: 0
                         val hasItems = filter == TodayWatchDurationFilter.ALL || bucketCount > 0
                         val chipShape = AppShapes.container(ContainerLevel.Pill)
+                        val filterLabel = stringResource(when (filter) {
+                            TodayWatchDurationFilter.ALL -> R.string.w8h_all
+                            TodayWatchDurationFilter.QUICK -> R.string.w8h_tw_dur_quick
+                            TodayWatchDurationFilter.MEALTIME -> R.string.w8h_tw_dur_mealtime
+                            TodayWatchDurationFilter.DEEP -> R.string.w8h_tw_dur_deep
+                        })
                         val labelText = if (filter == TodayWatchDurationFilter.ALL || bucketCount <= 0) {
-                            filter.label
+                            filterLabel
                         } else {
-                            "${filter.label} $bucketCount"
+                            "$filterLabel $bucketCount"
                         }
                         AppSurface(
                             shape = chipShape,
@@ -1731,7 +1741,7 @@ private fun TodayWatchPlanCard(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         AppText(
-                            text = "常看",
+                            text = stringResource(R.string.w8h_today_watch_often_tag),
                             style = MaterialTheme.typography.labelSmall,
                             color = AppContentColors.secondaryText(),
                         )
@@ -1794,17 +1804,17 @@ private fun TodayWatchPlanCard(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 AppText(
-                                    text = if (durationFilter != TodayWatchDurationFilter.ALL) {
-                                        "当前时长档位暂无片源"
+                                    text = stringResource(if (durationFilter != TodayWatchDurationFilter.ALL) {
+                                        R.string.w8h_today_watch_duration_empty
                                     } else {
-                                        "当前片单已看完，点刷新换一批"
-                                    },
+                                        R.string.w8h_today_watch_all_watched
+                                    }),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = AppContentColors.secondaryText(),
                                 )
                                 if (durationFilter != TodayWatchDurationFilter.ALL) {
                                     AppTextButton(onClick = { durationFilter = TodayWatchDurationFilter.ALL }) {
-                                        AppText("看全部")
+                                        AppText(stringResource(R.string.w8h_today_watch_show_all))
                                     }
                                 }
                             }
@@ -1880,9 +1890,9 @@ private fun TodayWatchPlanCard(
                                         Spacer(modifier = Modifier.width(6.dp))
                                         AppText(
                                             text = if (totalMinutes > 0) {
-                                                "按片单连播（${visibleQueue.size} 支 · 约 ${totalMinutes} 分）"
+                                                stringResource(R.string.w8h_today_watch_play_all_min, visibleQueue.size, totalMinutes)
                                             } else {
-                                                "按片单连播（${visibleQueue.size} 支）"
+                                                stringResource(R.string.w8h_today_watch_play_all, visibleQueue.size)
                                             },
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.SemiBold,
@@ -1929,14 +1939,15 @@ private fun TodayWatchQueueVideoRow(
     onDismiss: () -> Unit,
     onDismissCreator: () -> Unit,
 ) {
+    val lfmtContext = androidx.compose.ui.platform.LocalContext.current
     val haptics = rememberAppHapticFeedback(AppHapticScene.CONTROLS)
     var menuExpanded by remember(video.bvid) { mutableStateOf(false) }
     val coverUrl = remember(video.pic) { FormatUtils.fixImageUrl(video.pic) }
     val durationLabel = remember(video.duration) {
         if (video.duration > 0) FormatUtils.formatDuration(video.duration) else ""
     }
-    val viewLabel = remember(video.stat.view) {
-        if (video.stat.view > 0) "${FormatUtils.formatStat(video.stat.view.toLong())}播放" else ""
+    val viewLabel = remember(lfmtContext, video.stat.view) {
+        if (video.stat.view > 0) lfmtContext.getString(R.string.w8h_views_suffix_format, com.android.purebilibili.core.util.LocalizedFormatUtils.formatStat(lfmtContext, video.stat.view.toLong())) else ""
     }
 
     val reasonTags = remember(explanation) {
@@ -2084,7 +2095,7 @@ private fun TodayWatchQueueVideoRow(
                     ) {
                         AppIcon(
                             imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = "更多操作",
+                            contentDescription = stringResource(R.string.w8h_more_actions),
                             tint = AppContentColors.secondaryText().copy(alpha = 0.8f),
                             modifier = Modifier.size(16.dp),
                         )
@@ -2094,7 +2105,7 @@ private fun TodayWatchQueueVideoRow(
                         onDismissRequest = { menuExpanded = false },
                     ) {
                         AppDropdownMenuItem(
-                            text = { AppText("加入稍后再看") },
+                            text = { AppText(stringResource(R.string.w8h_menu_watch_later)) },
                             leadingIcon = { AppIcon(Icons.Outlined.WatchLater, contentDescription = null) },
                             onClick = {
                                 menuExpanded = false
@@ -2103,7 +2114,7 @@ private fun TodayWatchQueueVideoRow(
                         )
                         if (video.owner.mid > 0L) {
                             AppDropdownMenuItem(
-                                text = { AppText("查看 UP 主空间") },
+                                text = { AppText(stringResource(R.string.w8h_menu_up_space)) },
                                 leadingIcon = { AppIcon(Icons.Outlined.PersonOutline, contentDescription = null) },
                                 onClick = {
                                     menuExpanded = false
@@ -2112,7 +2123,7 @@ private fun TodayWatchQueueVideoRow(
                             )
                         }
                         AppDropdownMenuItem(
-                            text = { AppText("不感兴趣（换一条）") },
+                            text = { AppText(stringResource(R.string.w8h_menu_not_interested_next)) },
                             leadingIcon = { AppIcon(Icons.Rounded.Close, contentDescription = null) },
                             onClick = {
                                 menuExpanded = false
@@ -2121,7 +2132,7 @@ private fun TodayWatchQueueVideoRow(
                         )
                         if (video.owner.mid > 0L) {
                             AppDropdownMenuItem(
-                                text = { AppText("减少该 UP 推荐") },
+                                text = { AppText(stringResource(R.string.w8h_menu_less_creator)) },
                                 leadingIcon = { AppIcon(Icons.Outlined.PersonOff, contentDescription = null) },
                                 onClick = {
                                     menuExpanded = false
@@ -2169,8 +2180,8 @@ private fun WaterfallReveal(
 @Composable
 private fun OldContentDivider(onClick: () -> Unit) {
     FeedRefreshDivider(
-        title = "上次刷新到这里，点击回顶刷新",
-        summary = "以下是之前的内容",
+        title = stringResource(R.string.w8h_refresh_anchor_title),
+        summary = stringResource(R.string.w8h_refresh_anchor_sub),
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = AppSpacingTokens.Medium, vertical = AppSpacingTokens.ExtraSmall + AppSpacingTokens.Micro),

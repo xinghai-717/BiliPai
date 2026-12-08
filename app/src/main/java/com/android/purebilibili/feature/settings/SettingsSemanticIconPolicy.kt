@@ -46,6 +46,7 @@ internal enum class SettingsIconRole(
     LIST_IMAGE_QUALITY(R.drawable.ic_settings_list_image_quality_24),
     PREVIEW_IMAGE_QUALITY(R.drawable.ic_settings_preview_image_quality_24),
     DARK_IMAGE_DIM(R.drawable.ic_settings_dark_image_dim_24),
+    PREVIEW_IMAGE_ROTATE(R.drawable.ic_settings_rotation_sensitivity_24),
     SCROLL_FEEDBACK(R.drawable.ic_settings_scroll_feedback_24),
     PLAYER_CONTROLS_TIMEOUT(R.drawable.ic_settings_player_controls_timeout_24),
     REFRESH_LOCATOR_BUTTON(R.drawable.ph_crosshair_simple_24),
@@ -92,6 +93,7 @@ internal enum class SettingsIconRole(
     DYNAMIC_PREVIEW_TEXT(R.drawable.ms_text_snippet_24, R.drawable.ph_article_24),
     DYNAMIC_TAB_VISIBILITY(R.drawable.ms_visibility_24, R.drawable.ph_eye_24),
     DYNAMIC_UP_LIST(R.drawable.ic_settings_dynamic_up_list_24),
+    DYNAMIC_UP_LIST_SORT(R.drawable.ms_swap_vert_24),
     EASTER_EGG(R.drawable.ms_auto_awesome_24, R.drawable.ph_sparkle_24),
     AUTO_CHECK_UPDATE(R.drawable.ms_update_24, R.drawable.ph_clock_countdown_24),
     BUILD_SOURCE(R.drawable.ms_tag_24, R.drawable.ph_tag_24),
@@ -175,6 +177,7 @@ internal enum class SettingsIconRole(
     CARD_ENTRANCE_ANIMATION(R.drawable.ms_auto_awesome_motion_24, R.drawable.ph_stack_24),
     CARD_TRANSITION_ANIMATION(R.drawable.ic_settings_card_transition_24),
     CARD_TRANSITION_METHOD(R.drawable.ic_settings_transition_method_24, R.drawable.ic_settings_transition_method_24),
+    CARD_TRANSITION_MOTION(R.drawable.ic_settings_transition_curve_24, R.drawable.ic_settings_transition_curve_24),
     CARD_REMOVAL_DISSOLVE(R.drawable.ic_settings_card_removal_dissolve_24, R.drawable.ic_settings_card_removal_dissolve_24),
     LIVE_SURFACE_TRANSITION(R.drawable.ms_movie_24, R.drawable.ph_film_slate_24),
     PREDICTIVE_BACK(R.drawable.ms_arrow_back_24, R.drawable.ph_arrow_left_24),
@@ -258,6 +261,7 @@ internal enum class SettingsIconRole(
     FOLLOW_BUTTON(R.drawable.ms_person_add_24, R.drawable.ph_user_plus_24),
     PRIVACY_HISTORY(R.drawable.ms_history_toggle_off_24),
     PRIVACY_SEARCH_RECOMMENDATION(R.drawable.ms_search_24, R.drawable.ph_magnifying_glass_24),
+    SEARCH_AUTOCOMPLETE(R.drawable.ms_manage_search_24, R.drawable.ph_list_magnifying_glass_24),
     SEARCH_HOT_SECTION(R.drawable.ms_trending_up_24, R.drawable.ph_trend_up_24),
     SEARCH_HISTORY_SECTION(R.drawable.ms_history_24, R.drawable.ph_clock_afternoon_24),
     SEARCH_DISCOVER_SECTION(R.drawable.ms_manage_search_24, R.drawable.ph_binoculars_24),
@@ -334,7 +338,7 @@ internal enum class SettingsIconRole(
     DOUBLE_TAP_JUMP_AHEAD(R.drawable.ms_skip_next_24, R.drawable.ph_skip_forward_24),
     FULLSCREEN_SWIPE_UP_MORE(R.drawable.ms_video_library_24, R.drawable.ph_file_video_24),
     PINCH_ZOOM_SNAP_BADGE(R.drawable.ms_zoom_out_map_24, R.drawable.ph_arrows_out_24),
-    TWO_FINGER_CHAPTER_SKIP(R.drawable.ms_auto_awesome_24, R.drawable.ph_film_slate_24),
+    TWO_FINGER_CHAPTER_SKIP(R.drawable.ic_settings_two_finger_chapter_skip_24),
     PORTRAIT_SWIPE_DOWN_MINIMIZE(R.drawable.ms_picture_in_picture_24, R.drawable.ph_picture_in_picture_24),
     SWIPE_SEEK(R.drawable.ic_settings_swipe_seek_24),
     SCREENSHOT_GESTURE(R.drawable.ic_settings_screenshot_gesture_24),
@@ -396,6 +400,10 @@ internal enum class SettingsIconRole(
     TELEMETRY_PRIVACY(R.drawable.ms_shield_24, R.drawable.ph_shield_24),
     COMMENT_CHECK_HISTORY(R.drawable.ic_settings_comment_check_history_24),
     SETTINGS_ICON_GLYPHS(R.drawable.ph_shapes_24),
+    STATUS_PILL(R.drawable.ms_notifications_24, R.drawable.ph_bell_simple_ringing_24),
+    MODAL_SHEET_DEPTH(R.drawable.ms_dialogs_24, R.drawable.ph_app_window_24),
+    INTERACTIVE_IME_SCROLL(R.drawable.ms_keyboard_24, R.drawable.ph_keyboard_24),
+    SEEK_PREVIEW_PENDULUM(R.drawable.ic_settings_progress_relative_drag_24),
 }
 
 internal fun resolveHapticSceneIconRole(scene: AppHapticScene): SettingsIconRole = when (scene) {
@@ -418,13 +426,13 @@ internal fun rememberSettingsSemanticIcon(role: SettingsIconRole): ImageVector =
 
 internal fun resolveSettingsIconResource(
     role: SettingsIconRole,
-    glyphs: SettingsIconGlyphs = SettingsIconGlyphs.PHOSPHOR,
+    glyphs: SettingsIconGlyphs = SettingsIconGlyphs.ORIGINAL,
 ): Int = glyphs.selectResource(phosphor = role.phosphor, original = role.original)
 
 @Composable
 @ReadOnlyComposable
 internal fun currentSettingsIconGlyphs(): SettingsIconGlyphs =
-    LocalSettingsThemeConfiguration.current?.settingsIconGlyphs ?: SettingsIconGlyphs.PHOSPHOR
+    LocalSettingsThemeConfiguration.current?.settingsIconGlyphs ?: SettingsIconGlyphs.ORIGINAL
 
 internal fun SettingsIconGlyphs.selectResource(
     @DrawableRes phosphor: Int,

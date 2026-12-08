@@ -1,5 +1,6 @@
 package com.android.purebilibili.feature.video.ui.components
 
+import com.android.purebilibili.core.ui.components.PageAwareAsyncImage
 import com.android.purebilibili.core.plugin.skin.assetPath
 
 import com.android.purebilibili.R
@@ -29,7 +30,6 @@ import com.android.purebilibili.core.ui.components.appTabularNumberTextStyle
 
 import android.content.Intent
 import android.graphics.Bitmap
-import android.widget.Toast
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.SpringSpec
@@ -84,7 +84,6 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
-import coil3.compose.AsyncImage
 import coil3.compose.asPainter
 import coil3.ImageLoader
 import coil3.request.ImageRequest
@@ -174,6 +173,8 @@ import com.android.purebilibili.core.ui.AppShapes
 import com.android.purebilibili.core.ui.ContainerLevel
 import com.android.purebilibili.feature.web.LocalLinkPreviewEnabled
 import com.android.purebilibili.feature.web.PublicWebLinkText
+import com.android.purebilibili.core.ui.AppStatusPillAction
+import com.android.purebilibili.core.ui.AppStatusPillBus
 
 // 表情 token 规则下沉 core-data（CommentMediaPolicy），手机原入口保留并委托。
 internal val EMOTE_TOKEN_PATTERN = COMMENT_EMOTE_TOKEN_PATTERN
@@ -262,6 +263,10 @@ private val replyVideoTitleCache = object : ConcurrentHashMap<String, String>() 
         if (size >= REPLY_VIDEO_TITLE_CACHE_MAX_ENTRIES) clear()
         return super.put(key, value)
     }
+}
+
+internal fun clearReplyVideoTitleCache() {
+    replyVideoTitleCache.clear()
 }
 
 /**
@@ -439,15 +444,14 @@ private fun replyEmoteInlineContent(
             placeholderVerticalAlign = PlaceholderVerticalAlign.Center,
         )
     ) {
-        if (respectPageVisibility) {
-            com.android.purebilibili.core.ui.components.PageAwareAsyncImage(
-                model = request,
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else {
-            AsyncImage(model = request, contentDescription = null, modifier = Modifier.fillMaxSize())
-        }
+        PageAwareAsyncImage(
+            model = request,
+            contentDescription = null,
+            modifier = Modifier.fillMaxSize(),
+            loadingAllowed = if (respectPageVisibility) {
+                com.android.purebilibili.core.ui.components.LocalPageImageLoadingAllowed.current
+            } else true,
+        )
     }
 }
 
@@ -520,14 +524,15 @@ internal fun normalizeCollapsedSubReplyPreviewLimit(value: Int): Int = value.coe
 internal fun resolveReplySpecialLabelText(
     cardLabels: List<ReplyCardLabel>?,
     showUpFlag: Boolean,
-    upAction: ReplyUpAction?
+    upAction: ReplyUpAction?,
+    upLikedLabel: String = "UP主觉得很赞",
 ): String? {
     val serverLabel = cardLabels.orEmpty()
         .asSequence()
         .map { it.textContent.trim() }
         .firstOrNull { it.isNotEmpty() }
     if (!serverLabel.isNullOrEmpty()) return serverLabel
-    return if (showUpFlag && upAction?.like == true) "UP主觉得很赞" else null
+    return if (showUpFlag && upAction?.like == true) upLikedLabel else null
 }
 
 internal fun resolveReplyDisplayLikeCount(
@@ -569,13 +574,18 @@ internal fun resolveReplyLikeCountSlot(
     )
 }
 
-internal fun resolveReplyLocationText(location: String?): String? {
+internal fun resolveReplyLocationText(
+    location: String?,
+    locationPrefix: String? = null,
+): String? {
     if (location.isNullOrBlank()) return null
     val cleanLocation = location
         .removePrefix("IP属地：")
         .removePrefix("IP属地")
         .trim()
-    return if (cleanLocation.isNotEmpty()) "IP归属地：$cleanLocation" else null
+    return if (cleanLocation.isNotEmpty()) {
+        if (locationPrefix != null) locationPrefix.format(cleanLocation) else "IP归属地：$cleanLocation"
+    } else null
 }
 
 /** 评论时间后的附加信息：IP 归属地与性别，按开关组合，性别放 IP 后面。 */
@@ -583,9 +593,10 @@ internal fun resolveReplyMetadataText(
     location: String?,
     sex: String?,
     showLocation: Boolean,
-    showSex: Boolean
+    showSex: Boolean,
+    locationPrefix: String? = null,
 ): String? {
-    val locationText = if (showLocation) resolveReplyLocationText(location) else null
+    val locationText = if (showLocation) resolveReplyLocationText(location, locationPrefix) else null
     val sexText = if (showSex) com.android.purebilibili.core.util.resolveUserSexLabel(sex) else null
     return listOfNotNull(locationText, sexText)
         .joinToString(" ")
@@ -640,8 +651,12 @@ internal fun shouldShowReplyTopAction(
     return currentMid > 0L && currentMid == upMid && item.root == 0L
 }
 
-internal fun resolveReplyTopActionLabel(isCurrentlyTop: Boolean): String {
-    return if (isCurrentlyTop) "取消置顶" else "置顶"
+internal fun resolveReplyTopActionLabel(
+    isCurrentlyTop: Boolean,
+    unpinLabel: String = "取消置顶",
+    pinLabel: String = "置顶",
+): String {
+    return if (isCurrentlyTop) unpinLabel else pinLabel
 }
 
 internal fun resolveReplyThreadCount(item: ReplyItem): Int {
@@ -658,10 +673,16 @@ internal fun shouldOpenReplyThreadFromRootClick(item: ReplyItem): Boolean {
 
 internal fun resolveSubReplyPreviewSummaryLabel(
     replyCount: Int,
-    hasUpReply: Boolean
+    hasUpReply: Boolean,
+    context: android.content.Context? = null,
 ): String {
     val count = replyCount.coerceAtLeast(0)
-    return if (hasUpReply) {
+    return if (context != null) {
+        context.getString(
+            if (hasUpReply) R.string.vp_cmt_sub_summary_with_up else R.string.vp_cmt_sub_summary,
+            count,
+        )
+    } else if (hasUpReply) {
         "UP主等人 共${count}条回复"
     } else {
         "共${count}条回复"
@@ -717,9 +738,13 @@ internal fun resolveReplyCommentShareUrl(
     }
 }
 
-internal fun buildReplyCommentShareText(item: ReplyItem, context: com.android.purebilibili.feature.share.ReplyShareContext? = null): String {
+internal fun buildReplyCommentShareText(
+    item: ReplyItem,
+    context: com.android.purebilibili.feature.share.ReplyShareContext? = null,
+    unknownUserLabel: String = "未知用户",
+): String {
     return buildString {
-        append(item.member.uname.ifBlank { "未知用户" })
+        append(item.member.uname.ifBlank { unknownUserLabel })
         append(": ")
         append(item.content.message.trim())
         val url = resolveReplyCommentShareUrl(item, context)
@@ -827,21 +852,21 @@ private fun resolveReplyActionSheetLabel(
     aiConfirmed: Boolean,
 ): String {
     return when (action) {
-        ReplyActionSheetAction.COPY_ALL -> "复制全部"
-        ReplyActionSheetAction.FREE_COPY -> "自由复制"
-        ReplyActionSheetAction.COPY_USERNAME -> "复制用户名"
-        ReplyActionSheetAction.QUERY_AUTHOR_HISTORY -> "查询作者历史"
-        ReplyActionSheetAction.TIME_STYLE -> "评论时间样式"
-        ReplyActionSheetAction.TOGGLE_REPLY_PREVIEW -> "显示回复"
-        ReplyActionSheetAction.SAVE -> "存图 / 分享图片"
-        ReplyActionSheetAction.SHARE -> "分享评论"
-        ReplyActionSheetAction.REPLY -> "回复"
+        ReplyActionSheetAction.COPY_ALL -> stringResource(R.string.vp_cmt_act_copy_all)
+        ReplyActionSheetAction.FREE_COPY -> stringResource(R.string.vp_cmt_act_free_copy)
+        ReplyActionSheetAction.COPY_USERNAME -> stringResource(R.string.vp_cmt_act_copy_username)
+        ReplyActionSheetAction.QUERY_AUTHOR_HISTORY -> stringResource(R.string.vp_cmt_act_query_author)
+        ReplyActionSheetAction.TIME_STYLE -> stringResource(R.string.vp_cmt_act_time_style)
+        ReplyActionSheetAction.TOGGLE_REPLY_PREVIEW -> stringResource(R.string.vp_cmt_act_toggle_reply)
+        ReplyActionSheetAction.SAVE -> stringResource(R.string.vp_cmt_act_save)
+        ReplyActionSheetAction.SHARE -> stringResource(R.string.vp_cmt_act_share)
+        ReplyActionSheetAction.REPLY -> stringResource(R.string.vp_cmt_act_reply)
         ReplyActionSheetAction.AI_FEEDBACK -> stringResource(
             if (aiConfirmed) R.string.ai_reply_feedback_remove else R.string.ai_reply_feedback_mark,
         )
-        ReplyActionSheetAction.BLOCK_USER -> "屏蔽用户"
-        ReplyActionSheetAction.REPORT -> "举报"
-        ReplyActionSheetAction.CHECK_FRAUD -> "检测评论状态"
+        ReplyActionSheetAction.BLOCK_USER -> stringResource(R.string.vp_cmt_act_block_user)
+        ReplyActionSheetAction.REPORT -> stringResource(R.string.vp_cmt_act_report)
+        ReplyActionSheetAction.CHECK_FRAUD -> stringResource(R.string.vp_cmt_act_check_fraud)
         ReplyActionSheetAction.TOGGLE_TOP -> topActionLabel.orEmpty()
     }
 }
@@ -851,8 +876,17 @@ private fun isReplyActionDestructive(action: ReplyActionSheetAction): Boolean {
         action == ReplyActionSheetAction.BLOCK_USER
 }
 
-internal fun resolveReplyCommentImageSaveToast(success: Boolean): String {
-    return if (success) "评论图片已保存到相册" else "保存评论图片失败"
+internal fun resolveReplyCommentImageSaveToast(
+    success: Boolean,
+    context: android.content.Context? = null,
+): String {
+    return if (context != null) {
+        context.getString(if (success) R.string.vp_cmt_img_saved else R.string.vp_cmt_img_save_failed)
+    } else if (success) {
+        "评论图片已保存到相册"
+    } else {
+        "保存评论图片失败"
+    }
 }
 
 internal data class ReplyVideoReference(
@@ -989,18 +1023,19 @@ internal fun resolveReplyOpusNavigationUrl(opusId: Long): String {
 
 internal fun resolveReplyLeadingRichTextReferences(
     content: ReplyContent?,
-    noteCvidStr: String = ""
+    noteCvidStr: String = "",
+    noteLabel: String = "笔记 ",
 ): List<ReplyLeadingRichTextReference> {
     content ?: return emptyList()
     val noteUrl = content.richText.note?.clickUrl?.takeIf { it.isNotBlank() }
         ?: resolveReplyNoteNavigationUrl(noteCvidStr).takeIf { it.isNotBlank() }
     if (!noteUrl.isNullOrBlank()) {
-        return listOf(ReplyLeadingRichTextReference(label = "笔记 ", navigationUrl = noteUrl))
+        return listOf(ReplyLeadingRichTextReference(label = noteLabel, navigationUrl = noteUrl))
     }
 
     val opusUrl = resolveReplyOpusNavigationUrl(content.richText.opus?.opusId ?: 0L)
     return if (opusUrl.isNotBlank()) {
-        listOf(ReplyLeadingRichTextReference(label = "笔记 ", navigationUrl = opusUrl))
+        listOf(ReplyLeadingRichTextReference(label = noteLabel, navigationUrl = opusUrl))
     } else {
         emptyList()
     }
@@ -1008,10 +1043,11 @@ internal fun resolveReplyLeadingRichTextReferences(
 
 internal fun resolveReplyVoteDisplayText(
     voteId: Long,
-    title: String?
+    title: String?,
+    votePrefix: String = "投票: ",
 ): String {
     val cleanTitle = title?.trim().orEmpty()
-    return if (cleanTitle.isNotEmpty()) "投票: $cleanTitle" else "投票: $voteId"
+    return if (cleanTitle.isNotEmpty()) "$votePrefix$cleanTitle" else "$votePrefix$voteId"
 }
 
 internal suspend fun resolveReplyVideoTitle(
@@ -1045,7 +1081,9 @@ internal fun buildRichCommentAnnotatedString(
     color: Color = Color.Unspecified,
     timestampColor: Color = Color.Unspecified,
     urlColor: Color = Color.Unspecified,
-    linkListener: LinkInteractionListener? = null
+    linkListener: LinkInteractionListener? = null,
+    replyPrefixLabel: String = "回复 ",
+    votePrefixLabel: String = "投票: ",
 ): AnnotatedString {
     return buildAnnotatedString {
         if (prefix != null) {
@@ -1071,7 +1109,7 @@ internal fun buildRichCommentAnnotatedString(
         if (replyMatch != null) {
             val mention = replyMatch.groupValues[1]
             val mid = atNameToMid[mention.removePrefix("@")]
-            withStyle(SpanStyle(color = color)) { append("回复 ") }
+            withStyle(SpanStyle(color = color)) { append(replyPrefixLabel) }
             // 回复前缀中的 @ 与正文提及共用强调色；只有有效用户 ID 才附加跳转。
             withStyle(SpanStyle(color = urlColor, fontWeight = FontWeight.Medium)) {
                 if (mid != null && mid > 0L) {
@@ -1192,7 +1230,7 @@ internal fun buildRichCommentAnnotatedString(
                     type = "vote",
                     value = match.value,
                     annotation = voteId.toString(),
-                    displayText = resolveReplyVoteDisplayText(voteId, voteTitle),
+                    displayText = resolveReplyVoteDisplayText(voteId, voteTitle, votePrefixLabel),
                     priority = 2
                 )
             )
@@ -1350,8 +1388,12 @@ internal fun shouldShowInlineSubReplyToggle(
     collapsedLimit: Int = COLLAPSED_SUB_REPLY_PREVIEW_LIMIT
 ): Boolean = previewReplyCount > normalizeCollapsedSubReplyPreviewLimit(collapsedLimit)
 
-internal fun resolveInlineSubReplyToggleLabel(expanded: Boolean): String {
-    return if (expanded) "收起回复" else "展开回复"
+internal fun resolveInlineSubReplyToggleLabel(
+    expanded: Boolean,
+    collapseLabel: String = "收起回复",
+    expandLabel: String = "展开回复",
+): String {
+    return if (expanded) collapseLabel else expandLabel
 }
 
 internal data class FanGroupTagVisual(
@@ -1482,7 +1524,8 @@ internal fun resolveReplyPreviewTextContent(
     isLiked: Boolean = item.action == 1,
     onLikeClick: (() -> Unit)? = null,
     onReplyClick: (() -> Unit)? = null,
-    detailedTimeEnabled: Boolean = false
+    detailedTimeEnabled: Boolean = false,
+    commentTimeFormatter: (Long, Boolean) -> String = { ts, detailed -> FormatUtils.formatCommentTime(timestampSeconds = ts, detailedTimeEnabled = detailed) },
 ): ImagePreviewTextContent {
     val originalSizeLabels = item.content.pictures.orEmpty().map { picture ->
         resolveCommentImageOriginalSizeLabel(picture.imgSize.takeIf { it > 0f })
@@ -1495,10 +1538,7 @@ internal fun resolveReplyPreviewTextContent(
             replyId = item.rpid,
             authorName = item.member.uname,
             avatarUrl = item.member.avatar,
-            timeText = FormatUtils.formatCommentTime(
-                timestampSeconds = item.ctime,
-                detailedTimeEnabled = detailedTimeEnabled
-            ),
+            timeText = commentTimeFormatter(item.ctime, detailedTimeEnabled),
             body = item.content.message,
             originalSizeLabels = originalSizeLabels,
             likeCount = item.like,
@@ -1516,6 +1556,7 @@ internal fun resolveReplyPreviewTextContent(
 
 @Composable
 fun ReplyHeader(count: Int) {
+    val lfmtContext = androidx.compose.ui.platform.LocalContext.current
     Row(
         modifier = Modifier
         .fillMaxWidth()
@@ -1523,13 +1564,13 @@ fun ReplyHeader(count: Int) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         AppText(
-            text = "评论",
+            text = stringResource(R.string.vp_cmt_tab_comments),
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
             color = AppContentColors.primaryText()
         )
         Spacer(modifier = Modifier.width(8.dp))
         AppText(
-            text = FormatUtils.formatStat(count.toLong()),
+            text = com.android.purebilibili.core.util.LocalizedFormatUtils.formatStat(lfmtContext, count.toLong()),
             style = MaterialTheme.typography.bodyMedium,
             color = AppContentColors.secondaryText()
         )
@@ -1579,6 +1620,7 @@ fun ReplyItemView(
     enableAiFeedback: Boolean = false,
     onAvatarClick: (String) -> Unit
 ) {
+    val lfmtContext = androidx.compose.ui.platform.LocalContext.current
     val replyShareContext = com.android.purebilibili.feature.share.LocalReplyShareContext.current
     var showImagePreview by remember(item.oid, item.rpid) { mutableStateOf(false) }
     if (showImagePreview) {
@@ -1608,7 +1650,7 @@ fun ReplyItemView(
     val effectiveIsLiked = reaction?.let { it.action == 1 } ?: isLiked
     val effectiveIsHated = reaction?.let { it.action == 2 } ?: isHated
     val reactionError: (String) -> Unit = { message ->
-        Toast.makeText(context.applicationContext, message, Toast.LENGTH_SHORT).show()
+        AppStatusPillBus.showOrToast(context.applicationContext, message)
     }
     val effectiveOnLikeClick = if (reaction != null && previewReactions != null) {
         { previewReactions.react(item, preview.account, true, reactionError) }
@@ -1624,18 +1666,20 @@ fun ReplyItemView(
     val localEmoteMap = rememberReplyEmoteUrls(item.content, emoteMap)
     val commentIpLocationEnabled = com.android.purebilibili.core.ui.LocalCommentIpLocationEnabled.current
     val commentSexEnabled = com.android.purebilibili.core.ui.LocalCommentSexEnabled.current
-    val displayLocation = remember(location, item.member.sex, commentIpLocationEnabled, commentSexEnabled) {
+    val ipLocationFormat = stringResource(R.string.vp_cmt_ip_location)
+    val displayLocation = remember(location, item.member.sex, commentIpLocationEnabled, commentSexEnabled, ipLocationFormat) {
         resolveReplyMetadataText(
             location = location,
             sex = item.member.sex,
             showLocation = commentIpLocationEnabled,
-            showSex = commentSexEnabled
+            showSex = commentSexEnabled,
+            locationPrefix = ipLocationFormat,
         )
     }
     val metadataText = remember(item.ctime, displayLocation, detailedCommentTimeEnabled) {
         buildString {
             append(
-                FormatUtils.formatCommentTime(
+                com.android.purebilibili.core.util.LocalizedFormatUtils.formatCommentTime(lfmtContext, 
                     timestampSeconds = item.ctime,
                     detailedTimeEnabled = detailedCommentTimeEnabled
                 )
@@ -1667,12 +1711,14 @@ fun ReplyItemView(
             }
         }
     }
-    val specialLabelText = remember(item.cardLabels, showUpFlag, item.upAction) {
+    val upLikedLabel = stringResource(R.string.vp_cmt_up_liked)
+    val specialLabelText = remember(item.cardLabels, showUpFlag, item.upAction, upLikedLabel) {
         if (!shouldShowReplySpecialLabel(lightweightMode)) return@remember null
         resolveReplySpecialLabelText(
             cardLabels = item.cardLabels,
             showUpFlag = showUpFlag,
-            upAction = item.upAction
+            upAction = item.upAction,
+            upLikedLabel = upLikedLabel,
         )
     }
     val displayLikeCount = reaction?.likeCount ?: resolveReplyDisplayLikeCount(
@@ -1766,12 +1812,10 @@ fun ReplyItemView(
     val hasUpSubReply = remember(item.replyControl?.upReply, previewReplies, upMid) {
         item.replyControl?.upReply == true || (upMid > 0 && previewReplies.any { it.mid == upMid })
     }
-    val subReplySummaryLabel = remember(threadReplyCount, hasUpSubReply) {
-        resolveSubReplyPreviewSummaryLabel(
-            replyCount = threadReplyCount,
-            hasUpReply = hasUpSubReply
-        )
-    }
+    val subReplySummaryLabel = stringResource(
+        if (hasUpSubReply) R.string.vp_cmt_sub_summary_with_up else R.string.vp_cmt_sub_summary,
+        threadReplyCount.coerceAtLeast(0),
+    )
     val openThreadFromRootClick = remember(hideSubPreview, previewRoot) {
         !hideSubPreview && shouldOpenReplyThreadFromRootClick(previewRoot)
     }
@@ -1860,10 +1904,10 @@ fun ReplyItemView(
     fun shareReplyComment() {
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "分享评论")
-            putExtra(Intent.EXTRA_TEXT, buildReplyCommentShareText(item, replyShareContext))
+            putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.vp_cmt_act_share))
+            putExtra(Intent.EXTRA_TEXT, buildReplyCommentShareText(item, replyShareContext, context.getString(R.string.vp_cmt_unknown_user)))
         }
-        context.startActivity(Intent.createChooser(sendIntent, "分享评论"))
+        context.startActivity(Intent.createChooser(sendIntent, context.getString(R.string.vp_cmt_act_share)))
     }
     fun blockReplyUser() {
         val appContext = context.applicationContext
@@ -1876,7 +1920,23 @@ fun ReplyItemView(
                 face = avatar,
                 relationSource = BlockedUpRelationSource.COMMENT
             )
-            Toast.makeText(appContext, result.message, Toast.LENGTH_SHORT).show()
+            AppStatusPillBus.showOrToast(
+                context = appContext,
+                message = result.message,
+                action = if (result.localChanged) {
+                    AppStatusPillAction("撤销") {
+                        com.android.purebilibili.core.coroutines.AppScope.mainScope.launch {
+                            val undoResult = blockedUpRepository.unblockUpWithBilibiliSync(replyMemberMid)
+                            AppStatusPillBus.showOrToast(
+                                context = appContext,
+                                message = undoResult.message,
+                                replaceKey = "block_up_$replyMemberMid",
+                            )
+                        }
+                    }
+                } else null,
+                replaceKey = "block_up_$replyMemberMid",
+            )
         }
     }
 
@@ -1898,17 +1958,17 @@ fun ReplyItemView(
             canShare = shouldSupportReplyShare(item),
             canBlockUser = shouldShowReplyBlockUserAction(replyMemberMid, accountIdentity.mid),
             canCopyUsername = item.member.uname.isNotBlank(),
-            topActionLabel = if (canToggleTop) resolveReplyTopActionLabel(showTopBadge) else null,
+            topActionLabel = if (canToggleTop) resolveReplyTopActionLabel(showTopBadge, stringResource(R.string.vp_cmt_unpin), stringResource(R.string.vp_cmt_pin)) else null,
             allowedActions = if (actionSheetFromLongPress) LONG_PRESS_MENU_ACTIONS else null,
             onDismiss = { showActionSheet = false },
             onCopyAll = {
-                copyToClipboard(copyText, "评论内容")
+                copyToClipboard(copyText, context.getString(R.string.vp_cmt_label_content))
             },
             onFreeCopy = {
                 showFreeCopyDialog = true
             },
             onCopyUsername = {
-                copyToClipboard(item.member.uname, "用户名")
+                copyToClipboard(item.member.uname, context.getString(R.string.vp_cmt_label_username))
             },
             onSave = {
                 requestSaveReplyCommentImage()
@@ -1927,7 +1987,7 @@ fun ReplyItemView(
                 com.android.purebilibili.core.coroutines.AppScope.mainScope.launch {
                     ContentFilterRules.setAiReplyAuthorConfirmed(appContext, replyMemberMid, confirmed)
                     val message = if (confirmed) R.string.ai_reply_feedback_saved else R.string.ai_reply_feedback_removed
-                    Toast.makeText(appContext, message, Toast.LENGTH_SHORT).show()
+                    AppStatusPillBus.showOrToast(appContext, message)
                 }
             } else null,
             onReport = {
@@ -1945,7 +2005,7 @@ fun ReplyItemView(
     if (showFreeCopyDialog) {
         TextSelectionBottomSheet(
             text = copyText,
-            title = "选择评论内容",
+            title = stringResource(R.string.vp_cmt_select_content),
             onDismiss = { showFreeCopyDialog = false }
         )
     }
@@ -1962,17 +2022,17 @@ fun ReplyItemView(
     if (confirmBlockUser) {
         com.android.purebilibili.core.ui.AppAlertDialog(
             onDismissRequest = { confirmBlockUser = false },
-            title = { AppText("拉黑该用户？") },
-            text = { AppText("拉黑「${item.member.uname}」后将不再显示 TA 的评论和动态，可在设置中解除。") },
+            title = { AppText(stringResource(R.string.vp_cmt_block_dialog_title)) },
+            text = { AppText(stringResource(R.string.vp_cmt_block_dialog_msg, item.member.uname)) },
             confirmButton = {
                 com.android.purebilibili.core.ui.AppDialogAction(onClick = {
                     confirmBlockUser = false
                     hatePromptHandled = true
                     blockReplyUser()
-                }) { AppText("确认拉黑") }
+                }) { AppText(stringResource(R.string.vp_cmt_confirm_block)) }
             },
             dismissButton = {
-                com.android.purebilibili.core.ui.AppDialogAction(onClick = { confirmBlockUser = false }) { AppText("取消") }
+                com.android.purebilibili.core.ui.AppDialogAction(onClick = { confirmBlockUser = false }) { AppText(stringResource(R.string.common_cancel)) }
             },
         )
     }
@@ -2174,7 +2234,7 @@ fun ReplyItemView(
                     if (collapseFilteredBody || collapseHatedBody) {
                         AppText(
                             text = when {
-                                !collapseFilteredBody -> "已点踩的评论 · 点击展开"
+                                !collapseFilteredBody -> stringResource(R.string.vp_cmt_disliked_expand)
                                 item.aiBotFolded -> stringResource(R.string.ai_reply_filter_expand)
                                 else -> stringResource(R.string.repeated_reply_expand)
                             },
@@ -2195,13 +2255,13 @@ fun ReplyItemView(
                                 horizontalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
                                 ReplyTextAction(
-                                    label = "屏蔽该用户",
+                                    label = stringResource(R.string.vp_cmt_block_this_user),
                                     appearance = appearance,
                                     onClick = { confirmBlockUser = true },
                                     icon = Icons.Outlined.Block
                                 )
                                 ReplyTextAction(
-                                    label = "举报",
+                                    label = stringResource(R.string.vp_cmt_act_report),
                                     appearance = appearance,
                                     onClick = {
                                         hatePromptHandled = true
@@ -2250,7 +2310,8 @@ fun ReplyItemView(
                                         isLiked = effectiveIsLiked,
                                         onLikeClick = effectiveOnLikeClick,
                                         onReplyClick = onReplyClick,
-                                        detailedTimeEnabled = detailedCommentTimeEnabled
+                                        detailedTimeEnabled = detailedCommentTimeEnabled,
+                                        commentTimeFormatter = { ts, detailed -> com.android.purebilibili.core.util.LocalizedFormatUtils.formatCommentTime(lfmtContext, ts, detailed) },
                                     )
                                 )
                             }
@@ -2282,7 +2343,7 @@ fun ReplyItemView(
                     }
                     if (replyButtonVisible && !collapseFilteredBody) {
                         ReplyTextAction(
-                            label = "回复",
+                            label = stringResource(R.string.vp_cmt_act_reply),
                             appearance = appearance,
                             onClick = { onReplyClick?.invoke() ?: onSubClick(previewRoot, 0L) }
                         )
@@ -2291,7 +2352,7 @@ fun ReplyItemView(
                     // [新增] 翻译按钮 (胶囊样式)
                     if (!collapseFilteredBody && canTranslate && replyTranslation != null) {
                         val isTranslated = translatedMessage != null
-                        val translateLabel = if (isTranslating) "翻译中" else if (isTranslated) "原文" else "翻译"
+                        val translateLabel = stringResource(if (isTranslating) R.string.vp_cmt_translating else if (isTranslated) R.string.vp_cmt_original else R.string.vp_cmt_translate)
                         AppSurface(
                             shape = AppShapes.container(ContainerLevel.Pill),
                             color = if (isTranslated) appearance.accentColor.copy(alpha = 0.14f) else appearance.actionTint.copy(alpha = 0.10f),
@@ -2301,7 +2362,7 @@ fun ReplyItemView(
                                         replyTranslation.toggleVisible(item)
                                     } else {
                                         replyTranslation.translate(item) { message ->
-                                            Toast.makeText(context.applicationContext, message, Toast.LENGTH_SHORT).show()
+                                            AppStatusPillBus.showOrToast(context.applicationContext, message)
                                         }
                                     }
                                 }
@@ -2335,7 +2396,7 @@ fun ReplyItemView(
                     if (onConversationClick != null) {
                         Spacer(modifier = Modifier.width(8.dp))
                         AppText(
-                            text = "查看对话",
+                            text = stringResource(R.string.vp_cmt_view_thread),
                             fontSize = VideoCommentTypographyTokens.action,
                             color = appearance.actionTint,
                             modifier = Modifier
@@ -2353,7 +2414,7 @@ fun ReplyItemView(
                             AppIconButton(onClick = onDeleteClick) {
                                 AppIcon(
                                     imageVector = Icons.Outlined.Delete,
-                                    contentDescription = "删除",
+                                    contentDescription = stringResource(R.string.common_delete),
                                     tint = appearance.actionTint,
                                     modifier = Modifier.size(16.dp),
                                 )
@@ -2423,7 +2484,7 @@ fun ReplyItemView(
                         ) {
                             AppIcon(
                                 imageVector = if (effectiveIsHated) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown,
-                                contentDescription = if (effectiveIsHated) "取消点踩" else "点踩评论",
+                                contentDescription = stringResource(if (effectiveIsHated) R.string.vp_cmt_cancel_dislike else R.string.vp_cmt_dislike),
                                 tint = if (effectiveIsHated) AppContentColors.error() else appearance.actionTint,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -2498,17 +2559,19 @@ fun ReplyItemView(
                                     )
                                     val prefixSeparatorColor = appearance.secondaryTextColor
                                     val upTagColor = appearance.accentColor
-                                    val prefix = remember(prefixTokens, prefixTextColor, prefixSeparatorColor, upTagColor) {
+                                    val verifyPersonalShort = stringResource(R.string.vp_cmt_verify_personal_short)
+                                    val verifyOrgShort = stringResource(R.string.vp_cmt_verify_org_short)
+                                    val prefix = remember(prefixTokens, prefixTextColor, prefixSeparatorColor, upTagColor, verifyPersonalShort, verifyOrgShort) {
                                         buildAnnotatedString {
                                             prefixTokens.forEach { token ->
                                                 when (token) {
                                                     "[VERIFY_PERSONAL]" -> appendInlineContent(
                                                         COMMENT_INLINE_VERIFY_PERSONAL_BADGE_ID,
-                                                        "个人"
+                                                        verifyPersonalShort
                                                     )
                                                     "[VERIFY_ORGANIZATION]" -> appendInlineContent(
                                                         COMMENT_INLINE_VERIFY_ORGANIZATION_BADGE_ID,
-                                                        "机构"
+                                                        verifyOrgShort
                                                     )
                                                     "[UP]" -> withStyle(
                                                         SpanStyle(color = upTagColor)
@@ -2547,7 +2610,11 @@ fun ReplyItemView(
                                             previewReactions?.react(subReply, preview.account, true, reactionError)
                                         }
                                     }
-                                    val likeSuffix = remember(previewLikesEnabled, subLiked, subLikeCount, likeListener) {
+                                    val likeA11yText = stringResource(
+                                        if (subLiked) R.string.vp_cmt_unlike_a11y else R.string.vp_cmt_like_a11y,
+                                        subLikeCount
+                                    )
+                                    val likeSuffix = remember(previewLikesEnabled, subLiked, subLikeCount, likeListener, likeA11yText) {
                                         if (!previewLikesEnabled) null else buildAnnotatedString {
                                             append("\u00a0")
                                             withLink(LinkAnnotation.Clickable(
@@ -2556,7 +2623,7 @@ fun ReplyItemView(
                                             )) {
                                                 appendInlineContent(
                                                     COMMENT_INLINE_PREVIEW_LIKE_ID,
-                                                    "${if (subLiked) "取消点赞" else "点赞"}，${subLikeCount}赞",
+                                                    likeA11yText,
                                                 )
                                             }
                                         }
@@ -2582,7 +2649,7 @@ fun ReplyItemView(
                                                 onLongClick = {
                                                     copyToClipboard(
                                                         subReply.content.message,
-                                                        "回复内容"
+                                                        context.getString(R.string.vp_cmt_reply_content_label)
                                                     )
                                                 }
                                             )
@@ -2617,7 +2684,7 @@ fun ReplyItemView(
 
                         if (showInlineSubReplyToggle) {
                             AppText(
-                                text = resolveInlineSubReplyToggleLabel(expanded = isSubPreviewExpanded),
+                                text = resolveInlineSubReplyToggleLabel(expanded = isSubPreviewExpanded, collapseLabel = stringResource(R.string.vp_cmt_collapse_replies), expandLabel = stringResource(R.string.vp_cmt_expand_replies)),
                                 fontSize = VideoCommentTypographyTokens.subReply,
                                 color = appearance.accentColor,
                                 fontWeight = FontWeight.Medium,
@@ -2689,7 +2756,7 @@ fun ReplyItemView(
         ) {
             AppIcon(
                 imageVector = Icons.Filled.MoreVert,
-                contentDescription = "评论操作",
+                contentDescription = stringResource(R.string.vp_cmt_actions_desc),
                 tint = appearance.actionTint,
                 modifier = Modifier.size(18.dp)
             )
@@ -2718,10 +2785,11 @@ private fun rememberInlinePreviewLikeContent(
     dividerColor: Color,
     fontSize: TextUnit,
 ): InlineTextContent {
+    val lfmtContext = androidx.compose.ui.platform.LocalContext.current
     val outline = com.android.purebilibili.core.ui.rememberAppLikeIcon()
     val filled = rememberAppLikeFilledIcon()
     val icon = if (liked) filled else outline
-    val countText = FormatUtils.formatStat(count.toLong())
+    val countText = com.android.purebilibili.core.util.LocalizedFormatUtils.formatStat(lfmtContext, count.toLong())
     val density = androidx.compose.ui.platform.LocalDensity.current
     val textMeasurer = rememberTextMeasurer()
     val countStyle = TextStyle(
@@ -2973,7 +3041,7 @@ internal fun ReplyVideoReferenceText(
     if (showTextSelectionSheet) {
         TextSelectionBottomSheet(
             text = copyText,
-            title = "选择评论内容",
+            title = stringResource(R.string.vp_cmt_select_content),
             onDismiss = { showTextSelectionSheet = false }
         )
     }
@@ -3041,9 +3109,15 @@ fun RichCommentText(
     }
 
 
+    val notePrefixLabel = stringResource(R.string.vp_cmt_note_prefix)
+    val replyPrefixLabel = stringResource(R.string.vp_cmt_reply_prefix)
+    val votePrefixLabel = stringResource(R.string.vp_cmt_vote_prefix)
     val annotatedString = remember(
         text,
         prefix,
+        notePrefixLabel,
+        replyPrefixLabel,
+        votePrefixLabel,
         suffix,
         renderableEmoteKeys,
         content?.urls,
@@ -3069,13 +3143,15 @@ fun RichCommentText(
             atNameToMid = content?.atNameToMid.orEmpty(),
             topics = content?.topics.orEmpty().keys,
             voteTitle = content?.vote?.title,
-            leadingReferences = resolveReplyLeadingRichTextReferences(content, noteCvidStr),
+            leadingReferences = resolveReplyLeadingRichTextReferences(content, noteCvidStr, notePrefixLabel),
             maxTimestampSeconds = maxTimestampMs?.let { it / 1000L },
             timestampsClickable = timestampsClickable,
             color = color,
             timestampColor = timestampColor,
             urlColor = urlColor,
-            linkListener = linkListener
+            linkListener = linkListener,
+            replyPrefixLabel = replyPrefixLabel,
+            votePrefixLabel = votePrefixLabel,
         ).let { body ->
             if (suffix == null) body else buildAnnotatedString {
                 append(body)
@@ -3124,7 +3200,7 @@ fun RichCommentText(
                             placeholderVerticalAlign = PlaceholderVerticalAlign.Center
                         )
                     ) {
-                        AsyncImage(
+                        PageAwareAsyncImage(
                             model = prefixIconRequest,
                             contentDescription = null,
                             colorFilter = ColorFilter.tint(urlColor),
@@ -3223,7 +3299,7 @@ fun RichCommentText(
     if (showTextSelectionSheet) {
         TextSelectionBottomSheet(
             text = copyText,
-            title = "选择评论内容",
+            title = stringResource(R.string.vp_cmt_select_content),
             onDismiss = { showTextSelectionSheet = false }
         )
     }
@@ -3305,14 +3381,14 @@ private fun rememberInlineOfficialVerifyBadgeContent(
             ) {
                 OfficialVerifyBadge(
                     badge = OfficialVerifyBadgeSpec(
-                        text = when (tone) {
-                            OfficialVerifyBadgeTone.PERSONAL -> "个人"
-                            OfficialVerifyBadgeTone.ORGANIZATION -> "机构"
-                        },
-                        contentDescription = when (tone) {
-                            OfficialVerifyBadgeTone.PERSONAL -> "个人认证"
-                            OfficialVerifyBadgeTone.ORGANIZATION -> "机构认证"
-                        },
+                        text = stringResource(when (tone) {
+                            OfficialVerifyBadgeTone.PERSONAL -> R.string.vp_cmt_verify_personal_short
+                            OfficialVerifyBadgeTone.ORGANIZATION -> R.string.vp_cmt_verify_org_short
+                        }),
+                        contentDescription = stringResource(when (tone) {
+                            OfficialVerifyBadgeTone.PERSONAL -> R.string.vp_cmt_verify_personal
+                            OfficialVerifyBadgeTone.ORGANIZATION -> R.string.vp_cmt_verify_org
+                        }),
                         tone = tone
                     ),
                     compact = true
@@ -3427,7 +3503,7 @@ private fun NameplateTag(imageUrl: String) {
             .crossfade(true)
             .build()
     }
-    AsyncImage(
+    PageAwareAsyncImage(
         model = request,
         contentDescription = "Nameplate",
         modifier = Modifier
@@ -3473,7 +3549,7 @@ internal fun ReplyMemberAvatar(
         contentAlignment = Alignment.Center
     ) {
         // Face first (under), slightly smaller when a frame is present.
-        AsyncImage(
+        PageAwareAsyncImage(
             model = faceRequest,
             contentDescription = null,
             contentScale = ContentScale.Crop,
@@ -3484,7 +3560,7 @@ internal fun ReplyMemberAvatar(
         )
         // Frame/pendant on top so the ring sits around the face.
         if (pendantRequest != null) {
-            AsyncImage(
+            PageAwareAsyncImage(
                 model = pendantRequest,
                 contentDescription = "Avatar pendant",
                 contentScale = ContentScale.Fit,
@@ -3529,7 +3605,7 @@ internal fun FanGroupDecorationBadge(
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (decorationRequest != null) {
-            AsyncImage(
+            PageAwareAsyncImage(
                 model = decorationRequest,
                 contentDescription = "Fan group decoration",
                 // cardbg 是包含编号与角色图案的透明整图，裁剪会截掉官方素材边缘。
@@ -3741,10 +3817,9 @@ internal fun ReplyActionSheet(
         actions.forEach { action ->
             ReplyActionSheetItem(
                 label = if (action == ReplyActionSheetAction.TIME_STYLE) {
-                    if (detailedTimeEnabled) "评论时间样式：绝对（yyyy-MM-dd HH:mm:ss）"
-                    else "评论时间样式：相对"
+                    stringResource(if (detailedTimeEnabled) R.string.vp_cmt_time_style_abs else R.string.vp_cmt_time_style_rel)
                 } else if (action == ReplyActionSheetAction.TOGGLE_REPLY_PREVIEW) {
-                    if (replyPreviewVisible) "隐藏回复按钮" else "显示回复按钮"
+                    stringResource(if (replyPreviewVisible) R.string.vp_cmt_hide_reply_btn else R.string.vp_cmt_show_reply_btn)
                 } else {
                     resolveReplyActionSheetLabel(action, topActionLabel, aiConfirmed == true)
                 },
@@ -3759,26 +3834,20 @@ internal fun ReplyActionSheet(
                             // 与回复按钮开关同因：写盘不挂弹层作用域，避免关闭竞态落空。
                             val next = !detailedTimeEnabled
                             SettingsManager.setDetailedCommentTimeEnabledDetached(sheetContext, next)
-                            Toast.makeText(
+                            AppStatusPillBus.showOrToast(
                                 sheetContext,
-                                if (next) {
-                                    "已切换为绝对时间：评论显示 yyyy-MM-dd HH:mm:ss"
-                                } else {
-                                    "已切换为相对时间：评论按相对时间显示"
-                                },
-                                Toast.LENGTH_LONG
-                            ).show()
+                                sheetContext.getString(
+                                    if (next) R.string.vp_cmt_switched_abs else R.string.vp_cmt_switched_rel
+                                ))
                         }
                         ReplyActionSheetAction.TOGGLE_REPLY_PREVIEW -> {
                             // 写盘走独立作用域：弹层随即关闭并取消 sheetScope，
                             // 挂起写入若挂在它下面会与关闭竞态导致开关落空。
                             val next = !replyPreviewVisible
                             SettingsManager.setCommentReplyPreviewVisibleDetached(sheetContext, next)
-                            Toast.makeText(
+                            AppStatusPillBus.showOrToast(
                                 sheetContext,
-                                if (next) "已显示回复按钮" else "已隐藏回复按钮",
-                                Toast.LENGTH_SHORT
-                            ).show()
+                                sheetContext.getString(if (next) R.string.vp_cmt_shown_reply_btn else R.string.vp_cmt_hidden_reply_btn))
                         }
                         ReplyActionSheetAction.SAVE -> onSave()
                         ReplyActionSheetAction.SHARE -> onShare()
@@ -3795,7 +3864,7 @@ internal fun ReplyActionSheet(
         }
     }
     if (com.android.purebilibili.core.ui.components.AppGlassMenu(
-            expanded = true, onDismissRequest = onDismiss, title = "评论操作",
+            expanded = true, onDismissRequest = onDismiss, title = stringResource(R.string.vp_cmt_actions_desc),
             source = source, carriedPress = carriedPress, anchorBounds = anchorBounds, minWidth = 220.dp, maxWidth = 320.dp,
         ) { Column { actionItems() } }) return
     AppModalBottomSheet(onDismissRequest = onDismiss, useWindowPredictiveBack = true) {
@@ -3908,14 +3977,14 @@ fun ChargedReplyTag(text: String, modifier: Modifier = Modifier) {
 
 @Composable
 private fun rememberInlineChargedBadgeContent(): InlineTextContent {
-    val placeholder = measuredInlineBadgePlaceholder("⚡充电评论", 4.dp, bold = false)
+    val placeholder = measuredInlineBadgePlaceholder(stringResource(R.string.vp_cmt_charged_badge), 4.dp, bold = false)
     return remember(placeholder) {
         InlineTextContent(placeholder) {
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
-                ChargedReplyTag(text = "充电评论")
+                ChargedReplyTag(text = stringResource(R.string.vp_cmt_charged_tag))
             }
         }
     }
@@ -3991,7 +4060,7 @@ private fun CommentPictureThumbnail(
     // A failed painter does not reload an unchanged model. Replace only the image subtree;
     // disposing the thumbnail also cancels any pending retry through LaunchedEffect.
     key(requestData, retryAttempt) {
-        AsyncImage(
+        PageAwareAsyncImage(
             model = request,
             contentDescription = null,
             imageLoader = imageLoader,

@@ -30,16 +30,19 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.android.purebilibili.core.theme.AppUiStyle
 import com.android.purebilibili.core.theme.LocalAppUiStyle
+import com.android.purebilibili.core.ui.AppSemanticIconFamily
 import com.android.purebilibili.core.ui.LocalAppThemeConfig
 import com.android.purebilibili.core.ui.LocalComponentMotionEnabled
 import com.android.purebilibili.core.ui.LocalSystemReduceMotion
+import com.android.purebilibili.core.ui.currentAppSemanticIconFamily
+import com.android.purebilibili.core.ui.rememberAppBackIcon
+import com.android.purebilibili.core.ui.rememberAppChevronForwardIcon
 import com.android.purebilibili.core.ui.motion.AppMotionTokens
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.window.WindowCascadingListPopup
 import top.yukonga.miuix.kmp.basic.DropdownEntry
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import top.yukonga.miuix.kmp.window.WindowListPopup
 
@@ -374,11 +377,11 @@ private fun AppCascadingActionMenuBody(
             AppCompactMenuColumn(scrollable = scrollable) {
                 if (levelStack.isNotEmpty()) {
                     AppCompactMenuItem(
-                        text = "返回",
+                        text = androidx.compose.ui.res.stringResource(com.android.purebilibili.designsystem.R.string.ds_action_back),
                         dismissOnClick = false,
                         onClick = onPopLevel,
                         leadingIcon = {
-                            AppIcon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+                            AppIcon(rememberAppBackIcon(), contentDescription = null)
                         },
                     )
                 }
@@ -407,7 +410,11 @@ private fun AppCascadingActionMenuBody(
                             trailingIcon = if (action.children.isNotEmpty()) {
                                 {
                                     AppIcon(
-                                        Icons.AutoMirrored.Filled.ArrowForward,
+                                        if (currentAppSemanticIconFamily() == AppSemanticIconFamily.MIUIX) {
+                                            rememberAppChevronForwardIcon()
+                                        } else {
+                                            Icons.AutoMirrored.Filled.ArrowForward
+                                        },
                                         contentDescription = null,
                                     )
                                 }
@@ -425,9 +432,9 @@ private fun AppCascadingActionMenuBody(
             Column {
                 if (levelStack.isNotEmpty()) {
                     AppDropdownMenuItem(
-                        text = { AppText("返回") },
+                        text = { AppText(androidx.compose.ui.res.stringResource(com.android.purebilibili.designsystem.R.string.ds_action_back)) },
                         leadingIcon = {
-                            AppIcon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+                            AppIcon(rememberAppBackIcon(), contentDescription = null)
                         },
                         dismissOnClick = false,
                         onClick = onPopLevel,

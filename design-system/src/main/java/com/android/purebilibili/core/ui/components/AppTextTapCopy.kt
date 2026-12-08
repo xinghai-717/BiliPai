@@ -4,7 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
-import android.widget.Toast
+import com.android.purebilibili.core.ui.AppStatusPillBus
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
@@ -94,7 +94,7 @@ private class GlobalTextTapCopyNode(private var text: String) :
     private fun copyText() {
         val context = currentValueOf(LocalContext)
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("BiliPai 文本", text.trim()))
+        clipboard.setPrimaryClip(ClipData.newPlainText(context.getString(com.android.purebilibili.designsystem.R.string.ds_clipboard_label), text.trim()))
         val config = currentValueOf(com.android.purebilibili.core.ui.LocalAppThemeConfig)
         if (config.hapticFeedbackEnabled && config.hapticSettings.isEnabled(com.android.purebilibili.core.ui.AppHapticScene.TEXT)) {
             val feedback = currentValueOf(LocalHapticFeedback)
@@ -103,14 +103,15 @@ private class GlobalTextTapCopyNode(private var text: String) :
             textFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         }
         if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2) {
+            val copiedMessage = context.getString(com.android.purebilibili.designsystem.R.string.ds_copied_to_clipboard)
             val bulletin = currentValueOf(LocalAppBulletinController)
             if (bulletin != null) {
                 bulletin.show(
-                    message = "已复制到剪贴板",
+                    message = copiedMessage,
                     durationMs = 2_000L,
                 )
             } else {
-                Toast.makeText(context, "已复制到剪贴板", Toast.LENGTH_SHORT).show()
+                AppStatusPillBus.showOrToast(context, copiedMessage)
             }
         }
     }

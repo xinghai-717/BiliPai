@@ -38,6 +38,8 @@ import java.net.URI
 import java.util.UUID
 import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.coroutines.resumeWithException
+import com.android.purebilibili.R
+import com.android.purebilibili.core.util.localizedString
 
 /**
  * 投屏状态轮询间隔：前台 1 秒保证进度条/播放态精度；后台降到 5 秒，
@@ -69,14 +71,17 @@ object SsdpCastClient {
     private var activeSession: PlaybackSession? = null
     private var pollJob: Job? = null
 
-    private val client = OkHttpClient.Builder()
-        .followRedirects(true)
-        .followSslRedirects(true)
-        // Local device description endpoints are often slow or half-awake.
-        .connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
-        .readTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
-        .callTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
-        .build()
+    private val client by lazy {
+        OkHttpClient.Builder()
+            .followRedirects(true)
+            .followSslRedirects(true)
+            // Local device description endpoints are often slow or half-awake.
+            .connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+            .callTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+            .also { com.android.purebilibili.core.network.NetworkModule.registerIdleConnectionPool(it.connectionPool) }
+    }
 
     data class AvTransportEndpoint(
         val controlUrl: String,
@@ -100,7 +105,7 @@ object SsdpCastClient {
     ): Result<Unit> = executeCommand {
         val profile = fetchDeviceProfile(device.location)
         val endpoint = profile?.avTransportEndpoint
-            ?: error("设备不支持 AVTransport 控制")
+            ?: error(localizedString(R.string.w15_cast_no_avtransport, "设备不支持 AVTransport 控制"))
         val previousEndpoint = activeSession?.endpoint
         val metadata = buildDidlMetadata(mediaUrl, title, creator, contentType)
 
@@ -490,7 +495,7 @@ object SsdpCastClient {
     )
 
     private fun requireActiveSession(sessionId: String? = null): PlaybackSession =
-        activeSession?.takeIf { sessionId == null || it.id == sessionId } ?: error("投屏会话已结束或切换")
+        activeSession?.takeIf { sessionId == null || it.id == sessionId } ?: error(localizedString(R.string.w15_cast_session_ended, "投屏会话已结束或切换"))
 
     private inline fun updatePlaybackState(session: PlaybackSession, update: (CastPluginPlaybackState) -> CastPluginPlaybackState) {
         _playbackState.update { current -> if (current.sessionId == session.id) update(current) else current }

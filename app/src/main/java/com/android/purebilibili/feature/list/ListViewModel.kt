@@ -43,6 +43,9 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import com.android.purebilibili.R
+import com.android.purebilibili.core.util.localizedString
+import com.android.purebilibili.core.ui.AppStatusPillBus
 
 // 通用的 UI 状态
 @androidx.compose.runtime.Immutable
@@ -90,7 +93,7 @@ abstract class BaseListViewModel(application: Application, private val pageTitle
                 throw e
             } catch (e: Exception) {
                 e.printStackTrace()
-                _uiState.update { it.copy(isLoading = false, error = e.message ?: "加载失败") }
+                _uiState.update { it.copy(isLoading = false, error = e.message ?: localizedString(R.string.w13_load_failed, localizedString(R.string.w13_load_failed, "加载失败"))) }
             }
         }
     }
@@ -106,11 +109,11 @@ class LikedVideosViewModel(
     private val isCoinArchive: Boolean = false,
 ) : BaseListViewModel(
     application,
-    ownerName?.takeIf { it.isNotBlank() }?.let { "$it 的${if (isCoinArchive) "投币" else "点赞"}" }
+    ownerName?.takeIf { it.isNotBlank() }?.let { if (isCoinArchive) localizedString(R.string.w13_list_owner_coins_fmt, "$it 的投币", it) else localizedString(R.string.w13_list_owner_likes_fmt, "$it 的点赞", it) }
         ?: if (targetMid != null && targetMid > 0L) {
-            "最近${if (isCoinArchive) "投币" else "点赞"}"
+            if (isCoinArchive) localizedString(R.string.w13_list_recent_coins, "最近投币") else localizedString(R.string.w13_list_recent_likes, "最近点赞")
         } else {
-            "我的${if (isCoinArchive) "投币" else "点赞"}"
+            if (isCoinArchive) localizedString(R.string.w13_list_my_coins, "我的投币") else localizedString(R.string.w13_list_my_likes, "我的点赞")
         },
 ) {
     val isOwnLikedVideos: Boolean = targetMid == null && !isCoinArchive
@@ -129,12 +132,12 @@ class LikedVideosViewModel(
             try {
                 val mid = accountRequests.identity.mid
                 if (mid == null) {
-                    android.widget.Toast.makeText(getApplication(), "请先登录", android.widget.Toast.LENGTH_SHORT).show()
+                    AppStatusPillBus.showOrToast(getApplication(), localizedString(R.string.w13_please_login, "请先登录"))
                     return@launch
                 }
                 com.android.purebilibili.data.repository.FavoriteRepository.getFavFolders(mid).fold(
                     onSuccess = { _likedFavoriteFolders.value = it },
-                    onFailure = { android.widget.Toast.makeText(getApplication(), it.message ?: "加载收藏夹失败", android.widget.Toast.LENGTH_SHORT).show() },
+                    onFailure = { AppStatusPillBus.showOrToast(getApplication(), it.message ?: localizedString(R.string.w13_aud_load_folder_failed, "收藏夹加载失败")) },
                 )
             } finally {
                 _isLoadingLikedFolders.value = false
@@ -156,7 +159,7 @@ class LikedVideosViewModel(
                     }
                     if (result.isSuccess) succeeded++
                 }
-                android.widget.Toast.makeText(getApplication(), "成功 $succeeded / ${aids.distinct().size}", android.widget.Toast.LENGTH_SHORT).show()
+                AppStatusPillBus.showOrToast(getApplication(), localizedString(R.string.w13_list_partial_success_fmt, "成功 $succeeded / ${aids.distinct().size}", succeeded, aids.distinct().size))
                 onFinished()
                 if (removeLike && succeeded > 0) loadData()
             } finally {
@@ -192,7 +195,7 @@ class LikedVideosViewModel(
                 var resolvedMid = targetMid?.takeIf { it > 0L }
                 InteractionVideosPagingSource(pageSize) { number ->
                     val mid = resolvedMid ?: NetworkModule.api.getNavInfo().data?.mid
-                    check(mid != null && mid > 0L) { "请先登录" }
+                    check(mid != null && mid > 0L) { localizedString(R.string.w13_please_login, "请先登录") }
                     resolvedMid = mid
                     fetchInteractionPage(mid, number)
                 }
@@ -206,8 +209,8 @@ class LikedVideosViewModel(
                         current.copy(
                             items = if (refreshing || refreshError != null) current.items else items,
                             isLoading = refreshing && (showLoading || current.items.isEmpty()),
-                            error = refreshError?.message ?: if (refreshError != null) "加载失败" else null,
-                            loadMoreError = appendError?.message ?: if (appendError != null) "加载更多失败" else null,
+                            error = refreshError?.message ?: if (refreshError != null) localizedString(R.string.w13_load_failed, "加载失败") else null,
+                            loadMoreError = appendError?.message ?: if (appendError != null) localizedString(R.string.w13_load_more_failed, "加载更多失败") else null,
                         )
                     }
                     _isLoadingMoreState.value = states.append is LoadState.Loading
@@ -265,11 +268,13 @@ class LikedVideosViewModelFactory(
 }
 
 // --- 历史记录 ViewModel (支持游标分页加载) ---
-class HistoryViewModel(application: Application) : BaseListViewModel(application, "历史记录") {
+class HistoryViewModel(application: Application) : BaseListViewModel(application, localizedString(R.string.w13_list_history_title, "历史记录")) {
     private var isPageActive = false
     private var startupLoadsActivated = false
     private var browsingSessionStarted = false
     private var browsingSessionKey: Any? = null
+    private var pendingRefreshOnReturn = false
+    private var returnRefreshJob: Job? = null
 
     /** A tab visit survives playback; a standalone history entry uses its ViewModel lifetime. */
     fun enterBrowsingSession(sessionKey: Any? = null) {
@@ -279,9 +284,30 @@ class HistoryViewModel(application: Application) : BaseListViewModel(application
         loadData(showLoading = _uiState.value.items.isEmpty())
     }
 
+    /** 记录从历史页打开了内容，返回历史页且转场结束后自动静默刷新排序与新增记录。 */
+    fun markPendingRefreshOnReturn() {
+        pendingRefreshOnReturn = true
+    }
+
     fun setPageActive(active: Boolean) {
         isPageActive = active
-        if (active) updateCachedHistoryProgress()
+        if (active) {
+            updateCachedHistoryProgress()
+            if (pendingRefreshOnReturn && !historyClearInProgress) {
+                pendingRefreshOnReturn = false
+                returnRefreshJob?.cancel()
+                returnRefreshJob = accountRequests.launch {
+                    // 等待共享元素返回转场稳定后再拉取新排序，避免转场中途卡片跳位。
+                    delay(420L)
+                    if (isPageActive && !historyClearInProgress) {
+                        refreshHistory(userInitiated = false)
+                    }
+                }
+            }
+        } else {
+            returnRefreshJob?.cancel()
+            returnRefreshJob = null
+        }
         if (active && !startupLoadsActivated) {
             startupLoadsActivated = true
             loadHistoryPauseState()
@@ -290,6 +316,9 @@ class HistoryViewModel(application: Application) : BaseListViewModel(application
     override fun onAccountChanged() {
         startupLoadsActivated = false
         browsingSessionStarted = false
+        pendingRefreshOnReturn = false
+        returnRefreshJob?.cancel()
+        returnRefreshJob = null
         recapSnapshots.clear()
         historySearchQuery = ""
         historyPagingJob?.cancel()
@@ -298,6 +327,7 @@ class HistoryViewModel(application: Application) : BaseListViewModel(application
         historyEdits.clear()
         historyCleared = false
         historyClearInProgress = false
+        _isRefreshingState.value = false
         _isLoadingMoreState.value = false
         _hasMoreState.value = true
         _historyItemsMap.clear()
@@ -330,7 +360,10 @@ class HistoryViewModel(application: Application) : BaseListViewModel(application
     private var historyClearInProgress = false
     private var historyClearRevision = 0L
 
-    //  暴露加载更多状态
+    //  暴露刷新与加载更多状态
+    private val _isRefreshingState = MutableStateFlow(false)
+    val isRefreshingState = _isRefreshingState.asStateFlow()
+
     private val _isLoadingMoreState = MutableStateFlow(false)
     val isLoadingMoreState = _isLoadingMoreState.asStateFlow()
     
@@ -536,17 +569,31 @@ class HistoryViewModel(application: Application) : BaseListViewModel(application
                     if (!historyCleared || (reloadingClearedHistory && clearRevision == historyClearRevision)) {
                         _uiState.update { it.copy(
                             isLoading = states.refresh is LoadState.Loading && (showLoading || it.items.isEmpty()),
-                            error = refreshError?.let { error -> error.message ?: "加载历史失败" },
-                            loadMoreError = appendError?.let { error -> error.message ?: "加载更多历史失败" },
+                            error = refreshError?.let { error -> error.message ?: localizedString(R.string.w13_list_history_load_failed, "加载历史失败") },
+                            loadMoreError = appendError?.let { error -> error.message ?: localizedString(R.string.w13_list_history_more_failed, "加载更多历史失败") },
                         ) }
                         _hasMoreState.value = !historyCleared && !states.append.endOfPaginationReached
                         _isLoadingMoreState.value = !historyCleared && states.append is LoadState.Loading
+                    }
+                    if (states.refresh !is LoadState.Loading) {
+                        _isRefreshingState.value = false
                     }
                 }
             },
         )
         historyPagingSession = session
         historyPagingJob = accountRequests.launch { session.run() }
+    }
+
+    fun refreshHistory(userInitiated: Boolean = true) {
+        if (historyClearInProgress) return
+        pendingRefreshOnReturn = false
+        returnRefreshJob?.cancel()
+        returnRefreshJob = null
+        if (userInitiated) {
+            _isRefreshingState.value = true
+        }
+        loadData(showLoading = false)
     }
 
     override suspend fun fetchItems(): List<VideoItem> = _uiState.value.items
@@ -576,16 +623,16 @@ class HistoryViewModel(application: Application) : BaseListViewModel(application
         AppScope.ioScope.launch {
             try {
                 if (!isSessionCurrent()) return@launch
-                check(csrf.isNotBlank()) { "请先登录" }
+                check(csrf.isNotBlank()) { localizedString(R.string.w13_please_login, "请先登录") }
                 val succeeded = deleteHistoryItemsInBackground(batch.toList(), csrf, isSessionCurrent)
                 withContext(Dispatchers.Main.immediate) {
                     if (!isSessionCurrent()) return@withContext
                     historyEdits.restore(batch, succeeded)
                     publishHistoryItems()
                     val message = if (succeeded.size == batch.size) {
-                        if (succeeded.size == 1) "已删除历史记录" else "已删除 ${succeeded.size} 条历史记录"
-                    } else "批量删除完成：成功 ${succeeded.size} / ${batch.size}"
-                    android.widget.Toast.makeText(getApplication(), message, android.widget.Toast.LENGTH_SHORT).show()
+                        if (succeeded.size == 1) localizedString(R.string.w13_list_history_deleted_one, "已删除历史记录") else localizedString(R.string.w13_list_history_deleted_n_fmt, "已删除 ${succeeded.size} 条历史记录", succeeded.size)
+                    } else localizedString(R.string.w13_list_batch_delete_summary_fmt, "批量删除完成：成功 ${succeeded.size} / ${batch.size}", succeeded.size, batch.size)
+                    AppStatusPillBus.showOrToast(getApplication(), message)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -594,7 +641,7 @@ class HistoryViewModel(application: Application) : BaseListViewModel(application
                     if (!isSessionCurrent()) return@withContext
                     historyEdits.restore(batch)
                     publishHistoryItems()
-                    android.widget.Toast.makeText(getApplication(), "删除历史失败: ${error.message ?: "请稍后重试"}", android.widget.Toast.LENGTH_SHORT).show()
+                    AppStatusPillBus.showOrToast(getApplication(), localizedString(R.string.w13_list_history_delete_failed_fmt, "删除历史失败: ${error.message ?: "请稍后重试"}", error.message ?: localizedString(R.string.w13_retry_later, "请稍后重试")))
                 }
             }
         }
@@ -613,20 +660,18 @@ class HistoryViewModel(application: Application) : BaseListViewModel(application
                 restoreHistoryClearSnapshot(snapshot)
                 historyClearInProgress = false
                 _isHistoryManagementBusyState.value = false
-                android.widget.Toast.makeText(getApplication(), "请先登录", android.widget.Toast.LENGTH_SHORT).show()
+                AppStatusPillBus.showOrToast(getApplication(), localizedString(R.string.w13_please_login, "请先登录"))
                 return@launch
             }
 
             val result = com.android.purebilibili.data.repository.HistoryRepository.clearHistory(csrf)
             if (result.isSuccess) {
-                android.widget.Toast.makeText(getApplication(), "已清空历史记录", android.widget.Toast.LENGTH_SHORT).show()
+                AppStatusPillBus.showOrToast(getApplication(), localizedString(R.string.w13_list_history_cleared, "已清空历史记录"))
             } else {
                 restoreHistoryClearSnapshot(snapshot)
-                android.widget.Toast.makeText(
+                AppStatusPillBus.showOrToast(
                     getApplication(),
-                    "清空历史失败: ${result.exceptionOrNull()?.message ?: "请稍后重试"}",
-                    android.widget.Toast.LENGTH_SHORT
-                ).show()
+                    localizedString(R.string.w13_list_history_clear_failed_fmt, "清空历史失败: ${result.exceptionOrNull()?.message ?: "请稍后重试"}", result.exceptionOrNull()?.message ?: localizedString(R.string.w13_retry_later, "请稍后重试")))
             }
             historyClearInProgress = false
             _isHistoryManagementBusyState.value = false
@@ -639,11 +684,10 @@ class HistoryViewModel(application: Application) : BaseListViewModel(application
             .keys
             .toSet()
         if (viewedKeys.isEmpty()) {
-            android.widget.Toast.makeText(
+            AppStatusPillBus.showOrToast(
                 getApplication(),
-                "无已看记录",
-                android.widget.Toast.LENGTH_SHORT,
-            ).show()
+                localizedString(R.string.w13_list_no_watched, "无已看记录")
+            )
             return
         }
         deleteHistoryItems(viewedKeys)
@@ -651,11 +695,10 @@ class HistoryViewModel(application: Application) : BaseListViewModel(application
 
     fun addToWatchLater(item: com.android.purebilibili.data.model.response.HistoryItem) {
         if (!canAddHistoryToWatchLater(item)) {
-            android.widget.Toast.makeText(
+            AppStatusPillBus.showOrToast(
                 getApplication(),
-                "该内容无法加入稍后再看",
-                android.widget.Toast.LENGTH_SHORT,
-            ).show()
+                localizedString(R.string.w13_list_cannot_watchlater, "该内容无法加入稍后再看")
+            )
             return
         }
         accountRequests.launch {
@@ -663,14 +706,13 @@ class HistoryViewModel(application: Application) : BaseListViewModel(application
                 aid = item.videoItem.id,
                 add = true,
             )
-            android.widget.Toast.makeText(
+            AppStatusPillBus.showOrToast(
                 getApplication(),
                 result.fold(
-                    onSuccess = { "已添加到稍后再看" },
-                    onFailure = { it.message ?: "添加失败" },
+                    onSuccess = { localizedString(R.string.w13_list_added_watchlater, "已添加到稍后再看") },
+                    onFailure = { it.message ?: localizedString(R.string.w13_add_failed, "添加失败") },
                 ),
-                android.widget.Toast.LENGTH_SHORT,
-            ).show()
+            )
         }
     }
 
@@ -707,7 +749,7 @@ class HistoryViewModel(application: Application) : BaseListViewModel(application
         val nextPaused = !currentPaused
         val csrf = com.android.purebilibili.core.store.TokenManager.csrfCache.orEmpty()
         if (csrf.isBlank()) {
-            android.widget.Toast.makeText(getApplication(), "请先登录", android.widget.Toast.LENGTH_SHORT).show()
+            AppStatusPillBus.showOrToast(getApplication(), localizedString(R.string.w13_please_login, "请先登录"))
             return
         }
 
@@ -719,18 +761,15 @@ class HistoryViewModel(application: Application) : BaseListViewModel(application
                 csrf = csrf
             )
             if (result.isSuccess) {
-                android.widget.Toast.makeText(
+                AppStatusPillBus.showOrToast(
                     getApplication(),
                     resolveHistoryPauseSuccessMessage(nextPaused),
-                    android.widget.Toast.LENGTH_SHORT
-                ).show()
+                )
             } else {
                 _isHistoryPausedState.value = currentPaused
-                android.widget.Toast.makeText(
+                AppStatusPillBus.showOrToast(
                     getApplication(),
-                    "设置历史记录失败: ${result.exceptionOrNull()?.message ?: "请稍后重试"}",
-                    android.widget.Toast.LENGTH_SHORT
-                ).show()
+                    localizedString(R.string.w13_list_history_setting_failed_fmt, "设置历史记录失败: ${result.exceptionOrNull()?.message ?: "请稍后重试"}", result.exceptionOrNull()?.message ?: localizedString(R.string.w13_retry_later, "请稍后重试")))
             }
             _isHistoryManagementBusyState.value = false
         }
@@ -770,7 +809,7 @@ class HistoryViewModel(application: Application) : BaseListViewModel(application
         isSessionCurrent: () -> Boolean,
     ): Result<Unit> {
         repeat(HISTORY_DELETE_MAX_ATTEMPTS) { attempt ->
-            if (!isSessionCurrent()) throw CancellationException("账号已切换")
+            if (!isSessionCurrent()) throw CancellationException(localizedString(R.string.w13_account_switched, "账号已切换"))
             val result = com.android.purebilibili.data.repository.HistoryRepository.deleteHistoryItem(
                 kid = kid,
                 csrf = csrf
@@ -782,7 +821,7 @@ class HistoryViewModel(application: Application) : BaseListViewModel(application
             val backoffMs = HISTORY_DELETE_RETRY_BASE_DELAY_MS * (attempt + 1)
             kotlinx.coroutines.delay(backoffMs)
         }
-        return Result.failure(Exception("删除历史失败"))
+        return Result.failure(Exception(localizedString(R.string.w13_list_history_delete_failed, "删除历史失败")))
     }
 
     companion object {
@@ -806,7 +845,7 @@ class HistoryViewModel(application: Application) : BaseListViewModel(application
 }
 
 // --- 收藏 ViewModel (支持分页加载所有收藏夹) ---
-class FavoriteViewModel(application: Application) : BaseListViewModel(application, "我的收藏") {
+class FavoriteViewModel(application: Application) : BaseListViewModel(application, localizedString(R.string.w13_list_my_favs, "我的收藏")) {
     private var startupLoadsActivated = false
     private var isPageActive = false
 
@@ -839,11 +878,11 @@ class FavoriteViewModel(application: Application) : BaseListViewModel(applicatio
         _hasMoreState.value = true
         _isFavoriteManagingState.value = false
         searchGeneration += 1
-        _searchUiState.value = ListUiState(title = "收藏搜索")
+        _searchUiState.value = ListUiState(title = localizedString(R.string.w13_list_fav_search, "收藏搜索"))
         if (isPageActive) setPageActive(true)
     }
 
-    private val _searchUiState = MutableStateFlow(ListUiState(title = "收藏搜索"))
+    private val _searchUiState = MutableStateFlow(ListUiState(title = localizedString(R.string.w13_list_fav_search, "收藏搜索")))
     val searchUiState = _searchUiState.asStateFlow()
     private var searchGeneration = 0L
     
@@ -958,7 +997,7 @@ class FavoriteViewModel(application: Application) : BaseListViewModel(applicatio
     fun getFolderUiState(index: Int): kotlinx.coroutines.flow.StateFlow<ListUiState> {
         return _folderStates.getOrPut(index) {
              // 默认状态: isLoading = true to show skeleton initially
-            MutableStateFlow(ListUiState(title = "文件夹$index", isLoading = true))
+            MutableStateFlow(ListUiState(title = localizedString(R.string.w13_list_folder_n_fmt, "文件夹$index", index), isLoading = true))
         }.asStateFlow()
     }
 
@@ -995,7 +1034,7 @@ class FavoriteViewModel(application: Application) : BaseListViewModel(applicatio
         val normalized = keyword.trim()
         if (normalized.isBlank()) {
             searchGeneration += 1
-            _searchUiState.value = ListUiState(title = "收藏搜索")
+            _searchUiState.value = ListUiState(title = localizedString(R.string.w13_list_fav_search, "收藏搜索"))
             return
         }
         val generation = ++searchGeneration
@@ -1005,7 +1044,7 @@ class FavoriteViewModel(application: Application) : BaseListViewModel(applicatio
                 fetchFolders()
                 val mediaId = allFolderIds.getOrNull(_selectedFolderIndex.value)
                     ?: allFolderIds.firstOrNull()
-                    ?: error("没有可搜索的收藏夹")
+                    ?: error(localizedString(R.string.w13_list_no_searchable_folders, "没有可搜索的收藏夹"))
                 val result = com.android.purebilibili.data.repository.FavoriteRepository.getFavoriteList(
                     mediaId = mediaId,
                     pn = 1,
@@ -1018,14 +1057,14 @@ class FavoriteViewModel(application: Application) : BaseListViewModel(applicatio
                 _searchUiState.value = result.fold(
                     onSuccess = { data ->
                         ListUiState(
-                            title = "收藏搜索",
+                            title = localizedString(R.string.w13_list_fav_search, "收藏搜索"),
                             // 收藏搜索结果复用历史卡，历史卡读 VideoItem.view_at；
                             // 但收藏夹接口只返回 fav_time（收藏时间，秒），这里把展示时间归一到 view_at。
                             items = data.medias.orEmpty().map { it.toSearchResultVideoItem() },
                         )
                     },
                     onFailure = { error ->
-                        ListUiState(title = "收藏搜索", error = error.message ?: "搜索失败")
+                        ListUiState(title = localizedString(R.string.w13_list_fav_search, "收藏搜索"), error = error.message ?: localizedString(R.string.w13_search_failed, "搜索失败"))
                     },
                 )
             } catch (e: CancellationException) {
@@ -1033,8 +1072,8 @@ class FavoriteViewModel(application: Application) : BaseListViewModel(applicatio
             } catch (e: Exception) {
                 if (generation == searchGeneration) {
                     _searchUiState.value = ListUiState(
-                        title = "收藏搜索",
-                        error = e.message ?: "搜索失败",
+                        title = localizedString(R.string.w13_list_fav_search, "收藏搜索"),
+                        error = e.message ?: localizedString(R.string.w13_search_failed, "搜索失败"),
                     )
                 }
             }
@@ -1059,7 +1098,7 @@ class FavoriteViewModel(application: Application) : BaseListViewModel(applicatio
         folderPagingJobs[index] = accountRequests.launch {
             try {
                 fetchFolders()
-                val mediaId = allFolderIds.getOrNull(index) ?: error("没有找到收藏夹")
+                val mediaId = allFolderIds.getOrNull(index) ?: error(localizedString(R.string.w13_list_folder_not_found, "没有找到收藏夹"))
                 val folder = _folders.value.getOrNull(index)
                 lateinit var session: ForwardPagingSession<Int, FolderPage>
                 session = ForwardPagingSession(
@@ -1126,7 +1165,7 @@ class FavoriteViewModel(application: Application) : BaseListViewModel(applicatio
     private suspend fun fetchFolders() {
         folderCatalogMutex.withLock {
             val mid = ensureCurrentUserMid()
-            check(mid > 0L) { "请先登录" }
+            check(mid > 0L) { localizedString(R.string.w13_please_login, "请先登录") }
 
             if (_folders.value.isEmpty()) {
                 val ownedFolders = requestFavoriteFolderWithRetry {
@@ -1221,14 +1260,13 @@ class FavoriteViewModel(application: Application) : BaseListViewModel(applicatio
                 async {
                     semaphore.withPermit {
                         val cover = try {
-                            com.android.purebilibili.data.repository.FavoriteRepository.getFavoriteList(
-                                mediaId = target.mediaId,
-                                pn = 1,
-                                ps = 1,
-                            ).getOrNull()?.medias
-                                ?.firstOrNull { it.cover.isNotBlank() }
-                                ?.cover
-                                .orEmpty()
+                            resolveFavoriteFolderCoverFromResourceData(
+                                com.android.purebilibili.data.repository.FavoriteRepository.getFavoriteList(
+                                    mediaId = target.mediaId,
+                                    pn = 1,
+                                    ps = 1,
+                                ).getOrNull()
+                            )
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -1273,14 +1311,14 @@ class FavoriteViewModel(application: Application) : BaseListViewModel(applicatio
 
     private suspend fun ensureCurrentUserMid(): Long {
         val requestedIdentity = accountRequests.identity
-        if (!accountRequests.isCurrent(requestedIdentity)) throw CancellationException("账号已切换")
+        if (!accountRequests.isCurrent(requestedIdentity)) throw CancellationException(localizedString(R.string.w13_account_switched, "账号已切换"))
         requestedIdentity.mid?.let {
             currentUserMid = it
             return it
         }
         if (currentUserMid > 0L) return currentUserMid
         val navResp = NetworkModule.api.getNavInfo()
-        if (!accountRequests.isCurrent(requestedIdentity)) throw CancellationException("账号已切换")
+        if (!accountRequests.isCurrent(requestedIdentity)) throw CancellationException(localizedString(R.string.w13_account_switched, "账号已切换"))
         currentUserMid = navResp.data?.mid ?: 0L
         return currentUserMid
     }
@@ -1296,7 +1334,7 @@ class FavoriteViewModel(application: Application) : BaseListViewModel(applicatio
             sourceFactory = {
                 subscribedFolderPagingSource(subscribedPageSize) { number ->
                     val mid = ensureCurrentUserMid()
-                    check(mid > 0L) { "请先登录" }
+                    check(mid > 0L) { localizedString(R.string.w13_please_login, "请先登录") }
                     requestFavoriteFolderWithRetry {
                         com.android.purebilibili.data.repository.FavoriteRepository.getCollectedFavFolders(
                             mid = mid, pn = number, ps = subscribedPageSize, platform = "web",
@@ -1390,7 +1428,7 @@ class FavoriteViewModel(application: Application) : BaseListViewModel(applicatio
                     val state = it[key] ?: current
                     it + (key to state.copy(
                         isLoading = false,
-                        error = e.message?.takeIf(String::isNotBlank) ?: "订阅操作失败，请重试",
+                        error = e.message?.takeIf(String::isNotBlank) ?: localizedString(R.string.w13_list_sub_action_failed, "订阅操作失败，请重试"),
                     ))
                 }
             }
@@ -1464,7 +1502,7 @@ class FavoriteViewModel(application: Application) : BaseListViewModel(applicatio
                 if (!isCurrentFolderRequest(index, requestGeneration, mediaId, requestedOrder)) return@launch
                 _folderStates[index]?.update {
                     it.copy(
-                        error = e.message?.takeIf(String::isNotBlank) ?: "加载收藏夹失败"
+                        error = e.message?.takeIf(String::isNotBlank) ?: localizedString(R.string.w13_aud_load_folder_failed, "收藏夹加载失败")
                     )
                 }
             }
@@ -1533,7 +1571,7 @@ class FavoriteViewModel(application: Application) : BaseListViewModel(applicatio
                             .getFolderInfo(mediaId).getOrThrow()
                         val owner = info.upper?.mid?.takeIf { it > 0L } ?: info.mid
                         check(owner > 0L && owner == com.android.purebilibili.core.store.TokenManager.midCache) {
-                            "无权管理此收藏夹"
+                            localizedString(R.string.w13_list_no_manage_perm, "无权管理此收藏夹")
                         }
                         if (delete) {
                             com.android.purebilibili.data.repository.FavoriteRepository.deleteFolder(mediaId)
@@ -1548,14 +1586,14 @@ class FavoriteViewModel(application: Application) : BaseListViewModel(applicatio
                     }
                     result.fold(
                         onSuccess = { succeeded++ },
-                        onFailure = { failures += "${folder.title}：${it.message ?: "操作失败"}" },
+                        onFailure = { failures += "${folder.title}：${it.message ?: localizedString(R.string.w13_operation_failed, "操作失败")}" },
                     )
                 }
-                val operation = if (delete) "删除" else "清理"
+                val operation = if (delete) localizedString(R.string.w13_op_delete, "删除") else localizedString(R.string.w13_op_clean, "清理")
                 finishFolderMutation(
                     if (succeeded > 0) Result.success(Unit)
                     else Result.failure(IllegalStateException(failures.joinToString("\n"))),
-                    "已${operation} $succeeded 个收藏夹" +
+                    localizedString(R.string.w13_list_folders_op_fmt, "已${operation} $succeeded 个收藏夹", operation, succeeded) +
                         if (failures.isEmpty()) "" else "\n${failures.joinToString("\n")}",
                 )
                 onComplete()
@@ -1579,7 +1617,7 @@ class FavoriteViewModel(application: Application) : BaseListViewModel(applicatio
                     intro = intro.trim(),
                     isPrivate = isPrivate,
                 )
-                finishFolderMutation(result.map { Unit }, "已创建收藏夹")
+                finishFolderMutation(result.map { Unit }, localizedString(R.string.w13_list_folder_created, "已创建收藏夹"))
             } finally {
                 _isFavoriteManagingState.value = false
             }
@@ -1589,14 +1627,13 @@ class FavoriteViewModel(application: Application) : BaseListViewModel(applicatio
 
 
     private suspend fun finishFolderMutation(result: Result<Unit>, successMessage: String) {
-        android.widget.Toast.makeText(
+        AppStatusPillBus.showOrToast(
             getApplication(),
             result.fold(
                 onSuccess = { successMessage },
-                onFailure = { it.message ?: "操作失败" },
+                onFailure = { it.message ?: localizedString(R.string.w13_operation_failed, "操作失败") },
             ),
-            android.widget.Toast.LENGTH_SHORT,
-        ).show()
+        )
         try {
             if (result.isSuccess) {
                 _folders.value = emptyList()
@@ -1612,11 +1649,10 @@ class FavoriteViewModel(application: Application) : BaseListViewModel(applicatio
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            android.widget.Toast.makeText(
+            AppStatusPillBus.showOrToast(
                 getApplication(),
-                e.message ?: "刷新收藏夹失败",
-                android.widget.Toast.LENGTH_SHORT,
-            ).show()
+                e.message ?: localizedString(R.string.w13_list_refresh_folders_failed, "刷新收藏夹失败")
+            )
         } finally {
             _isFavoriteManagingState.value = false
         }
@@ -1663,20 +1699,19 @@ class FavoriteViewModel(application: Application) : BaseListViewModel(applicatio
                         copy = copy,
                     )
                 }
-                android.widget.Toast.makeText(
+                AppStatusPillBus.showOrToast(
                     getApplication(),
                     result.fold(
                         onSuccess = {
                             when {
-                                targetMediaId == null -> "已删除 ${resourceIds.size} 个内容"
-                                copy -> "已复制 ${resourceIds.size} 个内容"
-                                else -> "已移动 ${resourceIds.size} 个内容"
+                                targetMediaId == null -> localizedString(R.string.w13_list_deleted_items_fmt, "已删除 ${resourceIds.size} 个内容", resourceIds.size)
+                                copy -> localizedString(R.string.w13_list_copied_items_fmt, "已复制 ${resourceIds.size} 个内容", resourceIds.size)
+                                else -> localizedString(R.string.w13_list_moved_items_fmt, "已移动 ${resourceIds.size} 个内容", resourceIds.size)
                             }
                         },
-                        onFailure = { it.message ?: "操作失败" },
+                        onFailure = { it.message ?: localizedString(R.string.w13_operation_failed, "操作失败") },
                     ),
-                    android.widget.Toast.LENGTH_SHORT,
-                ).show()
+                )
                 if (result.isSuccess && (targetMediaId == null || !copy)) {
                     reloadFavoriteFolder(folderIndex)
                 }
@@ -1788,7 +1823,7 @@ class FavoriteViewModel(application: Application) : BaseListViewModel(applicatio
                 
                 val result = com.android.purebilibili.data.repository.FavoriteRepository.removeResource(currentMediaId, resourceId)
                 if (result.isFailure) {
-                    val error = "取消收藏失败: ${result.exceptionOrNull()?.message}"
+                    val error = localizedString(R.string.w13_list_unfav_failed_fmt, "取消收藏失败: ${result.exceptionOrNull()?.message}", result.exceptionOrNull()?.message.orEmpty())
                     restoreFailedRemoval(error)
                 } else {
                     // 删除改变服务端页码偏移，从第一页重新校准。
@@ -1797,7 +1832,7 @@ class FavoriteViewModel(application: Application) : BaseListViewModel(applicatio
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                  e.printStackTrace()
-                 val message = e.message ?: "取消收藏失败"
+                 val message = e.message ?: localizedString(R.string.w13_list_unfav_failed, "取消收藏失败")
                  restoreFailedRemoval(message)
             }
         }

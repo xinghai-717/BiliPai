@@ -1,77 +1,158 @@
 package com.android.purebilibili.feature.plugin
 
+import com.android.purebilibili.R
+import com.android.purebilibili.core.network.cdn.CdnNodeCatalog
+import com.android.purebilibili.core.network.cdn.CdnUrlClassifier
+import com.android.purebilibili.core.network.cdn.InferredNetworkGeo
+import com.android.purebilibili.core.util.localizedString
 import com.android.purebilibili.data.model.response.biliMediaResourcePath
 import com.android.purebilibili.data.model.response.isAkamaiCdnHost
 import java.net.URI
 
+enum class CdnAccelerationMode(
+    val storageValue: String,
+    private val defaultLabel: String,
+    private val defaultDescription: String,
+    val labelRes: Int,
+    val descriptionRes: Int,
+) {
+    OFF(
+        storageValue = "off",
+        defaultLabel = "关闭",
+        defaultDescription = "始终使用单连接（支持 HTTP/3），省流量且最稳妥",
+        labelRes = R.string.w15_cdn_accel_off,
+        descriptionRes = R.string.w15_cdn_accel_off_desc,
+    ),
+    ON_DEMAND(
+        storageValue = "on_demand",
+        defaultLabel = "按需",
+        defaultDescription = "默认单连接；仅在 Wi-Fi 下吞吐不足或缓冲偏低时自动启用 4–6 线程加速，缓冲充足即退回单连接",
+        labelRes = R.string.w15_cdn_accel_on_demand,
+        descriptionRes = R.string.w15_cdn_accel_on_demand_desc,
+    ),
+    ALWAYS(
+        storageValue = "always",
+        defaultLabel = "始终",
+        defaultDescription = "始终按设定线程数与节点池并发拉取，适合海外跨洋或 4K 高码率场景",
+        labelRes = R.string.w15_cdn_accel_always,
+        descriptionRes = R.string.w15_cdn_accel_always_desc,
+    );
+
+    val label: String get() = localizedString(labelRes, defaultLabel)
+    val description: String get() = localizedString(descriptionRes, defaultDescription)
+
+    companion object {
+        val DEFAULT = ON_DEMAND
+
+        fun fromStorageValue(value: String?, legacyParallelEnabled: Boolean = false): CdnAccelerationMode {
+            val matched = entries.firstOrNull { it.storageValue == value }
+            if (matched != null) return matched
+            return if (legacyParallelEnabled) ALWAYS else DEFAULT
+        }
+    }
+}
+
 enum class CdnParallelMirrorMode(
     val storageValue: String,
-    val label: String,
-    val description: String,
+    private val defaultLabel: String,
+    private val defaultDescription: String,
+    val labelRes: Int,
+    val descriptionRes: Int,
 ) {
+    AUTO_ADAPTIVE(
+        storageValue = "auto_adaptive",
+        defaultLabel = "智能匹配",
+        defaultDescription = "按当前网络区域自动匹配：海外使用海外优先+大陆补片混合池，大陆使用安全签名线路",
+        labelRes = R.string.w15_cdn_mirror_auto,
+        descriptionRes = R.string.w15_cdn_mirror_auto_desc,
+    ),
     SAFE_SIGNED(
         storageValue = "safe_signed",
-        label = "仅签名",
-        description = "仅使用 B 站当前返回的签名线路，不合成额外镜像",
+        defaultLabel = "仅签名",
+        defaultDescription = "仅使用 B 站当前返回的签名线路，不合成额外镜像",
+        labelRes = R.string.w15_cdn_mirror_signed,
+        descriptionRes = R.string.w15_cdn_mirror_signed_desc,
+    ),
+    HYBRID_OVERSEAS(
+        storageValue = "hybrid_overseas",
+        defaultLabel = "海外混合",
+        defaultDescription = "首包优先海外与香港边缘节点，回源偏慢时自动拉入大陆 UPOS 并发补片",
+        labelRes = R.string.w15_cdn_mirror_hybrid,
+        descriptionRes = R.string.w15_cdn_mirror_hybrid_desc,
     ),
     MAINLAND_UPOS(
         storageValue = "mainland_upos",
-        label = "大陆节点",
-        description = "海外观看冷门/4K 视频推荐：从多个大陆官方 UPOS 节点并发拉取，失败自动回退原线路",
+        defaultLabel = "大陆节点",
+        defaultDescription = "海外观看冷门/4K 视频推荐：从多个大陆官方 UPOS 节点并发拉取，失败自动回退原线路",
+        labelRes = R.string.w15_cdn_mirror_cn,
+        descriptionRes = R.string.w15_cdn_mirror_cn_desc,
     ),
     OVERSEAS_UPOS(
         storageValue = "overseas_upos",
-        label = "海外节点",
-        description = "优先使用海外与香港官方镜像节点并发拉取",
+        defaultLabel = "海外节点",
+        defaultDescription = "优先使用海外与香港官方镜像节点并发拉取",
+        labelRes = R.string.w15_cdn_mirror_os,
+        descriptionRes = R.string.w15_cdn_mirror_os_desc,
     ),
     CUSTOM_HOSTS(
         storageValue = "custom_hosts",
-        label = "自定义",
-        description = "仅在手动指定的 B 站官方 CDN 域名间并发拉取",
+        defaultLabel = "自定义",
+        defaultDescription = "仅在手动指定的 B 站官方 CDN 域名间并发拉取",
+        labelRes = R.string.w15_custom,
+        descriptionRes = R.string.w15_cdn_mirror_custom_desc,
     );
+
+    val label: String get() = localizedString(labelRes, defaultLabel)
+    val description: String get() = localizedString(descriptionRes, defaultDescription)
 
     companion object {
         fun fromStorageValue(value: String?): CdnParallelMirrorMode =
-            entries.firstOrNull { it.storageValue == value } ?: SAFE_SIGNED
+            entries.firstOrNull { it.storageValue == value } ?: AUTO_ADAPTIVE
     }
 }
 
 enum class CdnConcurrencyPreset(
     val storageValue: Int,
-    val label: String,
+    private val defaultLabel: String,
+    val labelRes: Int? = null,
     val maxConnections: Int,
     val isAuto: Boolean,
 ) {
     CONSERVATIVE(
         storageValue = 4,
-        label = "保守",
+        defaultLabel = "保守",
+        labelRes = R.string.w15_cdn_con_conservative,
         maxConnections = CDN_MAX_CONNECTIONS,
         isAuto = false,
     ),
     AUTO(
         storageValue = 0,
-        label = "自动",
+        defaultLabel = "自动",
+        labelRes = R.string.w15_cdn_con_auto,
         maxConnections = CDN_ENHANCED_MAX_CONNECTIONS,
         isAuto = true,
     ),
     THREADS_8(
         storageValue = 8,
-        label = "8",
+        defaultLabel = "8",
         maxConnections = 8,
         isAuto = false,
     ),
     THREADS_16(
         storageValue = 16,
-        label = "16",
+        defaultLabel = "16",
         maxConnections = 16,
         isAuto = false,
     ),
     THREADS_32(
         storageValue = 32,
-        label = "32",
+        defaultLabel = "32",
         maxConnections = 32,
         isAuto = false,
     );
+
+    val label: String
+        get() = labelRes?.let { localizedString(it, defaultLabel) } ?: defaultLabel
 
     companion object {
         fun fromStorageValue(value: Int?): CdnConcurrencyPreset =
@@ -82,64 +163,44 @@ enum class CdnConcurrencyPreset(
 data class CdnParallelConfig(
     val active: Boolean = false,
     val parallel: Boolean = false,
+    val accelerationMode: CdnAccelerationMode = if (parallel) CdnAccelerationMode.ALWAYS else CdnAccelerationMode.OFF,
     val mirrorMode: CdnParallelMirrorMode = CdnParallelMirrorMode.SAFE_SIGNED,
     val concurrencyPreset: CdnConcurrencyPreset = CdnConcurrencyPreset.CONSERVATIVE,
     val allowCellular: Boolean = false,
     val customHosts: List<String> = emptyList(),
 ) {
+    val isOnDemand: Boolean
+        get() = active && accelerationMode == CdnAccelerationMode.ON_DEMAND
+
+    val isAlwaysParallel: Boolean
+        get() = active && accelerationMode == CdnAccelerationMode.ALWAYS
+
     val isEnhanced: Boolean
         get() = mirrorMode != CdnParallelMirrorMode.SAFE_SIGNED ||
             concurrencyPreset != CdnConcurrencyPreset.CONSERVATIVE
 
     val maxConnections: Int
-        get() = if (isEnhanced) concurrencyPreset.maxConnections else CDN_MAX_CONNECTIONS
+        get() = when {
+            isOnDemand -> minOf(6, maxOf(CDN_MAX_CONNECTIONS, concurrencyPreset.maxConnections))
+            isEnhanced -> concurrencyPreset.maxConnections
+            else -> CDN_MAX_CONNECTIONS
+        }
 
     val allowOpenEndedParallel: Boolean
-        get() = active && parallel && isEnhanced
+        get() = active && (isAlwaysParallel || isOnDemand) && isEnhanced
 }
 
-internal val BTR_MAINLAND_UPOS_HOSTS: List<String> = listOf(
-    "upos-sz-mirrorali.bilivideo.com",
-    "upos-sz-mirrorhw.bilivideo.com",
-    "upos-sz-mirrorbos.bilivideo.com",
-    "upos-sz-mirror08c.bilivideo.com",
-    "upos-sz-mirrorbd.bilivideo.com",
-    "upos-sz-mirror14b.bilivideo.com",
-    "upos-sz-estgoss.bilivideo.com",
-    "upos-sz-mirrorcos.bilivideo.com",
-    "upos-sz-mirrorcoso1.bilivideo.com",
-)
+internal val BTR_MAINLAND_UPOS_HOSTS: List<String> = CdnNodeCatalog.mainlandPoolHosts
 
-internal val BTR_OVERSEAS_UPOS_HOSTS: List<String> = listOf(
-    "upos-sz-mirrorcosov.bilivideo.com",
-    "upos-sz-mirroraliov.bilivideo.com",
-    "cn-hk-eq-01-01.bilivideo.com",
-    "cn-hk-eq-01-03.bilivideo.com",
-)
+internal val BTR_OVERSEAS_UPOS_HOSTS: List<String> = CdnNodeCatalog.overseasPoolHosts
+
+internal val BTR_HYBRID_OVERSEAS_UPOS_HOSTS: List<String> = CdnNodeCatalog.hybridOverseasPoolHosts
 
 internal const val CDN_EWMA_MIN_SAMPLE_BYTES = 48 * 1024
 internal const val CDN_MEASUREMENT_TTL_MS = 90_000L
 
-private val BILI_MEDIA_HOST_SUFFIXES = listOf(
-    "bilivideo.com",
-    "bilivideo.cn",
-    "akamaized.net",
-)
-
-private val HOSTNAME_LABEL_REGEX =
-    Regex("^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$")
-
-internal fun normalizeBiliCdnHost(raw: String): String? {
-    val trimmed = raw.trim().lowercase()
-    if (trimmed.isEmpty() || trimmed.length > 253) return null
-    val candidate = if ("://" in trimmed) trimmed else "https://$trimmed"
-    val host = runCatching { URI(candidate).host.orEmpty().lowercase() }.getOrDefault("")
-    if (!HOSTNAME_LABEL_REGEX.matches(host)) return null
-    val trusted = BILI_MEDIA_HOST_SUFFIXES.any { suffix ->
-        host == suffix || host.endsWith(".$suffix")
-    }
-    return host.takeIf { trusted }
-}
+internal fun normalizeBiliCdnHost(raw: String): String? =
+    CdnUrlClassifier.normalizeTrustedMediaHost(raw)
 
 internal fun parseCustomCdnHosts(raw: String): Pair<List<String>, List<String>> {
     val tokens = raw.split(',', ';', '\n', '\r', ' ', '\t')
@@ -192,6 +253,15 @@ internal fun buildParallelMirrorUrls(
         return originals
     }
 
+    val effectiveMode = if (mode == CdnParallelMirrorMode.AUTO_ADAPTIVE) {
+        when (CdnUrlClassifier.inferGeoFromUrls(originals)) {
+            InferredNetworkGeo.OVERSEAS -> CdnParallelMirrorMode.HYBRID_OVERSEAS
+            InferredNetworkGeo.MAINLAND, InferredNetworkGeo.UNKNOWN -> return originals
+        }
+    } else {
+        mode
+    }
+
     val canonicalOriginals = originals.map { url ->
         if (isAkamaiCdnUrl(url)) return@map url
         runCatching {
@@ -208,12 +278,13 @@ internal fun buildParallelMirrorUrls(
     }.distinct()
 
     val normalizedCustom = customHosts.mapNotNull(::normalizeBiliCdnHost).distinct()
-    val targetHosts = when (mode) {
+    val targetHosts = when (effectiveMode) {
         CdnParallelMirrorMode.CUSTOM_HOSTS ->
             normalizedCustom.ifEmpty { BTR_MAINLAND_UPOS_HOSTS }
         CdnParallelMirrorMode.OVERSEAS_UPOS -> BTR_OVERSEAS_UPOS_HOSTS
+        CdnParallelMirrorMode.HYBRID_OVERSEAS -> BTR_HYBRID_OVERSEAS_UPOS_HOSTS
         CdnParallelMirrorMode.MAINLAND_UPOS -> BTR_MAINLAND_UPOS_HOSTS
-        CdnParallelMirrorMode.SAFE_SIGNED -> return originals
+        CdnParallelMirrorMode.SAFE_SIGNED, CdnParallelMirrorMode.AUTO_ADAPTIVE -> return originals
     }
 
     val ordinary = canonicalOriginals.filterNot(::isRelayMediaUrl)
@@ -221,10 +292,12 @@ internal fun buildParallelMirrorUrls(
     val synthetic = donor?.let { url -> targetHosts.mapNotNull { host -> swapPortableMediaHost(url, host) } }.orEmpty()
 
     val allowedOriginals = when {
-        mode == CdnParallelMirrorMode.CUSTOM_HOSTS && normalizedCustom.isNotEmpty() ->
+        effectiveMode == CdnParallelMirrorMode.CUSTOM_HOSTS && normalizedCustom.isNotEmpty() ->
             canonicalOriginals.filter { hostFromCdnUrl(it) in normalizedCustom }
-        mode == CdnParallelMirrorMode.OVERSEAS_UPOS ->
+        effectiveMode == CdnParallelMirrorMode.OVERSEAS_UPOS ->
             ordinary.filter { hostFromCdnUrl(it) !in BTR_MAINLAND_UPOS_HOSTS }
+        effectiveMode == CdnParallelMirrorMode.HYBRID_OVERSEAS ->
+            ordinary.sortedByDescending { CdnUrlClassifier.isOverseasHost(hostFromCdnUrl(it)) }
         else ->
             ordinary.filter { hostFromCdnUrl(it) in BTR_MAINLAND_UPOS_HOSTS }
     }

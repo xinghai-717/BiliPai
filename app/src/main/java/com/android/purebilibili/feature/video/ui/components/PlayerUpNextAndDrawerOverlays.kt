@@ -1,5 +1,6 @@
 package com.android.purebilibili.feature.video.ui.components
 
+import com.android.purebilibili.core.ui.components.PageAwareAsyncImage
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.Animatable
@@ -54,7 +55,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
 import com.android.purebilibili.core.ui.AppContentColors
 import com.android.purebilibili.core.ui.AppHapticScene
 import com.android.purebilibili.core.ui.LocalAppThemeConfig
@@ -65,6 +65,8 @@ import com.android.purebilibili.core.util.FormatUtils
 import com.android.purebilibili.data.model.response.RelatedVideo
 import kotlinx.coroutines.launch
 import kotlin.math.ceil
+import androidx.compose.ui.res.stringResource
+import com.android.purebilibili.R
 
 internal const val END_SCREEN_COUNTDOWN_WINDOW_MS = 8_000L
 internal const val END_SCREEN_MIN_VIDEO_DURATION_MS = 30_000L
@@ -181,7 +183,7 @@ internal fun FullscreenSwipeUpDrawerHint(
                     .background(Color.White.copy(alpha = 0.65f)),
             )
             AppText(
-                text = if (hasQueuedItems) "上滑待播队列" else "上滑更多推荐",
+                text = stringResource(if (hasQueuedItems) R.string.w10v_swipe_up_queue else R.string.w10v_swipe_up_related),
                 color = Color.White.copy(alpha = 0.78f),
                 fontSize = 12.sp,
                 maxLines = 1,
@@ -371,7 +373,7 @@ internal fun FullscreenSwipeUpRelatedDrawer(
                                     .padding(horizontal = 12.dp, vertical = 5.dp)
                             ) {
                                 AppText(
-                                    text = "更多推荐",
+                                    text = stringResource(R.string.w10v_more_recommendations),
                                     color = if (isSelected) Color.White else Color.White.copy(alpha = 0.7f),
                                     fontSize = 13.sp,
                                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
@@ -396,7 +398,7 @@ internal fun FullscreenSwipeUpRelatedDrawer(
                                     .padding(horizontal = 12.dp, vertical = 5.dp)
                             ) {
                                 AppText(
-                                    text = "待播队列 (${queuedItems.size})",
+                                    text = stringResource(R.string.w10v_queue_count_fmt, queuedItems.size),
                                     color = if (isSelected) Color.White else Color.White.copy(alpha = 0.7f),
                                     fontSize = 13.sp,
                                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
@@ -406,7 +408,7 @@ internal fun FullscreenSwipeUpRelatedDrawer(
                     }
                     if (selectedTab == FullscreenDrawerTab.QUEUE && queuedItems.size > 1) {
                         AppText(
-                            text = "清空待播",
+                            text = stringResource(R.string.w10v_clear_queue),
                             color = Color.White.copy(alpha = 0.78f),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
@@ -420,7 +422,7 @@ internal fun FullscreenSwipeUpRelatedDrawer(
                         )
                     } else {
                         AppText(
-                            text = "下滑收起",
+                            text = stringResource(R.string.w10v_swipe_down_hide),
                             color = Color.White.copy(alpha = 0.65f),
                             fontSize = 11.sp,
                         )
@@ -460,7 +462,7 @@ internal fun FullscreenSwipeUpRelatedDrawer(
                                             }
                                         )
                                 ) {
-                                    AsyncImage(
+                                    PageAwareAsyncImage(
                                         model = FormatUtils.fixImageUrl(item.cover),
                                         contentDescription = item.title,
                                         contentScale = ContentScale.Crop,
@@ -476,7 +478,7 @@ internal fun FullscreenSwipeUpRelatedDrawer(
                                                 .padding(horizontal = 5.dp, vertical = 2.dp)
                                         ) {
                                             AppText(
-                                                text = "播放中",
+                                                text = stringResource(R.string.w10v_playing_short),
                                                 color = MaterialTheme.colorScheme.onPrimary,
                                                 fontSize = 9.sp,
                                                 fontWeight = FontWeight.SemiBold,
@@ -569,11 +571,17 @@ internal fun FullscreenSwipeUpRelatedDrawer(
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(Color.White.copy(alpha = 0.08f))
                                 ) {
-                                    AsyncImage(
+                                    PageAwareAsyncImage(
                                         model = FormatUtils.fixImageUrl(video.pic),
                                         contentDescription = video.title,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize(),
+                                    )
+                                    com.android.purebilibili.core.ui.components.VideoStatusBadges(
+                                        labels = video.statusLabels,
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(4.dp),
                                     )
                                     if (video.duration > 0) {
                                         Box(
@@ -687,12 +695,20 @@ internal fun EndScreenUpNextCountdownCard(
                                 .clip(thumbShape)
                                 .background(Color.White.copy(alpha = 0.08f))
                         ) {
-                            AsyncImage(
+                            PageAwareAsyncImage(
                                 model = FormatUtils.fixImageUrl(nextVideo.pic),
                                 contentDescription = nextVideo.title,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize(),
                             )
+                            if (!compact) {
+                                com.android.purebilibili.core.ui.components.VideoStatusBadges(
+                                    labels = nextVideo.statusLabels,
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(2.dp),
+                                )
+                            }
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             AppText(
@@ -729,7 +745,7 @@ internal fun EndScreenUpNextCountdownCard(
                             contentAlignment = Alignment.Center,
                         ) {
                             AppText(
-                                text = "取消",
+                                text = stringResource(R.string.w10v_cancel),
                                 color = Color.White.copy(alpha = 0.9f),
                                 fontSize = buttonFontSize,
                                 fontWeight = FontWeight.Medium,
@@ -745,7 +761,7 @@ internal fun EndScreenUpNextCountdownCard(
                             contentAlignment = Alignment.Center,
                         ) {
                             AppText(
-                                text = "立即播放",
+                                text = stringResource(R.string.w10v_play_now),
                                 color = MaterialTheme.colorScheme.onPrimary,
                                 fontSize = buttonFontSize,
                                 fontWeight = FontWeight.SemiBold,

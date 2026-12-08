@@ -64,7 +64,7 @@ fun SearchTopBar(
     onSearch: (String) -> Unit,
     onClearQuery: () -> Unit,
     onFocusChanged: (Boolean) -> Unit = {},
-    placeholder: String = resolveSearchDefaultPlaceholder(),
+    placeholder: String = androidx.compose.ui.res.stringResource(com.android.purebilibili.R.string.w8h_search_placeholder_default),
     suggestedKeyword: String = "",
     focusRequester: androidx.compose.ui.focus.FocusRequester = remember { androidx.compose.ui.focus.FocusRequester() },
     autoFocusEnabled: Boolean = true,
@@ -354,7 +354,9 @@ private fun SearchTopBarInputField(
     val contentColor = AppSurfaceTokens.onSurface()
     val placeholderColor = AppSurfaceTokens.onSurfaceVariantSummary()
     val focusBorderColor = AppSurfaceTokens.primary()
-    val nativeMiuix = com.android.purebilibili.core.ui.isMiuixNonGlassEnabled()
+    val nativeMiuix = com.android.purebilibili.core.theme.LocalAppUiStyle.current ==
+        com.android.purebilibili.core.theme.AppUiStyle.MIUIX
+    val isGlassInput = containerColor.alpha <= 0.001f
     val textStyle = searchInputTextStyle().copy(
         color = contentColor,
         // Explicit line height avoids type-scale clipping in single-line fields.
@@ -369,11 +371,10 @@ private fun SearchTopBarInputField(
             modifier = modifier
                 .focusRequester(focusRequester)
                 .handwritingHandler()
+                .clip(fieldShape)
                 .then(
-                    if (containerColor.alpha > 0.001f) {
-                        Modifier
-                            .clip(fieldShape)
-                            .background(containerColor, fieldShape)
+                    if (!isGlassInput) {
+                        Modifier.background(containerColor, fieldShape)
                     } else {
                         Modifier
                     }
@@ -381,8 +382,8 @@ private fun SearchTopBarInputField(
                 .then(
                     if (isFocused) {
                         Modifier.border(
-                            width = 1.5.dp,
-                            color = focusBorderColor,
+                            width = if (isGlassInput) 1.dp else 1.5.dp,
+                            color = if (isGlassInput) focusBorderColor.copy(alpha = 0.45f) else focusBorderColor,
                             shape = fieldShape
                         )
                     } else {

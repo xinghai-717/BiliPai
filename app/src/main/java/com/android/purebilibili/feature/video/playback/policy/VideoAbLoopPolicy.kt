@@ -1,6 +1,4 @@
 package com.android.purebilibili.feature.video.playback.policy
-
-import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -16,6 +14,8 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.Player
 import com.android.purebilibili.core.util.FormatUtils
 import kotlinx.coroutines.delay
+import com.android.purebilibili.R
+import com.android.purebilibili.core.ui.AppStatusPillBus
 
 private const val MIN_AB_LOOP_SPAN_MS = 500L
 
@@ -122,32 +122,30 @@ fun rememberPlayerAbLoopController(
             val pos = readPosition()
             val next = setAbLoopPointA(abLoopState, pos, readDuration())
             abLoopState = next
-            Toast.makeText(
+            AppStatusPillBus.showOrToast(
                 context,
-                "已设 A 点 ${formatAbLoopTime(next.pointAMs ?: pos)}",
-                Toast.LENGTH_SHORT,
-            ).show()
+                context.getString(R.string.w10b_ab_point_a_set_fmt, formatAbLoopTime(next.pointAMs ?: pos))
+            )
         },
         setPointB = {
             val pos = readPosition()
             val next = setAbLoopPointB(abLoopState, pos, readDuration())
             if (next == abLoopState) {
-                Toast.makeText(context, "A-B 区间需大于 0.5 秒", Toast.LENGTH_SHORT).show()
+                AppStatusPillBus.showOrToast(context, context.getString(R.string.w10b_ab_span_too_short))
             } else {
                 abLoopState = next
                 val start = next.pointAMs ?: 0L
                 latestOnSeekTo?.invoke(start) ?: player?.seekTo(start)
                 latestOnSeekedToA(start)
-                Toast.makeText(
+                AppStatusPillBus.showOrToast(
                     context,
-                    "A-B 循环已开启 ${formatAbLoopSummary(next)}",
-                    Toast.LENGTH_SHORT,
-                ).show()
+                    context.getString(R.string.w10b_ab_loop_enabled_fmt, formatAbLoopSummary(next))
+                )
             }
         },
         clear = {
             abLoopState = VideoAbLoopState()
-            Toast.makeText(context, "已关闭 A-B 循环", Toast.LENGTH_SHORT).show()
+            AppStatusPillBus.showOrToast(context, context.getString(R.string.w10b_ab_loop_disabled))
         },
     )
 }
@@ -183,9 +181,9 @@ fun formatAbLoopSummary(state: VideoAbLoopState): String {
     val b = state.pointBMs
     return when {
         a != null && b != null -> "${formatAbLoopTime(a)} - ${formatAbLoopTime(b)}"
-        a != null -> "已设 A ${formatAbLoopTime(a)}"
-        b != null -> "已设 B ${formatAbLoopTime(b)}"
-        else -> "未开启"
+        a != null -> com.android.purebilibili.core.network.NetworkModule.appContext?.getString(R.string.w10b_ab_point_a_short_fmt, formatAbLoopTime(a)) ?: "已设 A ${formatAbLoopTime(a)}"
+        b != null -> com.android.purebilibili.core.network.NetworkModule.appContext?.getString(R.string.w10b_ab_point_b_short_fmt, formatAbLoopTime(b)) ?: "已设 B ${formatAbLoopTime(b)}"
+        else -> com.android.purebilibili.core.network.NetworkModule.appContext?.getString(R.string.w10b_not_enabled) ?: "未开启"
     }
 }
 

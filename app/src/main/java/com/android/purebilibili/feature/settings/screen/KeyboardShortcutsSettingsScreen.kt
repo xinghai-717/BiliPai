@@ -49,6 +49,7 @@ import com.android.purebilibili.core.ui.components.AppTextButton
 import com.android.purebilibili.core.ui.resolveBottomSafeAreaPadding
 import com.android.purebilibili.feature.settings.ui.SettingsPageScaffold
 import kotlinx.coroutines.launch
+import com.android.purebilibili.core.ui.AppStatusPillBus
 
 private data class ShortcutDisplayRow(
     val title: String,
@@ -62,18 +63,18 @@ private fun resolveSlotTitle(slot: CustomShortcutSlot): String = when (slot) {
     CustomShortcutSlot.AppOpenSearch -> stringResource(R.string.keyboard_shortcut_open_search)
     CustomShortcutSlot.AppOpenSettings -> stringResource(R.string.keyboard_shortcut_open_settings)
     CustomShortcutSlot.PlayerPlayPause -> stringResource(R.string.keyboard_shortcut_player_play_pause)
-    CustomShortcutSlot.PlayerTheaterMode -> "影院模式切换"
+    CustomShortcutSlot.PlayerTheaterMode -> stringResource(R.string.keyboard_shortcut_player_theater)
     CustomShortcutSlot.PlayerFullscreen -> stringResource(R.string.keyboard_shortcut_player_fullscreen)
     CustomShortcutSlot.PlayerMute -> stringResource(R.string.keyboard_shortcut_player_mute)
     CustomShortcutSlot.PlayerDanmaku -> stringResource(R.string.keyboard_shortcut_player_danmaku)
-    CustomShortcutSlot.PlayerLike -> "点赞"
-    CustomShortcutSlot.PlayerCoin -> "投币"
-    CustomShortcutSlot.PlayerFavorite -> "收藏"
-    CustomShortcutSlot.PlayerTriple -> "一键三连"
+    CustomShortcutSlot.PlayerLike -> stringResource(R.string.keyboard_shortcut_player_like)
+    CustomShortcutSlot.PlayerCoin -> stringResource(R.string.keyboard_shortcut_player_coin)
+    CustomShortcutSlot.PlayerFavorite -> stringResource(R.string.keyboard_shortcut_player_favorite)
+    CustomShortcutSlot.PlayerTriple -> stringResource(R.string.keyboard_shortcut_player_triple)
     CustomShortcutSlot.PlayerScreenshot -> stringResource(R.string.keyboard_shortcut_player_screenshot)
     CustomShortcutSlot.PlayerLock -> stringResource(R.string.keyboard_shortcut_player_lock)
-    CustomShortcutSlot.PlayerPreviousPart -> "上一个分 P"
-    CustomShortcutSlot.PlayerNextPart -> "下一个分 P"
+    CustomShortcutSlot.PlayerPreviousPart -> stringResource(R.string.keyboard_shortcut_player_prev_part)
+    CustomShortcutSlot.PlayerNextPart -> stringResource(R.string.keyboard_shortcut_player_next_part)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -167,7 +168,7 @@ fun KeyboardShortcutsSettingsScreen(
                 item {
                     Box(modifier = Modifier.entrance()) {
                         AppText(
-                            text = "点击可自定义的条目后按下物理按键即可重新绑定",
+                            text = stringResource(R.string.keyboard_shortcuts_rebind_hint),
                             style = MaterialTheme.typography.bodySmall,
                             color = AppContentColors.secondaryText(),
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -222,16 +223,18 @@ fun KeyboardShortcutsSettingsScreen(
                                 val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
                                     as android.content.ClipboardManager
                                 clipboard.setPrimaryClip(
-                                    android.content.ClipData.newPlainText("BiliPai 快捷键配置", exported)
+                                    android.content.ClipData.newPlainText(
+                                        context.getString(R.string.keyboard_shortcuts_export_label),
+                                        exported,
+                                    )
                                 )
-                                android.widget.Toast.makeText(
+                                AppStatusPillBus.showOrToast(
                                     context,
-                                    "已复制快捷键配置到剪贴板",
-                                    android.widget.Toast.LENGTH_SHORT,
-                                ).show()
+                                    context.getString(R.string.keyboard_shortcuts_exported_toast)
+                                )
                             },
                         ) {
-                            AppText("导出键位")
+                            AppText(stringResource(R.string.keyboard_shortcuts_export_button))
                         }
                         AppOutlinedButton(
                             onClick = {
@@ -244,22 +247,20 @@ fun KeyboardShortcutsSettingsScreen(
                                     ?.toString()
                                 val imported = importCustomShortcutConfigText(raw)
                                 if (imported == null) {
-                                    android.widget.Toast.makeText(
+                                    AppStatusPillBus.showOrToast(
                                         context,
-                                        "剪贴板中未找到有效的快捷键配置",
-                                        android.widget.Toast.LENGTH_SHORT,
-                                    ).show()
+                                        context.getString(R.string.keyboard_shortcuts_import_invalid_toast)
+                                    )
                                 } else {
                                     scope.launch { KeyboardShortcutStore.replaceAll(context, imported) }
-                                    android.widget.Toast.makeText(
+                                    AppStatusPillBus.showOrToast(
                                         context,
-                                        "已导入快捷键配置",
-                                        android.widget.Toast.LENGTH_SHORT,
-                                    ).show()
+                                        context.getString(R.string.keyboard_shortcuts_imported_toast)
+                                    )
                                 }
                             },
                         ) {
-                            AppText("导入键位")
+                            AppText(stringResource(R.string.keyboard_shortcuts_import_button))
                         }
                         if (!overrides.isEmpty) {
                             AppOutlinedButton(
@@ -267,7 +268,7 @@ fun KeyboardShortcutsSettingsScreen(
                                     scope.launch { KeyboardShortcutStore.resetAll(context) }
                                 },
                             ) {
-                                AppText("恢复默认")
+                                AppText(stringResource(R.string.common_reset_default))
                             }
                         }
                     }
@@ -349,7 +350,11 @@ private fun ShortcutRow(
         )
         Spacer(modifier = Modifier.width(AppSpacingTokens.Medium))
         AppText(
-            text = if (isCustomized) "$keysLabel · 自定义" else keysLabel,
+            text = if (isCustomized) {
+                stringResource(R.string.keyboard_shortcut_customized_value, keysLabel)
+            } else {
+                keysLabel
+            },
             style = MaterialTheme.typography.bodyMedium,
             color = if (isCustomized) {
                 AppContentColors.accent()
@@ -388,18 +393,20 @@ private fun ShortcutKeyCaptureDialog(
 
     AppAlertDialog(
         onDismissRequest = onDismiss,
-        title = { AppText("自定义「$slotTitle」") },
+        title = { AppText(stringResource(R.string.keyboard_shortcut_dialog_title, slotTitle)) },
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 AppText(
-                    text = if (slot.scope == ShortcutScope.App) {
-                        "请按下新的 Ctrl 组合键（如 Ctrl+G）"
-                    } else {
-                        "请按下新的单键或 Shift 组合键（如 P 或 Shift+P）"
-                    },
+                    text = stringResource(
+                        if (slot.scope == ShortcutScope.App) {
+                            R.string.keyboard_shortcut_prompt_app
+                        } else {
+                            R.string.keyboard_shortcut_prompt_player
+                        }
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = AppContentColors.secondaryText(),
                 )
@@ -446,7 +453,10 @@ private fun ShortcutKeyCaptureDialog(
                 ) {
                     AppText(
                         text = capturedBinding?.let(::formatCustomKeyBinding)
-                            ?: "当前：${formatCustomKeyBinding(currentBinding)}（等待按键…）",
+                            ?: stringResource(
+                                R.string.keyboard_shortcut_current_waiting,
+                                formatCustomKeyBinding(currentBinding),
+                            ),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = AppContentColors.primaryText(),
@@ -461,7 +471,7 @@ private fun ShortcutKeyCaptureDialog(
                     )
                 } else if (conflictTitle != null) {
                     AppText(
-                        text = "该按键已分配给「$conflictTitle」，保存后将自动互换键位",
+                        text = stringResource(R.string.keyboard_shortcut_conflict_hint, conflictTitle),
                         style = MaterialTheme.typography.bodySmall,
                         color = AppContentColors.accent(),
                     )
@@ -473,18 +483,18 @@ private fun ShortcutKeyCaptureDialog(
                 enabled = capturedBinding != null && validationError == null,
                 onClick = { capturedBinding?.let(onSave) },
             ) {
-                AppText("保存")
+                AppText(stringResource(R.string.common_save))
             }
         },
         dismissButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (overrides.isCustomized(slot)) {
                     AppTextButton(onClick = onResetSlot) {
-                        AppText("恢复默认")
+                        AppText(stringResource(R.string.common_reset_default))
                     }
                 }
                 AppTextButton(onClick = onDismiss) {
-                    AppText("取消")
+                    AppText(stringResource(R.string.common_cancel))
                 }
             }
         },

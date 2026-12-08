@@ -1,5 +1,6 @@
 package com.android.purebilibili.feature.settings
 
+import com.android.purebilibili.core.ui.components.PageAwareAsyncImage
 import com.android.purebilibili.app.rememberStatusBarLazyGridState
 
 import com.android.purebilibili.core.ui.AppContentColors
@@ -11,8 +12,6 @@ import com.android.purebilibili.core.ui.components.AppText
 import com.android.purebilibili.core.ui.components.AppSegmentOption
 
 import android.content.res.Configuration
-import android.widget.Toast
-
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Spring
@@ -51,7 +50,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import coil3.compose.AsyncImage
 import com.android.purebilibili.R
 import com.android.purebilibili.core.store.AppIconAppearance
 import com.android.purebilibili.core.store.SettingsManager
@@ -60,6 +58,7 @@ import com.android.purebilibili.feature.settings.ui.SettingsPageScaffold
 import com.android.purebilibili.feature.settings.ui.settingsScrollContentPadding
 import com.android.purebilibili.core.ui.resolveBottomSafeAreaPadding
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.android.purebilibili.core.ui.AppStatusPillBus
 
 /**
  *  应用图标设置二级页面
@@ -360,7 +359,7 @@ fun IconSettingsContent(
                             .clip(AppShapes.container(ContainerLevel.Dialog))
                             .clickable {
                                 if (!isSelected) {
-                                    Toast.makeText(context, context.getString(R.string.icon_settings_switching), Toast.LENGTH_SHORT).show()
+                                    AppStatusPillBus.showOrToast(context, context.getString(R.string.icon_settings_switching))
                                     if (activeEditingDark) {
                                         viewModel.setAppIconDark(option.key)
                                     } else {
@@ -377,7 +376,7 @@ fun IconSettingsContent(
                             // 图标主体
                             // iOS App Icon 形状: 连续曲率圆角 (Squircle)
                             val iconShape = AppShapes.container(ContainerLevel.Dialog)
-                            AsyncImage(
+                            PageAwareAsyncImage(
                                 model = resolveIconOptionPreviewRes(option.key, previewAppearance, themeIconIndex),
                                 contentDescription = optionAccessibilityLabel,
                                 modifier = Modifier
@@ -474,7 +473,7 @@ private fun SingleIconLivePreviewCard(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Crossfade(targetState = iconRes, label = "singleIconLivePreview") { res ->
-            AsyncImage(
+            PageAwareAsyncImage(
                 model = res,
                 contentDescription = iconName,
                 modifier = Modifier
@@ -568,7 +567,7 @@ private fun IconModeLivePreviewCard(
             }
         }
         Crossfade(targetState = iconRes, label = "modeIconLivePreview") { res ->
-            AsyncImage(
+            PageAwareAsyncImage(
                 model = res,
                 contentDescription = "$modeLabel - $iconName",
                 modifier = Modifier

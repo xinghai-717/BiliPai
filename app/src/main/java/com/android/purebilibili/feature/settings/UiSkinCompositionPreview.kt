@@ -1,5 +1,6 @@
 package com.android.purebilibili.feature.settings
 
+import com.android.purebilibili.core.ui.components.PageAwareAsyncImage
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -37,7 +38,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
 import com.android.purebilibili.core.plugin.skin.InstalledUiSkinPackage
 import com.android.purebilibili.core.plugin.skin.UiSkinManifest
 import com.android.purebilibili.core.plugin.skin.UiSkinState
@@ -55,11 +55,16 @@ import com.android.purebilibili.feature.home.components.IllustratedSkinBottomBar
 import com.android.purebilibili.feature.home.components.resolveBottomBarUiSkinDecoration
 import com.android.purebilibili.feature.home.components.usesIllustratedNavigation
 import java.io.File
+import com.android.purebilibili.R
+import com.android.purebilibili.core.util.localizedString
+import androidx.compose.ui.res.stringResource
 
-private enum class SkinPreviewScene(val label: String) {
-    FLOATING_GLASS("悬浮玻璃"),
-    PROGRESSIVE_BLUR("渐进顶栏"),
-    DOCKED_PLAIN("沉底原画"),
+private enum class SkinPreviewScene(private val defaultLabel: String, val labelRes: Int) {
+    FLOATING_GLASS("悬浮玻璃", R.string.w16b_skin_scene_glass),
+    PROGRESSIVE_BLUR("渐进顶栏", R.string.w16b_skin_scene_prog),
+    DOCKED_PLAIN("沉底原画", R.string.w16b_skin_scene_dock);
+
+    val label: String get() = localizedString(labelRes, defaultLabel)
 }
 
 data class UiSkinCompositionPreviewData(
@@ -289,16 +294,16 @@ private fun PreviewExtendedSurfaces(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                AsyncImage(
+                PageAwareAsyncImage(
                     model = File(profilePath),
-                    contentDescription = "个人页背景",
+                    contentDescription = localizedString(R.string.w16a_skin_slot_prof_bg, "个人页背景"),
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .size(width = 64.dp, height = 40.dp)
                         .clip(AppShapes.container(ContainerLevel.Chip)),
                 )
                 AppText(
-                    text = "空间/个人页背景",
+                    text = localizedString(R.string.w16b_skin_prev_bg, "空间/个人页背景"),
                     style = MaterialTheme.typography.labelSmall,
                     color = AppContentColors.secondaryText(),
                 )
@@ -312,9 +317,9 @@ private fun PreviewExtendedSurfaces(
                     .background(layers.topAtmosphereTint.copy(alpha = 0.28f)),
             ) {
                 layers.sideBackgroundImagePath?.let { path ->
-                    AsyncImage(
+                    PageAwareAsyncImage(
                         model = File(path),
-                        contentDescription = "侧栏背景",
+                        contentDescription = localizedString(R.string.w16a_skin_slot_rail_bg, "侧栏背景"),
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -323,9 +328,9 @@ private fun PreviewExtendedSurfaces(
         }
         Spacer(modifier = Modifier.weight(1f))
         layers.publishIconImagePath?.let { path ->
-            AsyncImage(
+            PageAwareAsyncImage(
                 model = File(path),
-                contentDescription = "中位发布图标",
+                contentDescription = localizedString(R.string.w16b_skin_prev_pub_btn, "中位发布图标"),
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.size(34.dp),
             )
@@ -352,7 +357,7 @@ private fun PreviewTopAtmosphere(
     Box(modifier = modifier) {
         val atmospherePath = layers.topAtmosphereImagePath ?: layers.topTabBackgroundImagePath
         if (!atmospherePath.isNullOrBlank()) {
-            AsyncImage(
+            PageAwareAsyncImage(
                 model = File(atmospherePath),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
@@ -440,7 +445,7 @@ private fun PreviewTopAtmosphere(
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     AppText(
-                        text = "🔍 搜索感兴趣的内容",
+                        text = localizedString(R.string.w16b_skin_prev_srch_hint, "🔍 搜索感兴趣的内容"),
                         fontSize = 10.sp,
                         color = pillFg.copy(alpha = 0.72f),
                     )
@@ -467,7 +472,7 @@ private fun PreviewTopAtmosphere(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val tabTextColor = if (feathered) pillFg else layers.topForegroundTint
-                    listOf("直播", "推荐", "关注", "追番", "分区").forEachIndexed { idx, tab ->
+                    listOf(stringResource(R.string.w11_live), stringResource(R.string.bottom_nav_home), stringResource(R.string.w14_follow), stringResource(R.string.w13_follow_anime), stringResource(R.string.w10v_part_title)).forEachIndexed { idx, tab ->
                         AppText(
                             text = tab,
                             fontSize = 10.5.sp,
@@ -492,10 +497,10 @@ private fun PreviewFloatingOrDockedBar(
     darkMode: Boolean,
 ) {
     val previewTabs = listOf(
-        BottomNavItem.HOME to "推荐",
-        BottomNavItem.DYNAMIC to "动态",
-        BottomNavItem.LISTEN_VIDEO to "频道",
-        BottomNavItem.PROFILE to "我的",
+        BottomNavItem.HOME to localizedString(R.string.bottom_nav_home, "推荐"),
+        BottomNavItem.DYNAMIC to localizedString(R.string.w15_dynamic, "动态"),
+        BottomNavItem.LISTEN_VIDEO to localizedString(R.string.settings_channel_label, "频道"),
+        BottomNavItem.PROFILE to localizedString(R.string.w9v_mine, "我的"),
     )
     val visibleItems = remember { previewTabs.map { it.first } }
 
@@ -535,7 +540,7 @@ private fun PreviewFloatingOrDockedBar(
                     verticalArrangement = Arrangement.Center,
                 ) {
                     if (!iconPath.isNullOrBlank()) {
-                        AsyncImage(
+                        PageAwareAsyncImage(
                             model = File(iconPath),
                             contentDescription = label,
                             contentScale = ContentScale.Fit,

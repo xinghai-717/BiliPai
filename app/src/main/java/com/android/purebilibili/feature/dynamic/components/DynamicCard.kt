@@ -139,6 +139,9 @@ import com.android.purebilibili.feature.dynamic.DynamicDeleteAction
 import com.android.purebilibili.feature.dynamic.resolveDynamicDeleteAction
 import com.android.purebilibili.feature.web.PublicWebLinkText
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.res.stringResource
+import com.android.purebilibili.R
+import com.android.purebilibili.core.ui.AppStatusPillBus
 
 internal fun shareDynamicLink(context: android.content.Context, item: DynamicItem) {
     val dynamicUrl = "https://t.bilibili.com/${item.id_str}"
@@ -148,7 +151,7 @@ internal fun shareDynamicLink(context: android.content.Context, item: DynamicIte
         type = "text/plain"
         putExtra(android.content.Intent.EXTRA_TEXT, shareText)
     }
-    context.startActivity(android.content.Intent.createChooser(shareIntent, "分享动态"))
+    context.startActivity(android.content.Intent.createChooser(shareIntent, context.getString(R.string.w11_share_dynamic)))
 }
 
 @Immutable
@@ -281,12 +284,12 @@ fun DynamicCardV2(
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     val dynamicPreviewTextVisible = LocalDynamicImagePreviewTextVisible.current
-    val authorTimeText = remember(author?.pub_time, author?.pub_ts) {
+    val authorTimeText = remember(context, author?.pub_time, author?.pub_ts) {
         author?.let {
             resolveDynamicAuthorTimeText(
                 pubTime = it.pub_time,
                 pubTs = it.pub_ts
-            )
+            ) { ts, now -> com.android.purebilibili.core.util.LocalizedFormatUtils.formatPublishTime(context, ts, now) }
         }.orEmpty()
     }
     val opus = content?.major?.opus
@@ -358,7 +361,7 @@ fun DynamicCardV2(
             is DynamicOpusLinkCardAction.OpenArticle -> onArticleClick?.invoke(action.articleId, action.title)
             is DynamicOpusLinkCardAction.OpenLive -> onLiveClick(
                 action.roomId,
-                linkCard.title.ifBlank { "直播间" },
+                linkCard.title.ifBlank { context.getString(R.string.w11_live_room) },
                 author?.name.orEmpty()
             )
             is DynamicOpusLinkCardAction.OpenUser -> onUserClick(action.mid)
@@ -434,11 +437,10 @@ fun DynamicCardV2(
             if (completed.failures.isNotEmpty()) {
                 pendingDownloadReport = completed
             } else {
-                android.widget.Toast.makeText(
+                AppStatusPillBus.showOrToast(
                     context,
                     summarizeBatchDownloadQueueResult(completed.result),
-                    android.widget.Toast.LENGTH_SHORT,
-                ).show()
+                )
             }
         },
     )
@@ -476,18 +478,18 @@ fun DynamicCardV2(
     pendingBlockAuthor?.let { action ->
         AppAlertDialog(
             onDismissRequest = { pendingBlockAuthor = null },
-            title = { AppText("屏蔽 UP 主") },
-            text = { AppText("屏蔽后将不再推荐 ${action.authorName} 的内容，并同步到哔哩哔哩黑名单。") },
+            title = { AppText(stringResource(R.string.w11_block_up_title)) },
+            text = { AppText(stringResource(R.string.w11_block_up_confirm_fmt, action.authorName)) },
             confirmButton = {
                 AppDialogAction(
                     onClick = {
                         pendingBlockAuthor = null
                         onManageAction(action)
                     },
-                ) { AppText("屏蔽", color = AppContentColors.error()) }
+                ) { AppText(stringResource(R.string.w11_block), color = AppContentColors.error()) }
             },
             dismissButton = {
-                AppDialogAction(onClick = { pendingBlockAuthor = null }) { AppText("取消") }
+                AppDialogAction(onClick = { pendingBlockAuthor = null }) { AppText(stringResource(R.string.w11_cancel)) }
             },
         )
     }
@@ -500,7 +502,7 @@ fun DynamicCardV2(
         val replyEnabled = reply?.status == 1
         AppAlertDialog(
             onDismissRequest = { showReplyInteractionDialog = null },
-            title = { AppText("评论互动设置") },
+            title = { AppText(stringResource(R.string.w11_comment_interaction_settings)) },
             text = {
                 Column {
                     Row(
@@ -528,7 +530,7 @@ fun DynamicCardV2(
                         )
                         Spacer(modifier = Modifier.width(AppSpacingTokens.Small))
                         AppText(
-                            if (selectionEnabled) "停止评论精选" else "开启评论精选",
+                            stringResource(if (selectionEnabled) R.string.w11_stop_selected_comments else R.string.w11_enable_selected_comments),
                             color = if (selection?.can_modify == true) {
                                 AppContentColors.primaryText()
                             } else {
@@ -561,7 +563,7 @@ fun DynamicCardV2(
                         )
                         Spacer(modifier = Modifier.width(AppSpacingTokens.Small))
                         AppText(
-                            if (replyEnabled) "关闭评论" else "恢复评论",
+                            stringResource(if (replyEnabled) R.string.w11_disable_comments else R.string.w11_restore_comments),
                             color = if (reply?.can_modify == true) {
                                 AppContentColors.primaryText()
                             } else {
@@ -574,7 +576,7 @@ fun DynamicCardV2(
             confirmButton = {},
             dismissButton = {
                 AppDialogAction(onClick = { showReplyInteractionDialog = null }) {
-                    AppText("取消")
+                    AppText(stringResource(R.string.w11_cancel))
                 }
             }
         )
@@ -592,6 +594,12 @@ fun DynamicCardV2(
                 AppShapes.container(ContainerLevel.Card),
             )
     } else Modifier
+    val hasOuterWallpaperCard = wallpaperSurface != Modifier
+    val outerCardCornerDp = AppShapes.containerCornerDp(ContainerLevel.Card)
+    androidx.compose.runtime.CompositionLocalProvider(
+        com.android.purebilibili.core.ui.LocalContainerOuterCornerDp provides
+            if (hasOuterWallpaperCard) outerCardCornerDp else com.android.purebilibili.core.ui.LocalContainerOuterCornerDp.current,
+    ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -608,8 +616,8 @@ fun DynamicCardV2(
                             },
                             previewTitleProvider = {
                                 visibleDynamicDesc?.text?.takeIf { it.isNotBlank() }
-                                    ?: author?.name?.takeIf { it.isNotBlank() }?.let { "${it}的动态" }
-                                    ?: "动态 ${item.id_str}"
+                                    ?: author?.name?.takeIf { it.isNotBlank() }?.let { context.getString(R.string.w11_user_dynamic_title_fmt, it) }
+                                    ?: context.getString(R.string.w11_dynamic_id_title_fmt, item.id_str)
                             },
                         )
                 } else {
@@ -674,6 +682,7 @@ fun DynamicCardV2(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     // 头像
+                    val authorProfileCd = stringResource(R.string.w11_view_profile_cd_fmt, author.name)
                     DynamicAuthorFace(
                         faceUrl = author.face,
                         officialType = author.official_verify?.type,
@@ -681,7 +690,7 @@ fun DynamicCardV2(
                         faceSize = AppSpacingTokens.DoubleExtraLarge + AppSpacingTokens.Small,
                         modifier = Modifier
                             .size(AppChromeSizeTokens.MinimumTouchTarget)
-                            .semantics { contentDescription = "查看${author.name}的个人主页" }
+                            .semantics { contentDescription = authorProfileCd }
                             .appActionClickable(enabled = authorClickMid != null || (ugcSeason != null && ugcSeason.id > 0L && onCollectionClick != null)) {
                                 (authorControl?.onClick ?: onAuthorHeaderClick)()
                             },
@@ -768,44 +777,41 @@ fun DynamicCardV2(
                         buildList {
                             add(
                                 AppWindowAction(
-                                    label = "复制链接",
+                                    label = stringResource(R.string.w11_copy_link),
                                     icon = linkIcon,
                                     onClick = {
                                         val dynamicUrl = "https://t.bilibili.com/${item.id_str}"
                                         val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
                                             as android.content.ClipboardManager
                                         clipboard.setPrimaryClip(
-                                            android.content.ClipData.newPlainText("动态链接", dynamicUrl)
+                                            android.content.ClipData.newPlainText(context.getString(R.string.w11_dynamic_link_label), dynamicUrl)
                                         )
-                                        android.widget.Toast.makeText(
+                                        AppStatusPillBus.showOrToast(
                                             context,
-                                            "已复制链接",
-                                            android.widget.Toast.LENGTH_SHORT
-                                        ).show()
+                                            context.getString(R.string.w11_link_copied))
                                     },
                                 )
                             )
                             if (copyFullText != null) {
                                 add(
                                     AppWindowAction(
-                                        label = "复制全文",
+                                        label = stringResource(R.string.w11_copy_full_text),
                                         icon = Icons.Outlined.ContentCopy,
-                                        onClick = { copyFullText(fullText, "动态全文") },
+                                        onClick = { copyFullText(fullText, context.getString(R.string.w11_dynamic_full_text_label)) },
                                     )
                                 )
                             }
                             if (offerTranslation) {
                                 add(
                                     AppWindowAction(
-                                        label = "翻译正文",
+                                        label = stringResource(R.string.w11_translate_text),
                                         icon = Icons.Outlined.Translate,
                                         onClick = {
                                             if (!launchSystemTextTranslation(context, fullText)) {
-                                                android.widget.Toast.makeText(
+                                                AppStatusPillBus.showOrToast(
                                                     context,
-                                                    "未找到系统翻译应用",
-                                                    android.widget.Toast.LENGTH_SHORT,
-                                                ).show()
+                                                    context.getString(R.string.w11_no_translator_app)
+                                                )
                                             }
                                         },
                                     )
@@ -813,7 +819,7 @@ fun DynamicCardV2(
                             }
                             add(
                                 AppWindowAction(
-                                    label = "分享动态",
+                                    label = stringResource(R.string.w11_share_dynamic),
                                     icon = shareIcon,
                                     onClick = { shareDynamicLink(context, item) },
                                 )
@@ -821,13 +827,13 @@ fun DynamicCardV2(
                             if (watchLaterAid != null && onWatchLaterClick != null) {
                                 add(
                                     AppWindowAction(
-                                        label = "稍后再看",
+                                        label = stringResource(R.string.w11_watch_later),
                                         icon = historyIcon,
                                         onClick = { onWatchLaterClick(watchLaterAid) },
                                     )
                                 )
                             }
-                            val dynamicVideoForDownload = remember(item, cardClickAction) {
+                            val dynamicVideoForDownload = remember(item, cardClickAction, context) {
                                 val openAction = cardClickAction as? DynamicCardPrimaryAction.OpenVideo
                                 val bvid = openAction?.bvid?.takeIf { it.startsWith("BV", ignoreCase = true) }
                                 if (bvid == null) {
@@ -837,14 +843,14 @@ fun DynamicCardV2(
                                     val title = major?.archive?.title?.takeIf(String::isNotBlank)
                                         ?: major?.ugc_season?.title?.takeIf(String::isNotBlank)
                                         ?: major?.ugc_season?.archive?.title?.takeIf(String::isNotBlank)
-                                        ?: "动态视频"
+                                        ?: context.getString(R.string.w11_dynamic_video_fallback)
                                     FeedDownloadVideo(bvid = bvid, title = title)
                                 }
                             }
                             if (dynamicVideoForDownload != null) {
                                 add(
                                     AppWindowAction(
-                                        label = "缓存视频",
+                                        label = stringResource(R.string.w11_cache_video),
                                         icon = downloadIcon,
                                         onClick = { pendingDownloadVideos = listOf(dynamicVideoForDownload) },
                                     )
@@ -853,7 +859,7 @@ fun DynamicCardV2(
                             run {
                                 add(
                                     AppWindowAction(
-                                        label = "存图 / 分享图片",
+                                        label = stringResource(R.string.w11_save_share_images),
                                         icon = historyIcon,
                                         onClick = { shareImagePreview = true },
                                     )
@@ -864,7 +870,7 @@ fun DynamicCardV2(
                             if (onShareToMessageClick != null && canShareToMessage) {
                                 add(
                                     AppWindowAction(
-                                        label = "分享至消息",
+                                        label = stringResource(R.string.w11_share_to_message),
                                         icon = shareIcon,
                                         onClick = onShareToMessageClick,
                                     )
@@ -873,7 +879,7 @@ fun DynamicCardV2(
                             if (onCheckDynamicClick != null && menuCapabilities.isOwnDynamic) {
                                 add(
                                     AppWindowAction(
-                                        label = "检查动态",
+                                        label = stringResource(R.string.w11_check_dynamic),
                                         icon = warningIcon,
                                         onClick = onCheckDynamicClick,
                                     )
@@ -884,7 +890,7 @@ fun DynamicCardV2(
                             if (!menuCapabilities.isOwnDynamic) {
                                 add(
                                     AppWindowAction(
-                                        label = "不感兴趣",
+                                        label = stringResource(R.string.w11_not_interested),
                                         icon = visibilityOffIcon,
                                         onClick = {
                                             onManageAction(DynamicManageAction.NotInterested(item.id_str))
@@ -927,27 +933,23 @@ fun DynamicCardV2(
                             if (menuCapabilities.canManageComments) {
                                 add(
                                     AppWindowAction(
-                                        label = "评论互动设置",
+                                        label = stringResource(R.string.w11_comment_interaction_settings),
                                         icon = commentIcon,
                                         onClick = {
                                             val oid = resolveDynamicReplySubjectOid(item)
                                             if (oid == null || onLoadReplyInteractionStatus == null) {
-                                                android.widget.Toast.makeText(
+                                                AppStatusPillBus.showOrToast(
                                                     context,
-                                                    "该动态暂不支持互动设置",
-                                                    android.widget.Toast.LENGTH_SHORT
-                                                ).show()
+                                                    context.getString(R.string.w11_reply_settings_unsupported))
                                             } else {
                                                 onLoadReplyInteractionStatus(
                                                     oid,
                                                     resolveDynamicReplySubjectType(item)
                                                 ) { data ->
                                                     if (data == null) {
-                                                        android.widget.Toast.makeText(
+                                                        AppStatusPillBus.showOrToast(
                                                             context,
-                                                            "获取互动设置失败",
-                                                            android.widget.Toast.LENGTH_SHORT
-                                                        ).show()
+                                                            context.getString(R.string.w11_fetch_reply_settings_failed))
                                                     } else {
                                                         replyInteractionOid = oid
                                                         replyInteractionType = resolveDynamicReplySubjectType(item)
@@ -962,12 +964,12 @@ fun DynamicCardV2(
                             if (menuCapabilities.canBlockAuthor) {
                                 add(
                                     AppWindowAction(
-                                        label = "屏蔽该 UP 主",
+                                        label = stringResource(R.string.w11_block_this_up),
                                         icon = visibilityOffIcon,
                                         onClick = {
                                             pendingBlockAuthor = DynamicManageAction.BlockAuthor(
                                                 authorMid = author?.mid ?: 0L,
-                                                authorName = author?.name.orEmpty().ifBlank { "该用户" },
+                                                authorName = author?.name.orEmpty().ifBlank { context.getString(R.string.w11_this_user) },
                                                 authorFace = author?.face.orEmpty(),
                                             )
                                         },
@@ -979,7 +981,7 @@ fun DynamicCardV2(
                             if (menuCapabilities.canEdit) {
                                 add(
                                     AppWindowAction(
-                                        label = "编辑动态",
+                                        label = stringResource(R.string.w11_edit_dynamic),
                                         onClick = {
                                             onManageAction(
                                                 DynamicManageAction.Edit(
@@ -1006,7 +1008,7 @@ fun DynamicCardV2(
                             if (menuCapabilities.canReport) {
                                 add(
                                     AppWindowAction(
-                                        label = "举报",
+                                        label = stringResource(R.string.w11_report),
                                         icon = warningIcon,
                                         iconTint = errorTint,
                                         onClick = {
@@ -1025,7 +1027,7 @@ fun DynamicCardV2(
                 ) {
                     AppIcon(
                         moreIcon,
-                        contentDescription = "更多",
+                        contentDescription = stringResource(R.string.w11_more),
                         tint = AppContentColors.secondaryText().copy(0.5f)
                     )
                 }
@@ -1136,7 +1138,7 @@ fun DynamicCardV2(
         // 失效/删除动态占位提示（对齐 PiliPlus 的 noneWidget 处理）
         val isNoneMajor = content?.major?.type == "MAJOR_TYPE_NONE" || item.type == "DYNAMIC_TYPE_NONE"
         if (isNoneMajor) {
-            val tips = content?.major?.none?.tips?.trim()?.takeIf { it.isNotEmpty() } ?: "该动态已失效或被删除"
+            val tips = content?.major?.none?.tips?.trim()?.takeIf { it.isNotEmpty() } ?: stringResource(R.string.w11_dynamic_invalid_or_deleted)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1221,7 +1223,7 @@ fun DynamicCardV2(
                         )
                         if (!isDetail && bodyTextOverflow && openDynamicDetail != null) {
                             AppText(
-                                text = "展开更多",
+                                text = stringResource(R.string.w11_expand_more),
                                 fontSize = MaterialTheme.typography.bodySmall.fontSize,
                                 color = AppContentColors.accent(),
                                 modifier = Modifier
@@ -1285,9 +1287,7 @@ fun DynamicCardV2(
                                     ).setPackage(context.packageName)
                                         .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                                     if (runCatching { context.startActivity(intent) }.isFailure) {
-                                        android.widget.Toast.makeText(
-                                            context, "无法打开评论区", android.widget.Toast.LENGTH_SHORT,
-                                        ).show()
+                                        AppStatusPillBus.showOrToast(context, context.getString(R.string.w11_cannot_open_comments))
                                     }
                                 }
                             }
@@ -1297,7 +1297,7 @@ fun DynamicCardV2(
                             Modifier
                                 .fillMaxWidth()
                                 .appActionClickable(
-                                    onClickLabel = "查看评论",
+                                    onClickLabel = stringResource(R.string.w11_view_comments),
                                     role = androidx.compose.ui.semantics.Role.Button,
                                     onClick = onPreviewClick,
                                 )
@@ -1352,7 +1352,7 @@ fun DynamicCardV2(
                 archive = pgc,
                 sourceIdentity = bangumiTarget?.let { "bangumi_${it.seasonId}" } ?: pgc.bvid,
                 publishTs = author?.pub_ts ?: 0L,
-                cornerBadgeText = "番剧",
+                cornerBadgeText = stringResource(R.string.w11_bangumi),
                 onClick = {
                     bangumiTarget?.let { onBangumiClick(it.seasonId, it.epId) }
                         ?: openDynamicDetail?.invoke(item.id_str)
@@ -1439,7 +1439,17 @@ fun DynamicCardV2(
             val opusExpandedSourceRects = remember(renderableOpusPics) {
                 mutableMapOf<Int, androidx.compose.ui.geometry.Rect>()
             }
-            val opusExpandedImageCornerRadiusDp = AppShapes.containerCornerDp(ContainerLevel.Card).value
+            val opusImageInsetDp = resolveDynamicCardContentPadding()
+            val opusExpandedImageCornerRadiusDp = AppShapes.concentricInnerCornerDp(
+                inset = opusImageInsetDp,
+                fallbackLevel = ContainerLevel.Card,
+                minCorner = 8.dp,
+            ).value
+            val opusExpandedImageShape = AppShapes.concentricInnerShape(
+                inset = opusImageInsetDp,
+                fallbackLevel = ContainerLevel.Card,
+                minCorner = 8.dp,
+            )
             val visibleOpusSummaryDesc = remember(opus.summary, renderableOpusPics) {
                 opus.summary?.let { summary ->
                     resolveDynamicOpusSummaryDescForImages(
@@ -1647,7 +1657,7 @@ fun DynamicCardV2(
                                 if (expandOpusDetailImages) {
                                     PageAwareAsyncImage(
                                         model = dividerRequest,
-                                        contentDescription = "分割线",
+                                        contentDescription = stringResource(R.string.w11_divider_cd),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .then(
@@ -1703,7 +1713,7 @@ fun DynamicCardV2(
                                                 Modifier
                                             }
                                         )
-                                        .clip(AppShapes.container(ContainerLevel.Card))
+                                        .clip(opusExpandedImageShape)
                                         .imagePreviewSourceBounds(expandedImageSourceRect)
                                         .imagePreviewGallerySourceBounds(
                                             target = opusExpandedSourceRects,
@@ -1815,7 +1825,7 @@ fun DynamicCardV2(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .aspectRatio(aspectRatio)
-                                .clip(AppShapes.container(ContainerLevel.Card))
+                                .clip(opusExpandedImageShape)
                                 .imagePreviewSourceBounds(expandedImageSourceRect)
                                 .imagePreviewGallerySourceBounds(
                                     target = opusExpandedSourceRects,
@@ -1887,7 +1897,7 @@ fun DynamicCardV2(
                         sourceRects = sourceAnchor?.galleryRects.orEmpty(),
                         sourceKey = sourceAnchor?.sourceKey,
                         sourceCornerRadiusDp = sourceAnchor?.cornerRadiusDp ?: if (expandOpusFallbackImages) {
-                            AppShapes.containerCornerDp(ContainerLevel.Card).value
+                            opusExpandedImageCornerRadiusDp
                         } else {
                             resolveDrawGridCornerRadiusDp().toFloat()
                         },
@@ -1980,7 +1990,7 @@ fun DynamicCardV2(
                 Spacer(modifier = Modifier.height(AppSpacingTokens.Medium))
             } else {
                 AppText(
-                     "合集：${season.title}",
+                     stringResource(R.string.w11_collection_prefix_fmt, season.title),
                      fontWeight = FontWeight.Bold,
                      color = AppContentColors.accent()
                 )
@@ -2052,8 +2062,8 @@ fun DynamicCardV2(
                 title = music.title,
                 subtitle = music.label,
                 cover = music.cover,
-                kindLabel = "音乐",
-                actionLabel = "播放",
+                kindLabel = stringResource(R.string.w11_music),
+                actionLabel = stringResource(R.string.w11_play),
                 enabled = musicId != null || music.jump_url.isNotBlank(),
                 onClick = {
                     if (musicId != null && onMusicClick != null) {
@@ -2069,10 +2079,10 @@ fun DynamicCardV2(
         content?.major?.medialist?.takeIf { it.title.isNotBlank() }?.let { mediaList ->
             DynamicNativeLinkCard(
                 title = mediaList.title,
-                subtitle = mediaList.sub_title.ifBlank { "收藏夹" },
+                subtitle = mediaList.sub_title.ifBlank { stringResource(R.string.w11_favorites_folder) },
                 cover = mediaList.cover,
-                kindLabel = mediaList.badge?.text.orEmpty().ifBlank { "收藏夹" },
-                actionLabel = "打开",
+                kindLabel = mediaList.badge?.text.orEmpty().ifBlank { stringResource(R.string.w11_favorites_folder) },
+                actionLabel = stringResource(R.string.w11_open),
                 enabled = mediaList.id.toLongOrNull() != null || mediaList.jump_url.isNotBlank(),
                 onClick = {
                     onCollectionClick?.invoke(
@@ -2095,8 +2105,8 @@ fun DynamicCardV2(
                     .distinct()
                     .joinToString(" · "),
                 cover = course.cover,
-                kindLabel = course.badge?.text.orEmpty().ifBlank { "课程" },
-                actionLabel = "打开",
+                kindLabel = course.badge?.text.orEmpty().ifBlank { stringResource(R.string.w11_course) },
+                actionLabel = stringResource(R.string.w11_open),
                 enabled = course.jump_url.isNotBlank(),
                 onClick = {
                     onCourseClick?.invoke(course.jump_url, course.title)
@@ -2172,7 +2182,7 @@ fun DynamicCardV2(
             // 转发按钮
             ActionButton(
                 count = (statModule.forward.count + forwardCountDelta).coerceAtLeast(0),
-                label = "转发",
+                label = stringResource(R.string.w11_forward),
                 enabled = !statModule.forward.forbidden,
                 onClick = { onRepostClick(item.id_str) },
                 modifier = Modifier.weight(actionButtonWeight)
@@ -2181,7 +2191,7 @@ fun DynamicCardV2(
             // 评论按钮
             ActionButton(
                 count = statModule.comment.count,
-                label = "评论",
+                label = stringResource(R.string.w11_comments),
                 // forbidden 代表评论操作受限；仍允许进入详情查看已有评论。
                 enabled = item.id_str.isNotBlank(),
                 onClick = {
@@ -2194,7 +2204,7 @@ fun DynamicCardV2(
             // 点赞按钮
             ActionButton(
                 count = statModule.like.count,
-                label = "点赞",
+                label = stringResource(R.string.w11_like),
                 isActive = effectiveIsLiked,
                 onClick = {
                     onLikeClickWithState?.invoke(item.id_str, effectiveIsLiked)
@@ -2273,6 +2283,7 @@ fun DynamicCardV2(
             )
         }
     }
+    }
 }
 
 private fun resolveOpusTextAlign(alignment: Int): TextAlign = when (alignment) {
@@ -2328,7 +2339,7 @@ internal fun DynamicLinkCardSlot(
                     if (com.android.purebilibili.core.store.TokenManager.accountIdentity.value == account && session.complete(result)) {
                         if (feedbackActive.get() && visualWorkAllowed) {
                             result.onFailure { error ->
-                                android.widget.Toast.makeText(context, error.toUserFriendlyMessage("预约操作失败"), android.widget.Toast.LENGTH_SHORT).show()
+                                AppStatusPillBus.showOrToast(context, error.toUserFriendlyMessage(context.getString(R.string.w11_reserve_failed)))
                             }
                         }
                     }
@@ -2419,6 +2430,7 @@ internal fun DynamicNativeLinkCard(
             },
             trailingContent = actionLabel.takeIf(String::isNotBlank)?.let { label ->
                 {
+                    val actionCd = stringResource(R.string.w11_action_cd_fmt, label)
                     AppText(
                         text = label,
                         color = if (actionEnabled) AppContentColors.accent()
@@ -2426,7 +2438,7 @@ internal fun DynamicNativeLinkCard(
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier
                             .heightIn(min = AppChromeSizeTokens.MinimumTouchTarget)
-                            .semantics { contentDescription = "操作：$label" }
+                            .semantics { contentDescription = actionCd }
                             .then(
                                 if (onActionClick != null) Modifier.appActionClickable(
                                     enabled = actionEnabled,
@@ -2665,7 +2677,7 @@ fun RichTextContent(
     if (showTextSelectionSheet) {
         TextSelectionBottomSheet(
             text = copyText,
-            title = "选择动态内容",
+            title = stringResource(R.string.w11_select_dynamic_content),
             onDismiss = { showTextSelectionSheet = false }
         )
     }
@@ -2962,7 +2974,7 @@ fun DynamicCardCompact(
     // 获取内容预览文本
     val previewText = content?.desc?.text?.take(50)
         ?: content?.major?.archive?.title
-        ?: "动态"
+        ?: stringResource(R.string.w11_dynamic_word)
 
     val authorClickMid = remember(item) { resolveDynamicAuthorClickMid(item) }
 
@@ -2990,6 +3002,7 @@ fun DynamicCardCompact(
         ) {
             // 头像
             if (author != null) {
+                val forwardedProfileCd = stringResource(R.string.w11_view_profile_cd_fmt, author.name)
                 DynamicAuthorFace(
                     faceUrl = author.face,
                     officialType = author.official_verify?.type,
@@ -2997,7 +3010,7 @@ fun DynamicCardCompact(
                     faceSize = AppSpacingTokens.DoubleExtraLarge + AppSpacingTokens.Medium,
                     modifier = Modifier
                         .size(AppChromeSizeTokens.MinimumTouchTarget)
-                        .semantics { contentDescription = "查看${author.name}的个人主页" }
+                        .semantics { contentDescription = forwardedProfileCd }
                         .appActionClickable(enabled = authorClickMid != null) {
                             authorControl?.onClick?.invoke()
                         },
@@ -3018,12 +3031,13 @@ fun DynamicCardCompact(
                         maxLines = 1
                     )
                     Spacer(modifier = Modifier.width(AppSpacingTokens.Small))
+                    val lfmtCompactCtx = androidx.compose.ui.platform.LocalContext.current
                     AppText(
                         author?.let {
                             resolveDynamicAuthorTimeText(
                                 pubTime = it.pub_time,
                                 pubTs = it.pub_ts
-                            )
+                            ) { ts, now -> com.android.purebilibili.core.util.LocalizedFormatUtils.formatPublishTime(lfmtCompactCtx, ts, now) }
                         }.orEmpty(),
                         fontSize = MaterialTheme.typography.labelSmall.fontSize,
                         color = AppContentColors.secondaryText().copy(0.5f)

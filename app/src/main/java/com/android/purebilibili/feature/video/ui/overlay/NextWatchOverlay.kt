@@ -1,5 +1,6 @@
 package com.android.purebilibili.feature.video.ui.overlay
 
+import com.android.purebilibili.core.ui.components.PageAwareAsyncImage
 import com.android.purebilibili.core.ui.AppContentColors
 
 import androidx.activity.compose.LocalActivity
@@ -27,7 +28,6 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.Player
-import coil3.compose.AsyncImage
 import com.android.purebilibili.core.theme.AppUiStyle
 import com.android.purebilibili.core.theme.LocalAppUiStyle
 import com.android.purebilibili.core.ui.AppShapes
@@ -38,6 +38,8 @@ import com.android.purebilibili.core.ui.components.AppText
 import com.android.purebilibili.feature.video.playback.next.NextWatchSuggestion
 import com.android.purebilibili.feature.video.playback.next.isNextWatchWindow
 import com.android.purebilibili.feature.video.playback.next.nextWatchRemainingSeconds
+import androidx.compose.ui.res.stringResource
+import com.android.purebilibili.R
 
 /**
  * 计算「接下来观看」浮层的下一次唤醒间隔：
@@ -190,7 +192,7 @@ private fun NextWatchCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                AsyncImage(model = suggestion.cover, contentDescription = null,
+                PageAwareAsyncImage(model = suggestion.cover, contentDescription = null,
                     contentScale = ContentScale.Crop, modifier = Modifier.size(56.dp, 36.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(6.dp)))
                 Column(modifier = Modifier.weight(1f)) {
                     AppText(text = suggestion.label, color = content,
@@ -198,13 +200,13 @@ private fun NextWatchCard(
                     AppText(text = suggestion.title, color = content,
                         style = com.android.purebilibili.core.ui.appCompactChipBaseTextStyle(), maxLines = 1,
                         overflow = TextOverflow.Ellipsis, tapToCopyEnabled = false)
-                    AppText(text = "剩余 $remainingSeconds 秒", color = content.copy(alpha = 0.7f),
+                    AppText(text = stringResource(R.string.w9v_next_watch_remaining_fmt, remainingSeconds), color = content.copy(alpha = 0.7f),
                         style = MaterialTheme.typography.labelSmall, maxLines = 1,
                         tapToCopyEnabled = false)
                 }
             }
             Box(modifier = Modifier.size(48.dp).clickable(onClick = onDismiss), contentAlignment = Alignment.Center) {
-                AppIcon(imageVector = Icons.Filled.Close, contentDescription = "关闭接下来观看提示", tint = content, modifier = Modifier.size(18.dp))
+                AppIcon(imageVector = Icons.Filled.Close, contentDescription = stringResource(R.string.w9v_next_watch_close_cd), tint = content, modifier = Modifier.size(18.dp))
             }
         }
     }

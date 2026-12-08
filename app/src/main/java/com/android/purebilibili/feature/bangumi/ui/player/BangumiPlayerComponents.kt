@@ -1,6 +1,7 @@
 // 文件路径: feature/bangumi/ui/player/BangumiPlayerComponents.kt
 package com.android.purebilibili.feature.bangumi.ui.player
 
+import com.android.purebilibili.core.ui.components.PageAwareAsyncImage
 import com.android.purebilibili.core.plugin.BuiltinPluginIds
 
 import com.android.purebilibili.core.ui.AppSurfaceTokens
@@ -122,6 +123,8 @@ import com.android.purebilibili.core.store.SettingsManager
 import kotlinx.coroutines.launch
 import com.android.purebilibili.core.ui.AppShapes
 import com.android.purebilibili.core.ui.ContainerLevel
+import com.android.purebilibili.R
+import androidx.compose.ui.res.stringResource
 
 /**
  * 手势模式枚举
@@ -791,9 +794,9 @@ fun BangumiPlayerView(
         // 封面常驻底层就绪，避免返回或预测手势隐藏 PlayerView 的首帧才异步挂载导致闪黑。
         val showBangumiCoverOverlay = features.isAudioOnly || !sharedSurfaceVisible
         if (showBangumiCoverOverlay || coverUrl.isNotBlank()) {
-            coil3.compose.AsyncImage(
+            PageAwareAsyncImage(
                 model = com.android.purebilibili.core.util.FormatUtils.fixImageUrl(coverUrl),
-                contentDescription = if (showBangumiCoverOverlay) "番剧封面" else null,
+                contentDescription = if (showBangumiCoverOverlay) stringResource(R.string.w12_pgm_cover_cd) else null,
                 contentScale = androidx.compose.ui.layout.ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxSize()
@@ -906,6 +909,7 @@ fun BangumiPlayerView(
             }
         }
 
+        val nextEpLabel = stringResource(R.string.w12_next_ep)
         NextWatchOverlay(
             player = exoPlayer,
             mediaKey = "bangumi:$epId:$cid",
@@ -914,7 +918,7 @@ fun BangumiPlayerView(
             resolve = {
                 pages.getOrNull(currentPageIndex + 1)?.let { next ->
                     com.android.purebilibili.feature.video.playback.next.NextWatchSuggestion(
-                        bvid, cid, bvid, next.cid, next.part, coverUrl, "下一集", pageIndex = currentPageIndex + 1
+                        bvid, cid, bvid, next.cid, next.part, coverUrl, nextEpLabel, pageIndex = currentPageIndex + 1
                     )
                 }
             },
@@ -969,11 +973,11 @@ fun BangumiPlayerView(
                 isFlippedHorizontal = features.isFlippedHorizontal && !requiresHdrSurface,
                 isFlippedVertical = features.isFlippedVertical && !requiresHdrSurface,
                 onFlipHorizontal = {
-                    if (requiresHdrSurface) onShowMessage("HDR 画面暂不支持镜像，请先切换至普通画质")
+                    if (requiresHdrSurface) onShowMessage(context.getString(R.string.w12_pgm_hdr_mirror_unsupported))
                     else features.onFlipHorizontal()
                 },
                 onFlipVertical = {
-                    if (requiresHdrSurface) onShowMessage("HDR 画面暂不支持翻转，请先切换至普通画质")
+                    if (requiresHdrSurface) onShowMessage(context.getString(R.string.w12_pgm_hdr_flip_unsupported))
                     else features.onFlipVertical()
                 },
             ),
@@ -1036,7 +1040,7 @@ fun BangumiPlayerView(
             onCaptureScreenshot = {
                 val playerView = playerViewRef
                 if (playerView == null) {
-                    onShowMessage("截图失败，请稍后重试")
+                    onShowMessage(context.getString(R.string.w12_screenshot_failed_retry))
                     return@BangumiPlayerOverlayHost
                 }
                 captureAndShareScreenshot(playerView, exoPlayer.videoSize.width, exoPlayer.videoSize.height,
@@ -1072,13 +1076,14 @@ fun BangumiPlayerView(
         )
 
         if (!features.isInPipMode) {
+            val decoderContext = androidx.compose.ui.platform.LocalContext.current
             val decoderState by remember(exoPlayer) {
                 com.android.purebilibili.core.player.VideoDecoderDiagnostics.observe(exoPlayer)
             }.collectAsStateWithLifecycle()
-            val effectiveBangumiDebugInfo = remember(debugInfo, decoderState) {
+            val effectiveBangumiDebugInfo = remember(decoderContext, debugInfo, decoderState) {
                 debugInfo.copy(
                     videoDecoder = decoderState.decoderName.ifBlank { debugInfo.videoDecoder },
-                    videoDecoderType = decoderState.kind.label,
+                    videoDecoderType = decoderState.kind.localizedLabel(decoderContext),
                     videoDecoderPreference = decoderState.preference,
                     videoDecoderFallbackReason = decoderState.fallbackReason,
                     videoDecoderDropWarning = decoderState.dropRateWarning,
@@ -1228,9 +1233,10 @@ fun BangumiQualityMenu(
     onQualitySelected: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val vipTag = stringResource(R.string.w12_vip)
     fun getQualityTag(qn: Int): String? {
         return when (qn) {
-            127, 126, 125, 120, 116, 112 -> "大会员"
+            127, 126, 125, 120, 116, 112 -> vipTag
             else -> null
         }
     }
@@ -1256,7 +1262,7 @@ fun BangumiQualityMenu(
         ) {
             Column(modifier = Modifier.padding(vertical = 8.dp)) {
                 AppText(
-                    text = "画质选择",
+                    text = stringResource(R.string.w12_quality_select),
                     color = AppContentColors.primaryText(),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,

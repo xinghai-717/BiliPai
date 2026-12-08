@@ -2,6 +2,8 @@
 
 package com.android.purebilibili.feature.settings
 
+import com.android.purebilibili.core.ui.localizedDescription
+import com.android.purebilibili.core.ui.localizedLabel
 import com.android.purebilibili.app.StatusBarScrollableContent
 
 import com.android.purebilibili.core.theme.SeedPaletteStyle
@@ -28,7 +30,6 @@ import com.android.purebilibili.core.ui.components.AppSegmentOption
 
 import android.os.Build
 import android.os.SystemClock
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import com.android.purebilibili.feature.settings.ui.LocalSettingsTopContentPadding
@@ -83,7 +84,6 @@ import com.android.purebilibili.core.store.SettingsManager
 import com.android.purebilibili.core.store.SettingsIconGlyphs
 import com.android.purebilibili.core.store.ThemeModeRoleOverrides
 import com.android.purebilibili.core.store.ThemeRoleOverrides
-import coil3.compose.AsyncImage
 import com.android.purebilibili.core.theme.deleteStoredAppFont
 import com.android.purebilibili.core.theme.AppFontWeightPreset
 import com.android.purebilibili.core.theme.importAppFontFromUri
@@ -111,6 +111,7 @@ import com.android.purebilibili.core.ui.components.*
 import com.android.purebilibili.core.ui.animation.EntranceGroup
 import com.android.purebilibili.core.ui.animation.entrance
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.android.purebilibili.core.ui.AppStatusPillBus
 
 /**
  *  外观设置二级页面
@@ -280,10 +281,8 @@ fun AppearanceSettingsContent(
         ?: context.getString(R.string.appearance_display_follow_system)
     val singleChoicePresentation = themeConfiguration.singleChoicePresentation
     val pinchToChangeGridColumnsEnabled = homeConfiguration.pinchToChangeGridColumnsEnabled
-    val themeSwitchTransitionOptions = remember {
-        ThemeSwitchTransitionStyle.entries.map { style ->
-            AppSegmentOption(style, style.label, style.description)
-        }
+    val themeSwitchTransitionOptions = ThemeSwitchTransitionStyle.entries.map { style ->
+        AppSegmentOption(style, style.localizedLabel(), style.localizedDescription())
     }
     val themeSwitchTransitionController = LocalThemeSwitchTransitionController.current
     val appListItemStyleOptions = remember(context) {
@@ -314,7 +313,11 @@ fun AppearanceSettingsContent(
     }
     val settingsIconGlyphOptions = remember(context) {
         SettingsIconGlyphs.entries.map { glyphs ->
-            AppSegmentOption(glyphs, context.getString(glyphs.labelResId))
+            AppSegmentOption(
+                value = glyphs,
+                label = context.getString(glyphs.labelResId),
+                description = context.getString(glyphs.descriptionResId),
+            )
         }
     }
     val listState = rememberLazyListState()
@@ -559,7 +562,7 @@ fun AppearanceSettingsContent(
         parseMd3CustomColorHex(state.md3CustomColorHex)
     }
     val displayedThemeColors = if (state.seedPaletteStyle.enabled) SeedPresetColors else ThemeColors
-    val displayedThemeColorNames = if (state.seedPaletteStyle.enabled) SeedPresetColorNames else ThemeColorNames
+    val displayedThemeColorNames = if (state.seedPaletteStyle.enabled) SeedPresetColorNames else LocalizedThemeColorNames
     val selectedThemeColorName = remember(selectedCustomThemeColor, state.seedPaletteStyle) {
         val selectedIndex = displayedThemeColors.indexOf(selectedCustomThemeColor)
         displayedThemeColorNames.getOrNull(selectedIndex) ?: context.getString(R.string.appearance_custom_theme_color_title)
@@ -609,14 +612,13 @@ fun AppearanceSettingsContent(
                 } else {
                     context.getString(R.string.appearance_font_imported_coverage, imported.displayName, coverageNotice)
                 }
-                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                AppStatusPillBus.showOrToast(context, message)
             }
             .onFailure { error ->
-                Toast.makeText(
+                AppStatusPillBus.showOrToast(
                     context,
                     error.message ?: context.getString(R.string.appearance_font_import_failed),
-                    Toast.LENGTH_SHORT
-                ).show()
+                )
             }
     }
 
@@ -664,8 +666,8 @@ fun AppearanceSettingsContent(
                         SettingsItemAnchor("appearance.theme_switch_transition_style") {
                             SettingsSingleChoicePreference(
                                 icon = rememberSettingsSemanticIcon(SettingsIconRole.THEME_SWITCH_TRANSITION),
-                                title = "主题切换转场",
-                                subtitle = themeConfiguration.themeSwitchTransitionStyle.description,
+                                title = stringResource(R.string.appearance_theme_switch_transition_title),
+                                subtitle = themeConfiguration.themeSwitchTransitionStyle.localizedDescription(),
                                 options = themeSwitchTransitionOptions,
                                 selectedValue = themeConfiguration.themeSwitchTransitionStyle,
                                 onSelectionChange = viewModel::setThemeSwitchTransitionStyle,
@@ -752,13 +754,7 @@ fun AppearanceSettingsContent(
                                 options = settingsIconGlyphOptions,
                                 selectedValue = themeConfiguration.settingsIconGlyphs,
                                 optionLeading = { glyphs ->
-                                    AppIcon(
-                                        imageVector = rememberSettingsVector(
-                                            resolveSettingsIconResource(SettingsIconRole.NAVIGATION, glyphs),
-                                        ),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(20.dp),
-                                    )
+                                    SettingsIconGlyphPreviewStrip(glyphs = glyphs)
                                 },
                                 onSelectionChange = { glyphs ->
                                     scope.launch {
@@ -1012,11 +1008,11 @@ fun AppearanceSettingsContent(
                                 AppPreferenceDivider()
                                 AppPreference(
                                     icon = rememberSettingsSemanticIcon(SettingsIconRole.COLOR_STYLE),
-                                    title = "高级色彩调优",
+                                    title = stringResource(R.string.appearance_advanced_color_tuning_title),
                                     subtitle = if (advancedColorTuningExpanded) {
-                                        "点击收起配色规则与对比度调节"
+                                        stringResource(R.string.appearance_advanced_color_tuning_collapse)
                                     } else {
-                                        "按需调节整体配色方案、色彩鲜艳度与文字对比度"
+                                        stringResource(R.string.appearance_advanced_color_tuning_expand)
                                     },
                                     onClick = { advancedColorTuningExpanded = !advancedColorTuningExpanded },
                                     showChevron = true,
@@ -1029,7 +1025,7 @@ fun AppearanceSettingsContent(
                                 ) {
                                     Column {
                                         AppText(
-                                            text = "调色板决定整体配色倾向：选「Standard」时，自定义主题色会直接保持所选原色；切换为其他调色板时，则会按对应算法重新生成整套配色。",
+                                            text = stringResource(R.string.appearance_palette_standard_hint),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = AppContentColors.secondaryText(),
                                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -1418,7 +1414,7 @@ fun AppearanceSettingsContent(
                                     onClick = {
                                         deleteStoredAppFont(context, state.appFontFileName)
                                         viewModel.clearAppFontFile()
-                                        Toast.makeText(context, context.getString(R.string.appearance_font_reset_toast), Toast.LENGTH_SHORT).show()
+                                        AppStatusPillBus.showOrToast(context, context.getString(R.string.appearance_font_reset_toast))
                                     },
                                     iconTint = AppContentColors.secondaryText(),
                                     showChevron = false
@@ -1530,8 +1526,8 @@ fun AppearanceSettingsContent(
                         icon = rememberSettingsSemanticIcon(SettingsIconRole.APP_ICON),
                         title = context.getString(R.string.appearance_app_icon_title),
                         value = when(state.appIcon) {
-                            "Blue Snow Maid", "蓝雪女仆", "icon_blue_snow_maid" -> context.getString(R.string.appearance_icon_blue_snow_maid)
-                            "Blue Snow Maid Front", "蓝雪女仆·正面", "icon_blue_snow_maid_front" -> context.getString(R.string.appearance_icon_blue_snow_maid_front)
+                            "Blue Snow Maid", stringResource(R.string.icon_blue_snow_maid), "icon_blue_snow_maid" -> context.getString(R.string.appearance_icon_blue_snow_maid)
+                            "Blue Snow Maid Front", stringResource(R.string.icon_blue_snow_maid_front), "icon_blue_snow_maid_front" -> context.getString(R.string.appearance_icon_blue_snow_maid_front)
                             // 🎀 二次元少女系列
                             "BiliPai", "icon_bilipai" -> "BiliPai"
                             "BiliPai Pink", "icon_bilipai_pink" -> context.getString(R.string.appearance_icon_bilipai_pink)
@@ -1616,7 +1612,7 @@ fun AppearanceSettingsContent(
                             } else {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     splashRandomPoolPreview.previewUris.forEach { previewUri ->
-                                        AsyncImage(
+                                        PageAwareAsyncImage(
                                             model = coil3.request.ImageRequest.Builder(context)
                                                 .data(previewUri)
                                                 .crossfade(true)
@@ -1681,7 +1677,7 @@ fun AppearanceSettingsContent(
                                         .background(MaterialTheme.colorScheme.surfaceVariant)
                                 ) {
                                     if (hasSplashWallpaper) {
-                                        AsyncImage(
+                                        PageAwareAsyncImage(
                                             model = coil3.request.ImageRequest.Builder(context)
                                                 .data(splashWallpaperUri)
                                                 .crossfade(true)
@@ -1741,7 +1737,7 @@ fun AppearanceSettingsContent(
         }
 
         item(key = "content_image_display_title") {
-            AppPreferenceSectionTitle("图片显示")
+            AppPreferenceSectionTitle(stringResource(R.string.appearance_image_display_section))
         }
         item(key = "content_image_display") {
             com.android.purebilibili.feature.settings.ContentImagePreferences()
@@ -1758,7 +1754,11 @@ fun AppearanceSettingsContent(
                     SettingsSingleChoicePreference(
                         icon = rememberSettingsSemanticIcon(SettingsIconRole.APP_LANGUAGE),
                         iconTint = AppContentColors.secondaryText(),
-                        title = "${appLanguageTitle}：$selectedAppLanguageLabel",
+                        title = stringResource(
+                            R.string.appearance_app_language_current_title,
+                            appLanguageTitle,
+                            selectedAppLanguageLabel,
+                        ),
                         subtitle = appLanguageSubtitle,
                         options = appLanguageOptions,
                         selectedValue = state.appLanguage,
@@ -2082,7 +2082,10 @@ fun AppearanceSettingsContent(
                         AppSliderDialogPreference(
                             icon = rememberSettingsSemanticIcon(SettingsIconRole.REFRESH_COUNT),
                             title = settingItemTitle("appearance.home_refresh_count"),
-                            subtitle = "单次最多请求 ${homeConfiguration.homeRefreshCount} 条推荐内容，实际显示可能更少",
+                            subtitle = stringResource(
+                                R.string.home_settings_refresh_count_summary,
+                                homeConfiguration.homeRefreshCount,
+                            ),
                             value = homeConfiguration.homeRefreshCount.toFloat(),
                             onValueChange = { value ->
                                 scope.launch {
@@ -2091,7 +2094,12 @@ fun AppearanceSettingsContent(
                             },
                             valueRange = MIN_HOME_REFRESH_COUNT.toFloat()..MAX_HOME_REFRESH_COUNT.toFloat(),
                             steps = (MAX_HOME_REFRESH_COUNT - MIN_HOME_REFRESH_COUNT - 1).coerceAtLeast(0),
-                            valueFormatter = { value -> "${value.roundToInt()} 条" },
+                            valueFormatter = { value ->
+                                context.getString(
+                                    R.string.home_settings_refresh_count_value,
+                                    value.roundToInt(),
+                                )
+                            },
                         )
                     }
                     AppPreferenceDivider(modifier = Modifier.padding(start = 16.dp))
@@ -2133,9 +2141,16 @@ fun AppearanceSettingsContent(
                         SettingsSingleChoicePreference(
                             icon = rememberSettingsSemanticIcon(SettingsIconRole.REFRESH_LOCATOR_DURATION),
                             title = settingItemTitle("appearance.refresh_locator_duration"),
-                            subtitle = "首页与动态的定位按钮可拖动，松手后记住位置并重新计时",
+                            subtitle = stringResource(R.string.home_settings_refresh_locator_duration_summary),
                             options = listOf(3, 5, 10, 30, 60, 0).map {
-                                AppSegmentOption(it, if (it == 0) "不自动收起" else "$it 秒")
+                                AppSegmentOption(
+                                    it,
+                                    if (it == 0) {
+                                        stringResource(R.string.home_settings_refresh_locator_never)
+                                    } else {
+                                        stringResource(R.string.home_settings_refresh_locator_seconds, it)
+                                    },
+                                )
                             },
                             selectedValue = homeConfiguration.refreshLocatorDurationSeconds,
                             onSelectionChange = { seconds ->
@@ -2527,7 +2542,7 @@ fun AppearanceSettingsContent(
                                 onClick = {
                                     scope.launch {
                                         BackToTopSettingsStore.resetCustomOffset(context)
-                                        android.widget.Toast.makeText(context, context.getString(R.string.appearance_back_to_top_reset_toast), android.widget.Toast.LENGTH_SHORT).show()
+                                        AppStatusPillBus.showOrToast(context, context.getString(R.string.appearance_back_to_top_reset_toast))
                                     }
                                 },
                                 iconTint = AppContentColors.secondaryText(),

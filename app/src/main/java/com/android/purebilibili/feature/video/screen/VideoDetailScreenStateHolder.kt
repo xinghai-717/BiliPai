@@ -1,9 +1,12 @@
 // 文件路径: feature/video/screen/VideoDetailScreen.kt
 package com.android.purebilibili.feature.video.screen
 
+import com.android.purebilibili.R
 import com.android.purebilibili.core.store.SettingsManager
+import com.android.purebilibili.core.ui.AppAlertDialog
 import com.android.purebilibili.core.ui.AppContentColors
 import com.android.purebilibili.core.ui.ContainerLevel
+import com.android.purebilibili.core.ui.AppDialogAction
 import com.android.purebilibili.core.ui.motion.AppMotionEasing
 import com.android.purebilibili.core.ui.motion.continuityTween
 import com.android.purebilibili.core.ui.components.appElasticPress
@@ -41,7 +44,6 @@ import android.provider.Settings
 import android.view.OrientationEventListener
 import android.view.Window
 import android.view.WindowManager
-import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.animation.core.animateDpAsState
@@ -257,10 +259,13 @@ import com.android.purebilibili.feature.video.player.PlaylistItem
 import com.android.purebilibili.feature.video.player.PlaylistManager
 import com.android.purebilibili.feature.video.player.PlaylistUiState
 import com.android.purebilibili.feature.video.player.ExternalPlaylistSource
+import com.android.purebilibili.feature.video.player.buildPipPlaybackRemoteActions
 import com.android.purebilibili.core.ui.performance.TrackJankStateFlag
 import com.android.purebilibili.feature.video.ui.overlay.PlayerProgress
 import com.android.purebilibili.feature.video.ui.overlay.InlineVideoStatusBarBackdrop
 import com.android.purebilibili.feature.video.ui.overlay.InlineStatusBarImage
+import com.android.purebilibili.feature.video.ui.components.LocalPlayerPipEntryAction
+import com.android.purebilibili.feature.video.ui.components.PlayerPipEntryAction
 import com.android.purebilibili.feature.video.ui.overlay.rememberInlineVideoStatusBarState
 import com.android.purebilibili.feature.video.ui.overlay.rememberVideoDetailOpeningCoverImage
 import com.android.purebilibili.feature.video.ui.components.VideoAspectRatio
@@ -271,7 +276,10 @@ import com.android.purebilibili.core.ui.transition.VideoCardSourceLayout
 import com.android.purebilibili.core.util.FormatUtils
 import com.android.purebilibili.core.util.homeCoverDecodePolicy
 import com.android.purebilibili.core.util.applyPlayerRequestedOrientation
+import com.android.purebilibili.core.util.isPictureInPicturePermissionGranted
 import com.android.purebilibili.core.util.layoutHinges
+import com.android.purebilibili.core.util.openPictureInPictureSettings
+import com.android.purebilibili.core.util.resolveSafeAndroidPipRational
 import com.android.purebilibili.core.util.resolvePlayerWindowOrientationPolicy
 
 import coil3.compose.AsyncImage
@@ -291,6 +299,7 @@ import com.android.purebilibili.feature.video.ui.section.resolveForcedReturnCove
 import com.android.purebilibili.feature.video.viewmodel.PlayerToastPresentation
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import com.android.purebilibili.core.ui.AppStatusPillBus
 
 /**
  * 评论区「一键回顶」恢复播放器事件:评论区 host 与竖屏播放器处于不同
@@ -823,7 +832,7 @@ internal fun VideoDetailScreenStateHolder(
                 onWatchLater = engagementViewModel::toggleWatchLater,
                 onReplacePlaybackSources = { expectedBvid, expectedCid, videoUrl, audioUrl ->
                     if (!viewModel.replacePlaybackSourcesForMenu(expectedBvid, expectedCid, videoUrl, audioUrl)) {
-                        android.widget.Toast.makeText(context, "播放地址未应用，当前视频可能已切换", android.widget.Toast.LENGTH_SHORT).show()
+                        AppStatusPillBus.showOrToast(context, "播放地址未应用，当前视频可能已切换")
                     }
                 },
             ),
@@ -1704,6 +1713,7 @@ internal fun VideoDetailScreenStateHolder(
     //  [PiP修复] 记录视频播放器在屏幕上的位置，用于PiP窗口只显示视频区域
     val videoPlayerBounds = remember { mutableStateOf<android.graphics.Rect?>(null) }
     val videoPlayerRootBottomPx = remember { mutableIntStateOf(0) }
+    var showPipPermissionDialog by rememberSaveable { mutableStateOf(false) }
     val returnMediaGeometry = remember(currentBvid) { VideoDetailReturnMediaGeometry() }
 
     // 📱 [优化] isPortraitFullscreen 和 isVerticalVideo 现在从 playerState 获取（见 playerState 定义后）
@@ -2266,12 +2276,9 @@ internal fun VideoDetailScreenStateHolder(
     )
     val danmakuManager = playbackEventState.danmakuManager
 
-    //  [PiP修复] 当视频播放器位置更新时，同步更新PiP参数
-    //  [修复] 只有支持系统 PiP 的模式才启用自动进入 PiP
-    val pipModeEnabled = remember {
-        com.android.purebilibili.core.store.SettingsManager.getMiniPlayerModeSync(context)
-            .supportsSystemPip
-    }
+    // 按钮语义与自动进入 PiP 共用同一份入口策略，避免模式切换后两处结论不一致。
+    val pipEntryAction = LocalPlayerPipEntryAction.current
+    val pipModeEnabled = pipEntryAction == PlayerPipEntryAction.SystemPip
     // Card entrance motion is independent of action feedback (and defaults off).
     val isReducedActionMotion = com.android.purebilibili.core.ui.motion.rememberSystemReduceMotion()
 
@@ -3429,12 +3436,14 @@ internal fun VideoDetailScreenStateHolder(
     }
 
     // 📲 小窗模式（手机/平板统一逻辑）
+    // 横屏退出可能恢复进入详情前的竖屏/未指定方向，跨方向飞入的源/目标不在同一坐标系，
+    // 直接落位比让位移动画跨窗口更可靠；明确以横屏进入的入口继续使用原有动效。
     val miniMotionAllowed by rememberUpdatedState(
         isVisible && isScreenActive && !isInPipMode && !isReducedActionMotion &&
+            !(isLandscape && !isLandscapeRequestedOrientation(entryRequestedOrientation)) &&
             com.android.purebilibili.core.ui.LocalAppThemeConfig.current.uiEntranceAnimationEnabled,
     )
-    val handlePipClick = {
-        // 使用 MiniPlayerManager 进入应用内小窗模式
+    fun enterInAppMini() {
         miniPlayerManager?.let { manager ->
             // 用户显式点击「小窗」是明确的小窗意图，理应优先于「退出时停止播放」：
             // 那个设置约束的是普通返回/离开页面，不该把小窗请求改写成退出——
@@ -3474,6 +3483,73 @@ internal fun VideoDetailScreenStateHolder(
             // 如果 miniPlayerManager 不存在，直接返回
             com.android.purebilibili.core.util.Logger.w("VideoDetailScreen", "⚠️ miniPlayerManager 为 null，无法进入小窗")
             onBack()
+        }
+    }
+
+    fun reportSystemPipEntryFailure() {
+        if (isPictureInPicturePermissionGranted(context)) {
+            AppStatusPillBus.showOrToast(context, context.getString(R.string.w10v_pip_temp_unavail))
+        } else {
+            showPipPermissionDialog = true
+        }
+    }
+
+    fun enterSystemPip() {
+        val hostActivity = activity ?: return
+        if (hostActivity.isInPictureInPictureMode) return
+        if (!hostActivity.packageManager.hasSystemFeature(
+                android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE
+            )
+        ) {
+            AppStatusPillBus.showOrToast(context, context.getString(R.string.w10v_pip_unsupported))
+            return
+        }
+
+        val player = playerState.player
+        val mini = miniPlayerManager ?: MiniPlayerManager.getInstance(context)
+        try {
+            val params = android.app.PictureInPictureParams.Builder()
+                .setAspectRatio(
+                    resolveSafeAndroidPipRational(
+                        videoWidth = player.videoSize.width,
+                        videoHeight = player.videoSize.height,
+                    )
+                )
+                .setActions(buildPipPlaybackRemoteActions(context, player))
+                .apply {
+                    videoPlayerBounds.value?.takeUnless { it.isEmpty }?.let(::setSourceRectHint)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        setAutoEnterEnabled(player.isPlaying && mini.shouldEnterPip())
+                        setSeamlessResizeEnabled(true)
+                    }
+                }
+                .build()
+
+            com.android.purebilibili.core.util.AnalyticsHelper.logPictureInPicture(
+                videoId = currentBvid,
+                action = "enter_system_pip",
+            )
+            mini.updatePlaybackRoutePipRequest(true)
+            if (!hostActivity.enterPictureInPictureMode(params)) {
+                mini.updatePlaybackRoutePipRequest(false)
+                reportSystemPipEntryFailure()
+            }
+        } catch (_: IllegalStateException) {
+            mini.updatePlaybackRoutePipRequest(false)
+            reportSystemPipEntryFailure()
+        } catch (_: IllegalArgumentException) {
+            mini.updatePlaybackRoutePipRequest(false)
+            AppStatusPillBus.showOrToast(context, context.getString(R.string.w10v_pip_params_unsupported))
+        } catch (_: SecurityException) {
+            mini.updatePlaybackRoutePipRequest(false)
+            reportSystemPipEntryFailure()
+        }
+    }
+
+    val handlePipClick = {
+        when (pipEntryAction) {
+            PlayerPipEntryAction.SystemPip -> enterSystemPip()
+            PlayerPipEntryAction.InAppMini -> enterInAppMini()
         }
     }
 
@@ -4086,52 +4162,75 @@ internal fun VideoDetailScreenStateHolder(
                 collapseProgress = remember { mutableFloatStateOf(0f) },
             )
         } else null
+        val usesLargeScreenFullscreenHost =
+            useTabletLayout && usesInWindowFullscreen && !isPipMode && !isPortraitFullscreen
         val largeScreenInWindowFullscreenMotion = rememberLargeScreenInWindowFullscreenMotionState(
-            enabled = useTabletLayout && usesInWindowFullscreen && !isPipMode && !isPortraitFullscreen,
+            enabled = usesLargeScreenFullscreenHost,
             isFullscreenMode = isFullscreenMode,
             reducedMotion = com.android.purebilibili.core.ui.LocalSystemReduceMotion.current,
             geometry = largeScreenGeometry,
         )
+        val fullscreenMotion = largeScreenInWindowFullscreenMotion.takeIf { usesLargeScreenFullscreenHost }
         if (isFullscreenMode || pipPlayerOnlyLayer) {
                 // 视图复用不受动画、设备方向策略或分屏开关影响。
-                // 只移动现有播放器；过渡开关仅控制布局动画，不再创建第二份输出面。
+                // 只移动现有播放器；避免 BoxWithConstraints 子组合边界导致 movableContentOf 卸载重建。
                 // 无可用上下分区的物理遮挡铰链：媒体收进首个安全区，不跨缝。
                 if (fullscreenOccludingHingePresent) {
                     com.android.purebilibili.core.ui.adaptive.AppHingePaneLayout(
                         modifier = Modifier.fillMaxSize().background(Color.Black),
                         primaryContent = {
-                            BoxWithConstraints(
+                            var fullscreenViewportWidth by remember { mutableStateOf(effectiveLayoutWidthDp.dp) }
+                            Box(
                                 Modifier
                                     .fillMaxSize()
+                                    .onSizeChanged { size ->
+                                        if (size.width > 0) {
+                                            fullscreenViewportWidth = with(fullscreenDensity) { size.width.toDp() }
+                                        }
+                                    }
                                     .largeScreenFullscreenEnterLayer(largeScreenInWindowFullscreenMotion),
                             ) {
-                                continuousPlayerContent(
-                                    ContinuousPlayerHostLayout(
-                                        modifier = Modifier.fillMaxSize(),
-                                        viewportWidth = maxWidth,
-                                        alpha = continuousPlayerUnitState,
-                                        scale = continuousPlayerUnitState,
-                                        isFullscreen = true,
+                                CompositionLocalProvider(
+                                    LocalLargeScreenInWindowFullscreenMotion provides fullscreenMotion,
+                                ) {
+                                    continuousPlayerContent(
+                                        ContinuousPlayerHostLayout(
+                                            modifier = Modifier.fillMaxSize(),
+                                            viewportWidth = fullscreenViewportWidth,
+                                            alpha = continuousPlayerUnitState,
+                                            scale = continuousPlayerUnitState,
+                                            isFullscreen = true,
+                                        )
                                     )
-                                )
+                                }
                             }
                         },
                     )
                 } else {
-                    BoxWithConstraints(
+                    var fullscreenViewportWidth by remember { mutableStateOf(effectiveLayoutWidthDp.dp) }
+                    Box(
                         Modifier
                             .fillMaxSize()
+                            .onSizeChanged { size ->
+                                if (size.width > 0) {
+                                    fullscreenViewportWidth = with(fullscreenDensity) { size.width.toDp() }
+                                }
+                            }
                             .largeScreenFullscreenEnterLayer(largeScreenInWindowFullscreenMotion),
                     ) {
-                        continuousPlayerContent(
-                            ContinuousPlayerHostLayout(
-                                modifier = Modifier.fillMaxSize(),
-                                viewportWidth = maxWidth,
-                                alpha = continuousPlayerUnitState,
-                                scale = continuousPlayerUnitState,
-                                isFullscreen = true,
+                        CompositionLocalProvider(
+                            LocalLargeScreenInWindowFullscreenMotion provides fullscreenMotion,
+                        ) {
+                            continuousPlayerContent(
+                                ContinuousPlayerHostLayout(
+                                    modifier = Modifier.fillMaxSize(),
+                                    viewportWidth = fullscreenViewportWidth,
+                                    alpha = continuousPlayerUnitState,
+                                    scale = continuousPlayerUnitState,
+                                    isFullscreen = true,
+                                )
                             )
-                        )
+                        }
                     }
                 }
                 val success = landscapeCommentContent
@@ -4194,7 +4293,7 @@ internal fun VideoDetailScreenStateHolder(
                     val continuousPlayerSlot: @Composable (Modifier) -> Unit = remember(
                         continuousPlayerContent, continuousPlayerUnitState,
                         largeScreenGeometry, largeScreenTransition, videoCardDepthBackgroundState,
-                        returnMediaGeometry, largeScreenInWindowFullscreenMotion,
+                        returnMediaGeometry, largeScreenInWindowFullscreenMotion, fullscreenMotion,
                         entryOwnsMiuixCardTransition, isCommittedCardReturn, residentCoverSource,
                         uiState is VideoPlaybackUiState.Loading, hasRenderedFirstFrameForReturn,
                         entryFirstFrameReveal, tabletStatusBarBackdrop,
@@ -4220,17 +4319,21 @@ internal fun VideoDetailScreenStateHolder(
                                     largeScreenInWindowFullscreenMotion,
                                 ),
                             ) { viewportWidth ->
-                                continuousPlayerContent(
-                                    ContinuousPlayerHostLayout(
-                                        modifier = Modifier.fillMaxSize(),
-                                        viewportWidth = viewportWidth,
-                                        alpha = continuousPlayerUnitState,
-                                        scale = continuousPlayerUnitState,
-                                        isFullscreen = false,
-                                        contentTopInset = 0.dp,
-                                        statusBarBackdrop = tabletStatusBarBackdrop,
+                                CompositionLocalProvider(
+                                    LocalLargeScreenInWindowFullscreenMotion provides fullscreenMotion,
+                                ) {
+                                    continuousPlayerContent(
+                                        ContinuousPlayerHostLayout(
+                                            modifier = Modifier.fillMaxSize(),
+                                            viewportWidth = viewportWidth,
+                                            alpha = continuousPlayerUnitState,
+                                            scale = continuousPlayerUnitState,
+                                            isFullscreen = false,
+                                            contentTopInset = 0.dp,
+                                            statusBarBackdrop = tabletStatusBarBackdrop,
+                                        )
                                     )
-                                )
+                                }
                             }
                         }
                     }
@@ -4389,13 +4492,19 @@ internal fun VideoDetailScreenStateHolder(
                                 selectedTabIndex = selectedVideoContentTabIndex,
                                 isPlaybackPaused = isPlaybackPausedForInlineLayout,
                                 isCommentThreadVisible = subReplyVisible,
+                                isVerticalVideo = isVerticalVideo,
                             )
-                        val sharePausedPlayerCommentDrag = liquidGlassTabMotion &&
+                        // 拖动分配是手势语义，不随视觉样式（液态玻璃）变化；否则关闭玻璃时
+                        // 播放器会独占整段位移，评论区在播放器收完前一动不动。
+                        val sharePausedPlayerCommentDrag =
                             hidePausedPlayerForComments &&
                             selectedVideoContentTabIndex == 1 &&
                             !subReplyVisible
-                        val keepCommentRefreshHostDuringScroll = sharePausedPlayerCommentDrag &&
-                            rememberPresetPrimitiveRenderer() == PresetPrimitiveRenderer.MIUIX_BRIDGED
+                        // Miuix 在刷新开关切换时会移动列表节点：任何会让刷新宿主卸载的折叠
+                        // 都必须等滚动结束再切，否则拖动中的指针输入会被取消。
+                        val keepCommentRefreshHostDuringScroll =
+                            rememberPresetPrimitiveRenderer() ==
+                                PresetPrimitiveRenderer.MIUIX_BRIDGED
                         val inlinePortraitScrollEnabled = shouldEnableInlinePortraitScrollTransform(
                             collapseMode = portraitPlayerCollapseMode,
                             selectedTabIndex = selectedVideoContentTabIndex,
@@ -6142,6 +6251,41 @@ internal fun VideoDetailScreenStateHolder(
         .LocalMiuixVideoCardTransitionState.current
     val relatedVideoCardLayout = remember(homeSettings.homeFeedCardStyle) {
         com.android.purebilibili.feature.home.resolveHomeFeedCardLayout(homeSettings.homeFeedCardStyle)
+    }
+    if (showPipPermissionDialog) {
+        AppAlertDialog(
+            onDismissRequest = { showPipPermissionDialog = false },
+            title = {
+                AppText(
+                    context.getString(R.string.pb_pip_perm_title),
+                    color = AppContentColors.primaryText(),
+                )
+            },
+            text = {
+                AppText(
+                    context.getString(R.string.pb_pip_perm_message),
+                    color = AppContentColors.secondaryText(),
+                )
+            },
+            confirmButton = {
+                AppDialogAction(
+                    onClick = {
+                        showPipPermissionDialog = false
+                        openPictureInPictureSettings(context)
+                    }
+                ) {
+                    AppText(context.getString(R.string.pb_pip_perm_go_settings))
+                }
+            },
+            dismissButton = {
+                AppDialogAction(onClick = { showPipPermissionDialog = false }) {
+                    AppText(
+                        context.getString(R.string.pb_pip_perm_later),
+                        color = AppContentColors.secondaryText(),
+                    )
+                }
+            },
+        )
     }
     androidx.compose.runtime.CompositionLocalProvider(
         LocalPlaybackResumeFeedback provides playbackEventState,

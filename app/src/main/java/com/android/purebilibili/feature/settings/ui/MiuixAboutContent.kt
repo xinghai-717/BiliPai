@@ -1,5 +1,6 @@
 package com.android.purebilibili.feature.settings
 
+import com.android.purebilibili.core.ui.components.PageAwareAsyncImage
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.animation.fadeIn
@@ -39,7 +40,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import coil3.compose.AsyncImage
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -91,6 +91,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+import com.android.purebilibili.core.util.localizedString
+import androidx.compose.ui.res.stringResource
 
 @Composable
 internal fun miuixAboutHeroHeight() =
@@ -270,9 +272,9 @@ internal fun MiuixAboutOverview(
             val compact = maxWidth < 300.dp
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 // 应用图标可能包含自适应图标的前景与背景层，使用 Drawable 资源加载。
-                AsyncImage(
+                PageAwareAsyncImage(
                     model = appIconRes,
-                    contentDescription = "BiliPai 图标",
+                    contentDescription = localizedString(R.string.w16b_a11y_bilipai_icon, "BiliPai 图标"),
                     modifier = Modifier
                         .size(if (compact) 80.dp else 96.dp)
                         .clip(RoundedCornerShape(24.dp)),
@@ -285,10 +287,10 @@ internal fun MiuixAboutOverview(
                         .appCombinedClickable(
                             longPressScene = com.android.purebilibili.core.ui.AppHapticScene.TEXT,
                             role = Role.Button,
-                            onClickLabel = "查看版本",
-                            onLongClickLabel = "复制版本号",
+                            onClickLabel = localizedString(R.string.w16b_view_version, "查看版本"),
+                            onLongClickLabel = localizedString(R.string.w16b_copy_version, "复制版本号"),
                             onClick = onVersionClick,
-                            onLongClick = { copyVersion("v$versionName", "版本") },
+                            onLongClick = { copyVersion("v$versionName", localizedString(R.string.w16b_version_lbl, "版本")) },
                         )
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -356,7 +358,7 @@ internal fun AboutDevelopersSection(modifier: Modifier = Modifier) {
             val compactHeader = maxWidth < 300.dp
             if (compactHeader) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    AppPreferenceSectionTitle("开发者")
+                    AppPreferenceSectionTitle(stringResource(R.string.w16b_about_developers))
                     AppSegmentedControl(
                         options = displayModeOptions,
                         selectedValue = displayMode,
@@ -377,7 +379,7 @@ internal fun AboutDevelopersSection(modifier: Modifier = Modifier) {
                     verticalAlignment = Alignment.Bottom,
                 ) {
                     Box(modifier = Modifier.weight(1f)) {
-                        AppPreferenceSectionTitle("开发者")
+                        AppPreferenceSectionTitle(stringResource(R.string.w16b_about_developers))
                     }
                     AppSegmentedControl(
                         options = displayModeOptions,
@@ -462,7 +464,7 @@ internal fun AboutDevelopersSection(modifier: Modifier = Modifier) {
                                 tapToCopyEnabled = false,
                             )
                         }
-                        AppPreferenceSectionTitle("其他贡献者（随机排序）")
+                        AppPreferenceSectionTitle(stringResource(R.string.w16b_about_other_contribs))
                         SettingsCardGroup {
                             LazyRow(
                                 modifier = Modifier.fillMaxWidth(),
@@ -535,23 +537,23 @@ internal fun AboutCommunitySection(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier) {
-        AppPreferenceSectionTitle("社区与发布")
+        AppPreferenceSectionTitle(stringResource(R.string.w16b_about_comm_rel))
         SettingsCardGroup {
             AppPreference(
                 icon = rememberSettingsSemanticIcon(SettingsIconRole.RELEASE_CHANNEL),
-                title = "Telegram 频道",
-                subtitle = "获取版本发布与更新通知",
+                title = stringResource(R.string.w15_ua_tg_channel),
+                subtitle = stringResource(R.string.w16b_about_comm_rel_sub),
                 onClick = onTelegramClick,
             )
             AppPreference(
                 icon = rememberSettingsSemanticIcon(SettingsIconRole.INTERACTION_COMMENT),
-                title = "Telegram 群组",
-                subtitle = "交流使用体验与问题反馈",
+                title = stringResource(R.string.w16b_about_tg_group),
+                subtitle = stringResource(R.string.w16b_about_tg_group_sub),
                 onClick = onTelegramGroupClick,
             )
             AppPreference(
                 icon = rememberSettingsSemanticIcon(SettingsIconRole.DISCLAIMER),
-                title = "使用声明",
+                title = stringResource(R.string.w16b_about_terms),
                 onClick = onDisclaimerClick,
             )
         }

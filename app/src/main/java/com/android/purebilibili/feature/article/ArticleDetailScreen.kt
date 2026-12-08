@@ -1,5 +1,6 @@
 package com.android.purebilibili.feature.article
 
+import com.android.purebilibili.core.ui.components.PageAwareAsyncImage
 import com.android.purebilibili.app.StatusBarScrollableContent
 import com.android.purebilibili.core.ui.components.rememberContentImageDimFilter
 import com.android.purebilibili.core.ui.AppContentColors
@@ -31,6 +32,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +52,9 @@ import com.android.purebilibili.feature.video.ui.components.commentThreadNavigat
 import com.android.purebilibili.feature.video.ui.components.rememberCommentDockBackdrop
 import com.android.purebilibili.feature.video.ui.components.rememberCommentDockVisibilityState
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -71,7 +76,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
-import coil3.compose.AsyncImage
 import com.android.purebilibili.R
 import com.android.purebilibili.core.ui.ImmersiveAppScaffold as AppScaffold
 import com.android.purebilibili.core.ui.AppSurfaceTokens
@@ -210,10 +214,11 @@ fun ArticleDetailScreen(
     )
     val screenTitle = when (val state = uiState) {
         is ArticleDetailUiState.Success -> state.article.title
-        else -> initialTitle.ifBlank { "专栏详情" }
+        else -> initialTitle.ifBlank { stringResource(R.string.w15_art_detail_title) }
     }
     var sharedReturnReady by remember(articleId, account) { mutableStateOf(false) }
     var showShare by remember(articleId, account) { mutableStateOf(false) }
+    val readingProgressState = remember(articleId, account) { mutableFloatStateOf(0f) }
     val shareMenuSource = androidx.compose.runtime.key(articleId, account) {
         com.android.purebilibili.core.ui.components.rememberAppGlassMenuSource()
     }
@@ -269,13 +274,33 @@ fun ArticleDetailScreen(
             }
         },
         topBar = {
+            val progressTrackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f)
+            val progressAccentColor = com.android.purebilibili.core.ui.AppContentColors.accent()
             AppTopBar(
                 title = screenTitle,
+                modifier = Modifier.drawWithContent {
+                    drawContent()
+                    val progress = readingProgressState.floatValue.coerceIn(0f, 1f)
+                    if (progress > 0.004f) {
+                        val barHeight = 1.5.dp.toPx()
+                        val topY = size.height - barHeight
+                        drawRect(
+                            color = progressTrackColor,
+                            topLeft = Offset(0f, topY),
+                            size = Size(size.width, barHeight),
+                        )
+                        drawRect(
+                            color = progressAccentColor,
+                            topLeft = Offset(0f, topY),
+                            size = Size(size.width * progress, barHeight),
+                        )
+                    }
+                },
                 actions = {
                     if (uiState is ArticleDetailUiState.Success) {
                         Box(Modifier.appGlassMenuSource(shareMenuSource, onOpen = { showShare = true })) {
                             AppIconButton(onClick = { showShare = true }) {
-                                AppIcon(com.android.purebilibili.core.ui.rememberAppShareIcon(), contentDescription = "分享专栏")
+                                AppIcon(com.android.purebilibili.core.ui.rememberAppShareIcon(), contentDescription = stringResource(R.string.w15_art_share_cd))
                             }
                         }
                         Spacer(Modifier.width(8.dp))
@@ -368,6 +393,7 @@ fun ArticleDetailScreen(
                     },
                     onLinkClick = onLinkClick,
                     onCollectionClick = onCollectionClick,
+                    onReadingProgressChange = { readingProgressState.floatValue = it },
                 )
             }
         }
@@ -395,7 +421,7 @@ private fun ArticleAuthorByline(
                     .clickable(enabled = target != null, role = Role.Button, onClick = avatar.onClick),
                 contentAlignment = Alignment.Center,
             ) {
-                AsyncImage(
+                PageAwareAsyncImage(
                     model = article.authorFace,
                     contentDescription = article.authorName,
                     modifier = Modifier.size(42.dp).clip(CircleShape),
@@ -454,6 +480,7 @@ private fun ArticleDetailContent(
     onOutlineNavigation: () -> Unit,
     onLinkClick: ((String) -> Unit)?,
     onCollectionClick: ((Long, String, Long) -> Unit)?,
+    onReadingProgressChange: (Float) -> Unit,
 ) {
     val articleLinkListener = remember(onLinkClick) {
         onLinkClick?.let { open ->
@@ -654,6 +681,20 @@ private fun ArticleDetailContent(
                 else listState.animateScrollToItem(commentHeaderIndex)
             }
         }
+        LaunchedEffect(listState, commentHeaderIndex) {
+            snapshotFlow {
+                val layout = listState.layoutInfo
+                val lastVisible = layout.visibleItemsInfo.lastOrNull()
+                resolveArticleReadingProgress(
+                    firstVisibleIndex = listState.firstVisibleItemIndex,
+                    firstVisibleOffsetPx = listState.firstVisibleItemScrollOffset,
+                    lastVisibleIndex = lastVisible?.index ?: 0,
+                    lastVisibleEndOffsetPx = lastVisible?.let { it.offset + it.size } ?: 0,
+                    viewportEndOffsetPx = layout.viewportEndOffset,
+                    bodyItemCount = commentHeaderIndex.coerceAtLeast(1),
+                )
+            }.collect { onReadingProgressChange(it) }
+        }
         LaunchedEffect(listState, commentListState, splitComments) {
             snapshotFlow {
                 val activeList = if (splitComments) commentListState else listState
@@ -683,7 +724,7 @@ private fun ArticleDetailContent(
             ) {
                 if (!article.bannerUrl.isNullOrBlank()) {
                     item {
-                        AsyncImage(
+                        PageAwareAsyncImage(
                             colorFilter = rememberContentImageDimFilter(),
                             model = article.bannerUrl,
                             contentDescription = article.title,
@@ -896,7 +937,7 @@ private fun ArticleDetailContent(
                                 width = block.width,
                                 height = block.height
                             )
-                            AsyncImage(
+                            PageAwareAsyncImage(
                                 colorFilter = rememberContentImageDimFilter(),
                                 model = block.url,
                                 contentDescription = "${article.title}-$index",
@@ -1025,4 +1066,27 @@ private fun ArticleSelectableText(
             )
         }
     }
+}
+
+/**
+ * 专栏正文阅读进度解算：
+ * 位于页面顶部时返回 `0f` 隐藏进度线；滚至正文末尾（评论区前）平滑收敛至 `1f`。
+ */
+internal fun resolveArticleReadingProgress(
+    firstVisibleIndex: Int,
+    firstVisibleOffsetPx: Int,
+    lastVisibleIndex: Int,
+    lastVisibleEndOffsetPx: Int,
+    viewportEndOffsetPx: Int,
+    bodyItemCount: Int,
+): Float {
+    if (bodyItemCount <= 0) return 0f
+    if (firstVisibleIndex <= 0 && firstVisibleOffsetPx <= 0) return 0f
+    val lastBodyIndex = (bodyItemCount - 1).coerceAtLeast(0)
+    if (lastVisibleIndex >= lastBodyIndex && lastVisibleEndOffsetPx <= viewportEndOffsetPx) {
+        return 1f
+    }
+    val fractionalIndex = firstVisibleIndex.coerceIn(0, bodyItemCount).toFloat() +
+        (firstVisibleOffsetPx.coerceAtLeast(0) / viewportEndOffsetPx.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+    return (fractionalIndex / bodyItemCount.toFloat()).coerceIn(0f, 1f)
 }

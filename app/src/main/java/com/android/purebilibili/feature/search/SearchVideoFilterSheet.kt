@@ -187,6 +187,7 @@ fun SearchVideoFilterActions(
             elasticFeedbackEnabled = true,
             useNeutralLiquidContainer = true,
             shellLensIntensity = resolveFloatingDockGeometryScale(chromeSpec.clearActionSizeDp.toFloat()),
+            captureShellForContent = false,
             modifier = Modifier.size(actionSize),
         ) { liquidChromeActive ->
             Box(
@@ -203,7 +204,7 @@ fun SearchVideoFilterActions(
             ) {
                 AppIcon(
                     imageVector = Icons.Outlined.FilterList,
-                    contentDescription = "筛选",
+                    contentDescription = stringResource(R.string.w8h_search_filter_desc),
                     tint = if (filterActive) {
                         AppContentColors.accent()
                     } else {
@@ -494,7 +495,7 @@ private fun SearchDatePickerDialog(
         val clampedDay = selectedDay.coerceIn(1, maxDay)
         AppAlertDialog(
             onDismissRequest = onDismiss,
-            title = { AppText("选择日期") },
+            title = { AppText(stringResource(R.string.w8h_search_pick_date)) },
             text = {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -511,7 +512,7 @@ private fun SearchDatePickerDialog(
                             if (selectedDay > nextMaxDay) selectedDay = nextMaxDay
                         },
                         range = minYear..maxYear,
-                        label = "年",
+                        label = stringResource(R.string.w8h_date_year),
                         modifier = Modifier.weight(1.2f),
                     )
                     AppNumberPicker(
@@ -525,14 +526,14 @@ private fun SearchDatePickerDialog(
                             if (selectedDay > nextMaxDay) selectedDay = nextMaxDay
                         },
                         range = 1..12,
-                        label = "月",
+                        label = stringResource(R.string.w8h_date_month),
                         modifier = Modifier.weight(1f),
                     )
                     AppNumberPicker(
                         value = clampedDay,
                         onValueChange = { selectedDay = it },
                         range = 1..maxDay,
-                        label = "日",
+                        label = stringResource(R.string.w8h_date_day),
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -547,12 +548,12 @@ private fun SearchDatePickerDialog(
                         onConfirm(selectedMillis)
                     }
                 ) {
-                    AppText("确定")
+                    AppText(stringResource(R.string.w8h_ok))
                 }
             },
             dismissButton = {
                 AppTextButton(onClick = onDismiss) {
-                    AppText("取消")
+                    AppText(stringResource(R.string.w8h_cancel))
                 }
             },
         )
@@ -568,12 +569,12 @@ private fun SearchDatePickerDialog(
                     onConfirm(selected)
                 }
             ) {
-                AppText("确定")
+                AppText(stringResource(R.string.w8h_ok))
             }
         },
         dismissButton = {
             AppTextButton(onClick = onDismiss) {
-                AppText("取消")
+                AppText(stringResource(R.string.w8h_cancel))
             }
         }
     ) {

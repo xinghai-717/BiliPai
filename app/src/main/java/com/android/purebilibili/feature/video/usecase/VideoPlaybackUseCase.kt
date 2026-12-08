@@ -627,6 +627,8 @@ class VideoPlaybackUseCase(
                                 }
                                 Logger.d("VideoPlaybackUseCase", " Refreshed VIP status: $isVip")
                             }
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
                         } catch (e: Exception) {
                             Logger.d("VideoPlaybackUseCase", " Failed to refresh VIP status: ${e.message}")
                         }
@@ -677,7 +679,7 @@ class VideoPlaybackUseCase(
                     }
 
                     if (selection == null) {
-                        PlaybackCooldownManager.recordFailure(bvid, "播放地址为空")
+                        PlaybackCooldownManager.recordFailure(bvid, com.android.purebilibili.core.network.NetworkModule.appContext?.getString(com.android.purebilibili.R.string.w10b_play_url_empty) ?: "播放地址为空")
                         return@fold VideoLoadResult.Error(
                             error = VideoLoadError.PlayUrlEmpty,
                             canRetry = true

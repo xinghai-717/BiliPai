@@ -6,6 +6,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -18,6 +19,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 
 private const val IN_WINDOW_FULLSCREEN_CORNER_DP = 12f
+
+internal val LocalLargeScreenInWindowFullscreenMotion =
+    compositionLocalOf<LargeScreenInWindowFullscreenMotionState?> { null }
 
 internal enum class LargeScreenFullscreenMorphDirection {
     None,

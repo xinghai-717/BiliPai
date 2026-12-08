@@ -6,7 +6,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.zIndex
+import com.android.purebilibili.R
+import com.android.purebilibili.core.ui.AppAlertDialog
+import com.android.purebilibili.core.ui.components.AppText
+import com.android.purebilibili.core.ui.components.AppTextButton
 import com.android.purebilibili.core.ui.motion.AppMotionEasing
 import com.android.purebilibili.data.model.response.VideoItem
 import com.android.purebilibili.feature.video.share.VideoSharePayload
@@ -31,23 +36,18 @@ internal fun HomeVideoPreviewHost(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val overlayMotionSpec = remember { resolveHomeOverlayMotionSpec() }
+    var pendingBlockVideo by remember { mutableStateOf<VideoItem?>(null) }
     com.android.purebilibili.feature.video.share.VideoShareSheetHost(
         payload = pendingVideoShare.value,
         onDismiss = { pendingVideoShare.value = null },
     )
 
-    // [Feature] Video Preview Overlay with Animation
+    // [Feature] Video Preview Overlay with Same-Window Spatial Lift (cards spring from source bounds inside VideoPreviewDialog)
     androidx.compose.animation.AnimatedVisibility(
         visible = targetVideoItemState.value != null,
-        enter = fadeIn(tween(overlayMotionSpec.previewOverlayFadeDurationMillis)) + scaleIn(
-            initialScale = 0.9f,
-            animationSpec = tween(
-                overlayMotionSpec.previewOverlayScaleDurationMillis,
-                easing = AppMotionEasing.M1Standard
-            )
-        ),
+        enter = fadeIn(tween(overlayMotionSpec.previewOverlayFadeDurationMillis)),
         exit = fadeOut(tween(overlayMotionSpec.previewOverlayFadeDurationMillis)) + scaleOut(
-            targetScale = 0.9f,
+            targetScale = 0.94f,
             animationSpec = tween(
                 overlayMotionSpec.previewOverlayScaleDurationMillis,
                 easing = AppMotionEasing.M1Standard
@@ -87,14 +87,18 @@ internal fun HomeVideoPreviewHost(
                 onSaveCover = {
                     val coverUrl = com.android.purebilibili.core.util.FormatUtils.fixImageUrl(item.pic)
                     if (coverUrl.isBlank()) {
-                        android.widget.Toast.makeText(context, "无法获取封面地址", android.widget.Toast.LENGTH_SHORT).show()
+                        com.android.purebilibili.core.ui.AppStatusPillBus.warning(context.getString(com.android.purebilibili.R.string.w8h_cover_url_missing))
                         targetVideoItemState.value = null
                     } else {
+                        com.android.purebilibili.core.ui.AppStatusPillBus.loading("正在保存封面…", replaceKey = "save_cover")
                         coroutineScope.launch {
                             val success = com.android.purebilibili.feature.download.DownloadManager
                                 .saveImageToGallery(context, coverUrl, item.title)
-                            val message = if (success) "封面已保存到相册" else "保存失败"
-                            android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+                            if (success) {
+                                com.android.purebilibili.core.ui.AppStatusPillBus.success(context.getString(com.android.purebilibili.R.string.w8h_cover_saved), replaceKey = "save_cover")
+                            } else {
+                                com.android.purebilibili.core.ui.AppStatusPillBus.error(context.getString(com.android.purebilibili.R.string.w8h_cover_save_failed), replaceKey = "save_cover")
+                            }
                         }
                         targetVideoItemState.value = null
                     }
@@ -109,7 +113,7 @@ internal fun HomeVideoPreviewHost(
                 },
                 onNotInterested = { onDismissVideoCallback(item) },
                 onBlockCreator = {
-                    viewModel.blockCreator(item)
+                    pendingBlockVideo = item
                     targetVideoItemState.value = null
                 },
                 onGetPreviewUrl = { bvid, cid -> viewModel.getPreviewVideoUrl(bvid, cid) },
@@ -119,5 +123,28 @@ internal fun HomeVideoPreviewHost(
                 modifier = Modifier.fillMaxSize(),
             )
         }
+    }
+
+    pendingBlockVideo?.let { video ->
+        AppAlertDialog(
+            onDismissRequest = { pendingBlockVideo = null },
+            title = { AppText(stringResource(R.string.w8h_block_up_title)) },
+            text = { AppText(stringResource(R.string.w8h_block_up_confirm, video.owner.name)) },
+            confirmButton = {
+                AppTextButton(
+                    onClick = {
+                        pendingBlockVideo = null
+                        viewModel.blockCreator(video)
+                    }
+                ) {
+                    AppText(stringResource(R.string.w8h_confirm))
+                }
+            },
+            dismissButton = {
+                AppTextButton(onClick = { pendingBlockVideo = null }) {
+                    AppText(stringResource(R.string.w8h_cancel))
+                }
+            }
+        )
     }
 }

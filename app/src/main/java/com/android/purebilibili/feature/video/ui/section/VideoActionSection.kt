@@ -19,28 +19,29 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.StarBorder
-import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.ThumbDown
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.takeOrElse
 import com.android.purebilibili.core.theme.LocalAppUiStyle
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.android.purebilibili.R
+import com.android.purebilibili.core.ui.rememberAppCoinIcon
 import com.android.purebilibili.core.ui.rememberAppCommentIcon
 import com.android.purebilibili.core.ui.rememberAppDownloadIcon
+import com.android.purebilibili.core.ui.rememberAppLikeFilledIcon
+import com.android.purebilibili.core.ui.rememberAppLikeIcon
 import com.android.purebilibili.core.ui.rememberAppShareIcon
 import com.android.purebilibili.core.ui.rememberAppWatchLaterIcon
 import com.android.purebilibili.core.util.FormatUtils
@@ -63,6 +64,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import com.android.purebilibili.feature.video.ui.feedback.VideoActionCountRequests
 import com.android.purebilibili.feature.video.ui.feedback.VideoActionCountText
+import kotlinx.coroutines.launch
 import com.android.purebilibili.feature.video.ui.feedback.rememberVideoTriplePressState
 import com.android.purebilibili.feature.video.ui.feedback.downloadActionAnchor
 import com.android.purebilibili.feature.video.ui.feedback.favoriteActionAnchor
@@ -70,6 +72,7 @@ import com.android.purebilibili.feature.video.ui.feedback.likeBurstAnchor
 import com.android.purebilibili.feature.video.ui.feedback.resolveVideoDetailActionActiveColors
 import com.android.purebilibili.feature.video.ui.feedback.resolveVideoActionCountTint
 import com.android.purebilibili.feature.video.ui.feedback.resolveVideoActionTint
+import androidx.compose.ui.res.stringResource
 
 internal fun shouldStartTriplePress(longPressConfirmed: Boolean): Boolean {
     return longPressConfirmed
@@ -82,11 +85,15 @@ internal fun shouldCancelTriplePressOnRelease(
     return isTriplePressing && !tripleCompleted
 }
 
-internal fun resolveVideoDetailShareActionText(shareCount: Int): String {
+internal fun resolveVideoDetailShareActionText(
+    shareCount: Int,
+    context: android.content.Context? = com.android.purebilibili.core.network.NetworkModule.appContext,
+    statFormatter: (Long) -> String = FormatUtils::formatStat,
+): String {
     return if (shareCount > 0) {
-        FormatUtils.formatStat(shareCount.toLong())
+        statFormatter(shareCount.toLong())
     } else {
-        "分享"
+        context?.getString(R.string.w10v_share) ?: "分享"
     }
 }
 
@@ -135,6 +142,7 @@ fun ActionButtonsRow(
     showCommentAction: Boolean = true,
     modifier: Modifier = Modifier.fillMaxWidth()
 ) {
+    val lfmtContext = androidx.compose.ui.platform.LocalContext.current
     val colorScheme = MaterialTheme.colorScheme
     val uiStyle = LocalAppUiStyle.current
     val activeColors = remember(
@@ -189,8 +197,8 @@ fun ActionButtonsRow(
                 // 这样首帧就是一个完整可读的按钮，避免空白→图标 pop-in 造成的闪烁。
                 val hideActionNumbers = com.android.purebilibili.core.ui.LocalAppThemeConfig.current.focusViewingHideStatsEnabled
                 TripleProgressActionButton(
-                    icon = if (isLiked) Icons.Rounded.ThumbUp else Icons.Outlined.ThumbUp,
-                    text = if (hideActionNumbers) "点赞" else FormatUtils.formatStat(info.stat.like.toLong()),
+                    icon = if (isLiked) rememberAppLikeFilledIcon() else rememberAppLikeIcon(),
+                    text = if (hideActionNumbers) stringResource(R.string.w10v_like) else com.android.purebilibili.core.util.LocalizedFormatUtils.formatStat(lfmtContext, info.stat.like.toLong()),
                     isActive = isLiked,
                     activeColor = activeColors.primaryAction,
                     progress = tripleProgress,
@@ -240,7 +248,7 @@ fun ActionButtonsRow(
             ) {
                 TripleProgressActionButton(
                     icon = if (isDisliked) Icons.Rounded.ThumbDown else Icons.Outlined.ThumbDown,
-                    text = "点踩",
+                    text = stringResource(R.string.w10v_dislike),
                     isActive = isDisliked,
                     activeColor = activeColors.primaryAction,
                     progress = 0f,
@@ -258,8 +266,8 @@ fun ActionButtonsRow(
             ) {
                 val hideCoinNumber = com.android.purebilibili.core.ui.LocalAppThemeConfig.current.focusViewingHideStatsEnabled
                 TripleProgressActionButton(
-                    icon = ImageVector.vectorResource(R.drawable.ic_video_detail_coin_outline_24),
-                    text = if (hideCoinNumber) "投币" else FormatUtils.formatStat(info.stat.coin.toLong()),
+                    icon = rememberAppCoinIcon(),
+                    text = if (hideCoinNumber) stringResource(R.string.w10v_coin) else com.android.purebilibili.core.util.LocalizedFormatUtils.formatStat(lfmtContext, info.stat.coin.toLong()),
                     isActive = coinCount > 0,
                     activeColor = activeColors.primaryAction,
                     progress = tripleProgress,
@@ -285,7 +293,7 @@ fun ActionButtonsRow(
                     val hideCommentNumber = com.android.purebilibili.core.ui.LocalAppThemeConfig.current.focusViewingHideStatsEnabled
                     BiliActionButton(
                         icon = rememberAppCommentIcon(),
-                        text = if (hideCommentNumber) "评论" else "评论 ${FormatUtils.formatStat(info.stat.reply.toLong())}",
+                        text = if (hideCommentNumber) stringResource(R.string.w10v_comments) else stringResource(R.string.w10v_comments_count_fmt, com.android.purebilibili.core.util.LocalizedFormatUtils.formatStat(lfmtContext, info.stat.reply.toLong())),
                         isActive = false,
                         activeColor = activeColors.primaryAction,
                         onClick = onCommentClick,
@@ -304,7 +312,7 @@ fun ActionButtonsRow(
                 val hideFavNumber = com.android.purebilibili.core.ui.LocalAppThemeConfig.current.focusViewingHideStatsEnabled
                 TripleProgressActionButton(
                     icon = if (isFavorited) Icons.Rounded.Star else Icons.Outlined.StarBorder,
-                    text = if (hideFavNumber) "收藏" else FormatUtils.formatStat(info.stat.favorite.toLong()),
+                    text = if (hideFavNumber) stringResource(R.string.w10v_favorite) else com.android.purebilibili.core.util.LocalizedFormatUtils.formatStat(lfmtContext, info.stat.favorite.toLong()),
                     isActive = isFavorited,
                     activeColor = activeColors.primaryAction,
                     progress = tripleProgress,
@@ -335,7 +343,7 @@ fun ActionButtonsRow(
                 com.android.purebilibili.feature.video.share.VideoShareActionAnchor(onShareClick) { anchoredShare ->
                     BiliActionButton(
                         icon = shareIcon,
-                        text = resolveVideoDetailShareActionText(info.stat.share),
+                        text = resolveVideoDetailShareActionText(info.stat.share, context = lfmtContext) { com.android.purebilibili.core.util.LocalizedFormatUtils.formatStat(lfmtContext, it) },
                         isActive = false,
                         activeColor = activeColors.primaryAction,
                         onClick = anchoredShare,
@@ -353,7 +361,7 @@ fun ActionButtonsRow(
             ) {
                 BiliActionButton(
                     icon = watchLaterIcon,
-                    text = if (isInWatchLater) "已添加" else "稍后看",
+                    text = stringResource(if (isInWatchLater) R.string.w10v_added_short else R.string.w10v_watch_later_short),
                     isActive = isInWatchLater,
                     activeColor = activeColors.watchLater,
                     onClick = onWatchLaterClick,
@@ -363,9 +371,9 @@ fun ActionButtonsRow(
 
             //  Download
             val downloadText = when {
-                downloadProgress >= 1f -> "已缓存"
+                downloadProgress >= 1f -> stringResource(R.string.w10v_cached_short)
                 downloadProgress >= 0f -> "${(downloadProgress * 100).toInt()}%"
-                else -> "缓存"
+                else -> stringResource(R.string.w10v_cache_short)
             }
             val isDownloaded = downloadProgress >= 1f
             val isDownloading = downloadProgress in 0f..0.99f
@@ -455,6 +463,42 @@ private fun TripleProgressActionButton(
             modifier = Modifier.size(28.dp),
             contentAlignment = Alignment.Center
         ) {
+            val reducedMotion = com.android.purebilibili.core.ui.LocalSystemReduceMotion.current ||
+                !com.android.purebilibili.core.ui.LocalComponentMotionEnabled.current
+            val popScale = remember { androidx.compose.animation.core.Animatable(1f) }
+            val burstProgress = remember { androidx.compose.animation.core.Animatable(0f) }
+            var hadActiveBaseline by remember { mutableStateOf(false) }
+            var lastActiveState by remember { mutableStateOf(isActive) }
+            LaunchedEffect(isActive, reducedMotion) {
+                val becameActive = hadActiveBaseline && !lastActiveState && isActive
+                hadActiveBaseline = true
+                lastActiveState = isActive
+                if (becameActive && !reducedMotion) {
+                    launch {
+                        popScale.snapTo(0.84f)
+                        popScale.animateTo(
+                            targetValue = 1f,
+                            initialVelocity = 3.2f,
+                            animationSpec = spring(
+                                dampingRatio = 0.48f,
+                                stiffness = 560f,
+                                visibilityThreshold = 0.002f,
+                            ),
+                        )
+                    }
+                    launch {
+                        burstProgress.snapTo(0.01f)
+                        burstProgress.animateTo(
+                            targetValue = 1f,
+                            animationSpec = tween(durationMillis = 340, easing = AppMotionEasing.EmphasizedEnter),
+                        )
+                        burstProgress.snapTo(0f)
+                    }
+                } else if (!isActive) {
+                    popScale.snapTo(1f)
+                    burstProgress.snapTo(0f)
+                }
+            }
             if (progress > 0f) {
                 Canvas(modifier = Modifier.size(28.dp)) {
                     val stroke = 2.5.dp.toPx()
@@ -482,11 +526,51 @@ private fun TripleProgressActionButton(
                 }
             }
 
+            // 激活瞬态单次矢量光环与微星芒（仅在 false->true 播放 340ms，静止态零绘制、零重组）
+            Spacer(
+                modifier = Modifier
+                    .matchParentSize()
+                    .drawBehind {
+                        val b = burstProgress.value
+                        if (b <= 0.001f || b >= 0.999f) return@drawBehind
+                        val fade = (1f - b) * (1f - b)
+                        val center = Offset(size.width / 2f, size.height / 2f)
+                        val maxRadius = size.minDimension * 0.62f
+                        drawCircle(
+                            color = activeColor.copy(alpha = 0.42f * fade),
+                            radius = maxRadius * (0.42f + 0.62f * b),
+                            center = center,
+                            style = Stroke(width = (1.6f * (1f - 0.5f * b)).dp.toPx()),
+                        )
+                        val rayCount = 6
+                        val innerR = maxRadius * (0.55f + 0.40f * b)
+                        val outerR = maxRadius * (0.72f + 0.46f * b)
+                        val rayStroke = 1.4.dp.toPx()
+                        for (i in 0 until rayCount) {
+                            val angleRad = (i * (360.0 / rayCount) - 90.0) * kotlin.math.PI / 180.0
+                            val cosA = kotlin.math.cos(angleRad).toFloat()
+                            val sinA = kotlin.math.sin(angleRad).toFloat()
+                            drawLine(
+                                color = activeColor.copy(alpha = 0.65f * fade),
+                                start = Offset(center.x + cosA * innerR, center.y + sinA * innerR),
+                                end = Offset(center.x + cosA * outerR, center.y + sinA * outerR),
+                                strokeWidth = rayStroke,
+                                cap = StrokeCap.Round,
+                            )
+                        }
+                    },
+            )
+
             // 图标按主题色渲染；状态回填导致图标变化(如点赞/点踩/收藏)时用 Crossfade 过渡，
-            // 避免图标硬切造成的闪烁感。
+            // 激活瞬间通过 graphicsLayer 叠加弹簧微过冲。
             Crossfade(
                 targetState = icon,
                 animationSpec = tween(durationMillis = 180, easing = AppMotionEasing.M1Standard),
+                modifier = Modifier.graphicsLayer {
+                    val s = popScale.value
+                    scaleX = s
+                    scaleY = s
+                },
                 label = "videoActionIcon"
             ) { targetIcon ->
                 AppIcon(
@@ -525,12 +609,18 @@ private fun TripleLikeActionButton(
     onProgressChange: (Float) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val haptic = rememberHapticFeedback(com.android.purebilibili.core.ui.AppHapticScene.VIDEO_ACTIONS)
+    val richHaptics = com.android.purebilibili.core.ui.rememberScaledRichHapticFeedback(
+        com.android.purebilibili.core.ui.AppHapticScene.VIDEO_ACTIONS,
+    )
+    val cadenceTracker = remember {
+        com.android.purebilibili.feature.video.ui.feedback.TriplePressHapticCadenceTracker()
+    }
 
     // 长按进度状态
     var isLongPressing by remember { mutableStateOf(false) }
     val progressDuration = 1500 // 1.5 秒
     val latestOnProgressChange by rememberUpdatedState(onProgressChange)
+    val latestOnTripleComplete by rememberUpdatedState(onTripleComplete)
 
     // 进度动画
     val animatedProgressState = animateFloatAsState(
@@ -543,26 +633,39 @@ private fun TripleLikeActionButton(
         label = "tripleLikeProgress",
         finishedListener = { progress ->
             if (progress >= 1f && isLongPressing) {
-                haptic(HapticType.MEDIUM)
-                onTripleComplete()
+                cadenceTracker.onProgress(1f)?.let { cue ->
+                    com.android.purebilibili.feature.video.ui.feedback.performTriplePressScaledRichHapticCue(
+                        richHaptics = richHaptics,
+                        cue = cue,
+                        progress = 1f,
+                    )
+                }
+                latestOnTripleComplete()
                 isLongPressing = false
             }
         }
     )
 
-    LaunchedEffect(animatedProgressState) {
+    LaunchedEffect(animatedProgressState, isLongPressing) {
+        if (!isLongPressing) cadenceTracker.reset()
         snapshotFlow { animatedProgressState.value }.collect { progress ->
             latestOnProgressChange(progress)
+            if (isLongPressing && progress > 0f && progress < 1f) {
+                cadenceTracker.onProgress(progress)?.let { cue ->
+                    com.android.purebilibili.feature.video.ui.feedback.performTriplePressScaledRichHapticCue(
+                        richHaptics = richHaptics,
+                        cue = cue,
+                        progress = progress,
+                    )
+                }
+            }
         }
     }
 
-    val longPressProgress = animatedProgressState.value
-
-    LaunchedEffect(isLongPressing) {
-        if (isLongPressing) {
-            haptic(HapticType.LIGHT)
-        }
-    }
+    // 仅在跨过显隐阈值时重组，避免 1.5s 蓄力期间每帧重组整个按钮组。
+    val showCoinPreview by remember { derivedStateOf { animatedProgressState.value > 0.05f } }
+    val showFavPreview by remember { derivedStateOf { animatedProgressState.value > 0.1f } }
+    val progressProvider: () -> Float = { animatedProgressState.value }
 
     // 显示三个图标的进度
     Row(
@@ -574,8 +677,9 @@ private fun TripleLikeActionButton(
                     onPress = {
                         isLongPressing = true
                         val released = tryAwaitRelease()
+                        val progressAtRelease = animatedProgressState.value
                         isLongPressing = false
-                        if (released && longPressProgress < 0.1f) {
+                        if (released && progressAtRelease < 0.1f) {
                             onLikeClick()
                         }
                     }
@@ -584,23 +688,25 @@ private fun TripleLikeActionButton(
     ) {
         // 点赞图标
         TripleProgressIcon(
-            icon = if (isLiked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
+            icon = if (isLiked) rememberAppLikeFilledIcon() else rememberAppLikeIcon(),
             text = likeCount,
-            progress = longPressProgress,
+            progress = 0f,
+            progressProvider = progressProvider,
             progressColor = AppContentColors.accent(),
             isActive = isLiked
         )
 
         // 投币图标 (只在长按时显示)
         androidx.compose.animation.AnimatedVisibility(
-            visible = longPressProgress > 0.05f,
+            visible = showCoinPreview,
             enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.scaleIn(),
             exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.scaleOut()
         ) {
             TripleProgressIcon(
-                icon = ImageVector.vectorResource(R.drawable.ic_video_detail_coin_outline_24),
+                icon = rememberAppCoinIcon(),
                 text = coinCount,
-                progress = longPressProgress,
+                progress = 0f,
+                progressProvider = progressProvider,
                 progressColor = AppContentColors.accent(),
                 isActive = hasCoin
             )
@@ -608,14 +714,15 @@ private fun TripleLikeActionButton(
 
         // 收藏图标 (只在长按时显示)
         androidx.compose.animation.AnimatedVisibility(
-            visible = longPressProgress > 0.1f,
+            visible = showFavPreview,
             enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.scaleIn(),
             exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.scaleOut()
         ) {
             TripleProgressIcon(
                 icon = if (isFavorited) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
                 text = favoriteCount,
-                progress = longPressProgress,
+                progress = 0f,
+                progressProvider = progressProvider,
                 progressColor = AppContentColors.accent(),
                 isActive = isFavorited
             )
@@ -624,7 +731,7 @@ private fun TripleLikeActionButton(
 }
 
 /**
- * 带圆形进度环的图标
+ * 带圆形进度环的图标（进度值支持延迟至 drawBehind 阶段读取，零重组）。
  */
 @Composable
 fun TripleProgressIcon(
@@ -633,7 +740,8 @@ fun TripleProgressIcon(
     progress: Float,
     progressColor: Color,
     isActive: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    progressProvider: (() -> Float)? = null,
 ) {
     val inactiveTint = AppContentColors.secondaryText()
     val iconTint = resolveVideoActionTint(
@@ -655,17 +763,14 @@ fun TripleProgressIcon(
         modifier = modifier.padding(horizontal = 4.dp, vertical = 2.dp)
     ) {
         Box(
-            modifier = Modifier.size(ringSize),
-            contentAlignment = Alignment.Center
-        ) {
-            // 进度环
-            if (progress > 0f) {
-                Canvas(modifier = Modifier.size(ringSize)) {
+            modifier = Modifier
+                .size(ringSize)
+                .drawBehind {
+                    val currentProgress = (progressProvider?.invoke() ?: progress).coerceIn(0f, 1f)
+                    if (currentProgress <= 0f) return@drawBehind
                     val stroke = strokeWidth.toPx()
                     val diameter = size.minDimension - stroke
                     val topLeft = Offset((size.width - diameter) / 2, (size.height - diameter) / 2)
-
-                    // 背景环
                     drawArc(
                         color = progressColor.copy(alpha = 0.2f),
                         startAngle = -90f,
@@ -673,22 +778,20 @@ fun TripleProgressIcon(
                         useCenter = false,
                         topLeft = topLeft,
                         size = Size(diameter, diameter),
-                        style = Stroke(width = stroke, cap = StrokeCap.Round)
+                        style = Stroke(width = stroke, cap = StrokeCap.Round),
                     )
-
-                    // 进度环
                     drawArc(
                         color = progressColor,
                         startAngle = -90f,
-                        sweepAngle = 360f * progress,
+                        sweepAngle = 360f * currentProgress,
                         useCenter = false,
                         topLeft = topLeft,
                         size = Size(diameter, diameter),
-                        style = Stroke(width = stroke, cap = StrokeCap.Round)
+                        style = Stroke(width = stroke, cap = StrokeCap.Round),
                     )
-                }
-            }
-
+                },
+            contentAlignment = Alignment.Center
+        ) {
             // 图标
             AppIcon(
                 imageVector = icon,

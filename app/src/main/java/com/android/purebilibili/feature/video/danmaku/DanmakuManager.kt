@@ -64,6 +64,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.math.abs
+import com.android.purebilibili.R
+import com.android.purebilibili.core.ui.AppStatusPillBus
 
 internal fun resolveDanmakuClickUserHash(rawUserHash: String): String = rawUserHash.trim()
 
@@ -222,9 +224,11 @@ class DanmakuManager private constructor(
     private var specialWindowStartMs = Long.MIN_VALUE
     private var specialWindowEndMs = Long.MIN_VALUE
     private var specialLoadingPausedForBackground = false
+    private var releasedParsedDataForBackground = false
     private val specialWindowMutex = Mutex()
     private val cacheUpdateMutex = Mutex()
     private var localSegmentPaths: List<String> = emptyList()
+    private var localSpecialSegmentPaths: List<String> = emptyList()
     private var isLocalSegmentSession: Boolean = false
     private class WebMaskSource(val bytes: ByteArray, val index: List<WebMaskChunkIndex>, val fps: Int) {
         val chunkCache = object : LinkedHashMap<Int, List<DanmakuMaskFrame>>(8, 0.75f, true) {
@@ -1248,7 +1252,7 @@ class DanmakuManager private constructor(
                 maskFetchJob = null
                 resetWebMaskWindow()
                 controller?.replaceMaskFrames(emptyList(), player?.currentPosition ?: 0L)
-                showMaskStatusToast("已关闭智能弹幕遮罩")
+                showMaskStatusToast(context.getString(R.string.w10b_smart_mask_off))
             }
         }
         
@@ -2021,6 +2025,7 @@ class DanmakuManager private constructor(
         isPlaying = false
         isLoading = true
         isSeekScrubbing = false
+        releasedParsedDataForBackground = false
         cachedCid = cid
         cachedAid = aid
         cachedBvid = bvid
@@ -2568,7 +2573,7 @@ class DanmakuManager private constructor(
 
     private fun showMaskStatusToast(message: String) {
         scope.launch(Dispatchers.Main.immediate) {
-            android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+            AppStatusPillBus.showOrToast(context, message)
         }
     }
 
@@ -2587,7 +2592,7 @@ class DanmakuManager private constructor(
             // 播放器会话共用提示记录，在主线程领取提示，避免多个会话同时弹出。
             webMaskNoticeShown = true
             preferences.edit().putBoolean(WEB_MASK_NOTICE_KEY, true).apply()
-            showMaskStatusToast("智能弹幕遮罩已生效")
+            showMaskStatusToast(context.getString(R.string.w10b_smart_mask_active))
         }
     }
 
@@ -2604,12 +2609,12 @@ class DanmakuManager private constructor(
         val generation = loadGeneration
         maskFetchJob = scope.launch {
             val playerInfo = VideoRepository.getPlayerInfo(bvid, cid).getOrElse {
-                if (showStatus) showMaskStatusToast("已开启智能弹幕遮罩（蒙版信息获取失败）")
+                if (showStatus) showMaskStatusToast(context.getString(R.string.w10b_smart_mask_info_fail))
                 return@launch
             }
             val maskInfo = playerInfo.dmMask?.takeIf { it.maskUrl.isNotBlank() }
             if (maskInfo == null) {
-                if (showStatus) showMaskStatusToast("已开启智能弹幕遮罩（当前视频暂无官方蒙版）")
+                if (showStatus) showMaskStatusToast(context.getString(R.string.w10b_smart_mask_no_official))
                 return@launch
             }
             val bytes = DanmakuRepository.getWebMask(maskInfo.maskUrl)
@@ -2620,7 +2625,7 @@ class DanmakuManager private constructor(
             }
             if (!shouldApplyDanmakuLoadResult(cid, generation, cachedCid, loadGeneration)) return@launch
             if (bytes == null || index.isEmpty()) {
-                if (showStatus) showMaskStatusToast("已开启智能弹幕遮罩（蒙版加载失败）")
+                if (showStatus) showMaskStatusToast(context.getString(R.string.w10b_smart_mask_load_fail))
                 return@launch
             }
             webMaskSource = WebMaskSource(bytes, index, maskInfo.fps)
@@ -2695,6 +2700,7 @@ class DanmakuManager private constructor(
         isPlaying = false
         isLoading = true
         isSeekScrubbing = false
+        releasedParsedDataForBackground = false
         cachedCid = cid
         cachedAid = 0L
         cachedBvid = ""
@@ -2704,6 +2710,7 @@ class DanmakuManager private constructor(
         controller?.replaceMaskFrames(emptyList(), 0L)
         sessionIdentity = sessionIdentity?.copy(cid = cid)
         localSegmentPaths = standardSegmentPaths.toList()
+        localSpecialSegmentPaths = specialSegmentPaths.toList()
         isLocalSegmentSession = true
         totalSegmentCount = standardSegmentPaths.size.coerceAtLeast(1)
         val requestGeneration = ++loadGeneration
@@ -2760,9 +2767,12 @@ class DanmakuManager private constructor(
             return
         }
         Log.d(TAG, "👁️ show()")
-        requestWebMask()
         val alreadyVisible = danmakuView?.visibility == android.view.View.VISIBLE
         danmakuView?.visibility = android.view.View.VISIBLE
+        if (reloadReleasedDanmakuForForeground()) {
+            return
+        }
+        requestWebMask()
         // Host/settings recomposition may request show again. A live, synced surface
         // already owns its timeline; restarting it would clear all on-screen comments.
         if (alreadyVisible && controller != null && timelineSyncedController === controller &&
@@ -2974,6 +2984,26 @@ class DanmakuManager private constructor(
         }
     }
 
+    private fun reloadReleasedDanmakuForForeground(): Boolean {
+        if (!releasedParsedDataForBackground || cachedCid <= 0L || isLoading) return false
+        releasedParsedDataForBackground = false
+        if (isLocalSegmentSession && localSegmentPaths.isNotEmpty()) {
+            loadLocalDanmaku(
+                cid = cachedCid,
+                standardSegmentPaths = localSegmentPaths,
+                specialSegmentPaths = localSpecialSegmentPaths,
+            )
+        } else {
+            loadDanmaku(
+                cid = cachedCid,
+                aid = cachedAid,
+                durationMs = cachedDurationMs,
+                bvid = cachedBvid,
+            )
+        }
+        return true
+    }
+
     fun recoverAfterForeground(
         positionMs: Long,
         playWhenReady: Boolean,
@@ -2981,6 +3011,9 @@ class DanmakuManager private constructor(
         preserveTimeline: Boolean = false
     ) {
         specialLoadingPausedForBackground = false
+        if (isRenderingEnabled && reloadReleasedDanmakuForForeground()) {
+            return
+        }
         requestSpecialDanmakuWindow(positionMs, "foreground_recovery")
         requestWebMask()
         when (
@@ -3182,8 +3215,8 @@ class DanmakuManager private constructor(
         Log.d(TAG, " All references cleared")
     }
 
-    fun trimCachesForBackground() {
-        Log.d(TAG, " trimCachesForBackground: pausing drawing and prefetch")
+    fun trimCachesForBackground(releaseParsedData: Boolean = false) {
+        Log.d(TAG, " trimCachesForBackground: pausing drawing and prefetch (releaseParsedData=$releaseParsedData)")
         specialLoadingPausedForBackground = true
         windowLoadJob?.cancel()
         windowLoadJob = null
@@ -3196,10 +3229,32 @@ class DanmakuManager private constructor(
         specialWindowStartMs = Long.MIN_VALUE
         specialWindowEndMs = Long.MIN_VALUE
         specialDanmaku = ParsedDanmaku(emptyList(), emptyList())
-        sourceAdvancedDanmakuList = activeSegmentIndices.mapNotNull(parsedSegments::get).flatMap { it.advancedList }
-        sourceBasDanmakuList = activeSegmentIndices.mapNotNull(parsedSegments::get).flatMap { it.basList }
+        if (releaseParsedData) {
+            val wasLoading = isLoading
+            loadJob?.cancel()
+            loadJob = null
+            isLoading = false
+            ++loadGeneration
+            val hadLoadedVideo = cachedCid > 0L &&
+                (wasLoading || cachedDanmakuList != null || parsedSegments.isNotEmpty())
+            parsedSegments.clear()
+            activeSegmentIndices = emptyList()
+            cachedDanmakuList = null
+            sourceDanmakuList = null
+            sourceAdvancedDanmakuList = null
+            sourceBasDanmakuList = null
+            sourceCommandDanmakuList = emptyList()
+            mergedAdvancedDanmakuList = emptyList()
+            bpxExternalDanmakuList = emptyList()
+            updateHotDanmakuPresentation(emptyList())
+            releasedParsedDataForBackground = hadLoadedVideo
+        } else {
+            sourceAdvancedDanmakuList = activeSegmentIndices.mapNotNull(parsedSegments::get).flatMap { it.advancedList }
+            sourceBasDanmakuList = activeSegmentIndices.mapNotNull(parsedSegments::get).flatMap { it.basList }
+        }
         _advancedDanmakuFlow.value = emptyList()
         _basDanmakuFlow.value = emptyList()
+        _commandDanmakuFlow.value = emptyList()
         val window = specialWindow
         if (window != null) scope.launch { specialWindowMutex.withLock { window.clearPrograms() } }
         clearWebMaskSource()

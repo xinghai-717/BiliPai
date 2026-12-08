@@ -5,13 +5,22 @@ import com.android.purebilibili.app.StatusBarScrollableContent
 import com.android.purebilibili.core.util.rememberHapticFeedback
 import com.android.purebilibili.core.util.HapticType
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import com.android.purebilibili.core.store.ChapterBarPosition
+import com.android.purebilibili.core.ui.components.AppIcon
 import com.android.purebilibili.core.ui.components.AppSwitch as Switch
 import com.android.purebilibili.core.ui.components.AppText as Text
 import com.android.purebilibili.core.ui.components.appScrollBoundaryHaptics
@@ -23,6 +32,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.android.purebilibili.core.util.FormatUtils
 import com.android.purebilibili.data.model.response.ViewPoint
+import androidx.compose.ui.res.stringResource
+import com.android.purebilibili.R
 
 @Composable
 fun ChapterListPanel(
@@ -33,6 +44,8 @@ fun ChapterListPanel(
     anchorBounds: IntRect? = null,
     isFullscreen: Boolean = false, playerBounds: IntRect? = null,
     showViewPoints: Boolean = true, onShowViewPointsChange: ((Boolean) -> Unit)? = null,
+    chapterBarPosition: ChapterBarPosition = ChapterBarPosition.BOTTOM,
+    onChapterBarPositionChange: ((ChapterBarPosition) -> Unit)? = null,
     useGlassSurface: Boolean = false,
 ) {
     val selectionHaptic = rememberHapticFeedback(com.android.purebilibili.core.ui.AppHapticScene.PLAYER_SEEK)
@@ -42,13 +55,17 @@ fun ChapterListPanel(
     }
     val state = rememberLazyListState(initialFirstVisibleItemIndex = currentIndex.coerceAtLeast(0))
     PlayerDetailPanel(
-        "分段信息", isFullscreen, playerBounds, onDismiss,
+        stringResource(R.string.w9v_chapters_title), isFullscreen, playerBounds, onDismiss,
         draggable = true, useGlassSurface = useGlassSurface,
     ) { requestDismiss ->
-        Row(modifier.fillMaxWidth().height(45.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("分段信息", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+        Row(
+            modifier.fillMaxWidth().height(45.dp).padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(stringResource(R.string.w9v_chapters_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             if (onShowViewPointsChange != null) Switch(checked = showViewPoints, onCheckedChange = onShowViewPointsChange)
-            PanelAction(Icons.Default.Close, "关闭", requestDismiss)
+            PanelAction(Icons.Default.Close, stringResource(R.string.w9v_close), requestDismiss)
         }
         StatusBarScrollableContent(state, overlay = true)
         LazyColumn(

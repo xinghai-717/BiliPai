@@ -1,6 +1,8 @@
 // File: feature/video/ui/components/DanmakuSettingsPanel.kt
 package com.android.purebilibili.feature.video.ui.components.glass
 
+import androidx.compose.ui.res.stringResource
+import com.android.purebilibili.R
 import com.android.purebilibili.feature.video.ui.components.*
 
 import com.android.purebilibili.core.ui.LocalAppThemeConfig
@@ -78,6 +80,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.android.purebilibili.core.ui.AppShapes
 import com.android.purebilibili.core.ui.ContainerLevel
+import com.android.purebilibili.core.ui.AppStatusPillBus
 
 /**
  * 横屏全屏侧栏：分区 Tab 后放宽到 ~45% 屏宽，避免控件拥挤；
@@ -462,6 +465,7 @@ private fun DanmakuBlockManagerDialog(
     var userHashRules by remember(rawRules) { mutableStateOf(initialSections.userHashRules) }
     var inputValue by remember(selectedTabIndex) { mutableStateOf("") }
     var pendingImportResult by remember { mutableStateOf<DanmakuBlockRuleImportResult?>(null) }
+    var showCommunityPacksDialog by remember { mutableStateOf(false) }
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -471,14 +475,14 @@ private fun DanmakuBlockManagerDialog(
                 val raw = withContext(Dispatchers.IO) {
                     context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
                         reader.readText()
-                    } ?: throw IOException("无法读取文件")
+                    } ?: throw IOException(context.getString(R.string.vp_dm_err_read_file))
                 }
                 parseDanmakuBlockRuleImport(raw)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
                 DanmakuBlockRuleImportResult(
-                    errorMessage = error.message?.takeIf(String::isNotBlank) ?: "文件读取失败"
+                    errorMessage = error.message?.takeIf(String::isNotBlank) ?: context.getString(R.string.vp_dm_err_read_file_failed)
                 )
             }
         }
@@ -511,23 +515,19 @@ private fun DanmakuBlockManagerDialog(
                     cloudBaseline = baseline
                     onRulesSave(persistDanmakuBlockManagerSections(baseline))
                     if (manual) {
-                        android.widget.Toast.makeText(
+                        AppStatusPillBus.showOrToast(
                             context,
-                            "已同步云端弹幕屏蔽规则（${mapped.size} 条）",
-                            android.widget.Toast.LENGTH_SHORT
-                        ).show()
+                            context.getString(R.string.vp_dm_cloud_sync_ok, mapped.size))
                     }
                     result.toast?.takeIf { it.isNotBlank() }?.let {
-                        android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_SHORT).show()
+                        AppStatusPillBus.showOrToast(context, it)
                     }
                 }
                 .onFailure { error ->
                     if (manual) {
-                        android.widget.Toast.makeText(
+                        AppStatusPillBus.showOrToast(
                             context,
-                            error.message?.takeIf(String::isNotBlank) ?: "云端规则同步失败",
-                            android.widget.Toast.LENGTH_SHORT
-                        ).show()
+                            error.message?.takeIf(String::isNotBlank) ?: context.getString(R.string.vp_dm_cloud_sync_failed))
                     }
                 }
             cloudSyncInProgress = false
@@ -553,31 +553,38 @@ private fun DanmakuBlockManagerDialog(
         listOf(keywordRules.size, regexRules.size, userHashRules.size)
     }
     val currentHint = when (selectedTabIndex) {
-        0 -> "例如：剧透"
-        1 -> "例如：regex:第\\d+集"
-        else -> "例如：uid:abc123 或 abc123"
+        0 -> stringResource(R.string.vp_dm_ex_keyword)
+        1 -> stringResource(R.string.vp_dm_ex_regex)
+        else -> stringResource(R.string.vp_dm_ex_uid_hash)
+    }
+
+    if (showCommunityPacksDialog) {
+        CommunityDanmakuPackDialog(
+            onImportPack = { result -> pendingImportResult = result },
+            onDismiss = { showCommunityPacksDialog = false },
+        )
     }
 
     pendingImportResult?.let { result ->
         val sections = result.sections
         AppAlertDialog(
             onDismissRequest = { pendingImportResult = null },
-            title = { AppText("导入屏蔽规则") },
+            title = { AppText(stringResource(R.string.vp_dm_import_rules_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     result.errorMessage?.let { AppText(it, color = AppContentColors.error()) }
                     if (result.errorMessage == null) {
                         AppText(
-                            "关键词 ${sections.keywordRules.size} 条 · 正则 ${sections.regexRules.size} 条 · UID ${sections.userHashRules.size} 条"
+                            stringResource(R.string.vp_dm_import_rules_summary, sections.keywordRules.size, sections.regexRules.size, sections.userHashRules.size)
                         )
                         if (result.invalidEntries.isNotEmpty()) {
                             AppText(
-                                "无效规则 ${result.invalidEntries.size} 条，将跳过",
+                                stringResource(R.string.vp_dm_import_invalid_skip, result.invalidEntries.size),
                                 color = AppContentColors.error()
                             )
                         }
                         if (result.skippedDisabledCount > 0) {
-                            AppText("已跳过 ${result.skippedDisabledCount} 条禁用规则")
+                            AppText(stringResource(R.string.vp_dm_import_disabled_skip, result.skippedDisabledCount))
                         }
                     }
                 }
@@ -592,12 +599,12 @@ private fun DanmakuBlockManagerDialog(
                     },
                     enabled = result.canImport
                 ) {
-                    AppText("合并导入")
+                    AppText(stringResource(R.string.vp_dm_merge_import))
                 }
             },
             dismissButton = {
                 AppTextButton(onClick = { pendingImportResult = null }) {
-                    AppText("取消")
+                    AppText(stringResource(R.string.common_cancel))
                 }
             }
         )
@@ -630,13 +637,13 @@ private fun DanmakuBlockManagerDialog(
                 ) {
                     Column {
                         AppText(
-                            text = "屏蔽管理",
+                            text = stringResource(R.string.vp_dm_block_manager),
                             color = panelColors.titleColor,
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold)
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         AppText(
-                            text = "分类维护关键词、正则和 UID(hash) 规则",
+                            text = stringResource(R.string.vp_dm_block_mgr_subtitle),
                             color = panelColors.supportingColor,
                             style = MaterialTheme.typography.bodySmall
                         )
@@ -649,7 +656,7 @@ private fun DanmakuBlockManagerDialog(
                     ) {
                         AppIcon(
                             Icons.Outlined.Close,
-                            contentDescription = "关闭",
+                            contentDescription = stringResource(R.string.common_close),
                             tint = panelColors.resetButtonColor,
                             modifier = Modifier.size(18.dp)
                         )
@@ -660,7 +667,7 @@ private fun DanmakuBlockManagerDialog(
                     // Glass indicator fills the measured slot; native geometry keeps its defaults.
                     liquidGlassAdaptIndicatorToLabel = !com.android.purebilibili.core.ui.LocalAppThemeConfig.current.liquidGlassEnabled,
                     role = com.android.purebilibili.core.ui.components.AppTabRowRole.SECONDARY,
-                    options = listOf("关键词", "正则", "UID(hash)").mapIndexed { index, label ->
+                    options = listOf(stringResource(R.string.vp_dm_tab_keyword), stringResource(R.string.vp_dm_tab_regex), stringResource(R.string.vp_dm_tab_uid_hash)).mapIndexed { index, label ->
                         AppSegmentOption(
                             index,
                             resolveDanmakuBlockManagerTabLabel(label, tabCounts[index]),
@@ -698,10 +705,10 @@ private fun DanmakuBlockManagerDialog(
                     shape = AppShapes.container(ContainerLevel.Card)
                 )
 
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     AppOutlinedButton(
                         onClick = {
@@ -710,13 +717,18 @@ private fun DanmakuBlockManagerDialog(
                             )
                         }
                     ) {
-                        AppText("导入文件")
+                        AppText(stringResource(R.string.vp_dm_import_file))
+                    }
+                    AppOutlinedButton(
+                        onClick = { showCommunityPacksDialog = true }
+                    ) {
+                        AppText(stringResource(R.string.vp_dm_community_packs))
                     }
                     AppOutlinedButton(
                         onClick = { syncCloudRules(manual = true) },
                         enabled = !cloudSyncInProgress
                     ) {
-                        AppText(if (cloudSyncInProgress) "同步中…" else "同步云端")
+                        AppText(stringResource(if (cloudSyncInProgress) R.string.vp_dm_syncing else R.string.vp_dm_sync_cloud))
                     }
                     AppButton(
                         onClick = {
@@ -732,7 +744,7 @@ private fun DanmakuBlockManagerDialog(
                         },
                         enabled = inputValue.isNotBlank()
                     ) {
-                        AppText("添加")
+                        AppText(stringResource(R.string.vp_dm_add))
                     }
                 }
 
@@ -744,7 +756,7 @@ private fun DanmakuBlockManagerDialog(
                     Column(modifier = Modifier.padding(16.dp)) {
                         if (currentRules.isEmpty()) {
                             AppText(
-                                text = "当前分类还没有规则",
+                                text = stringResource(R.string.vp_dm_no_rules_category),
                                 color = panelColors.supportingColor,
                                 style = MaterialTheme.typography.bodySmall
                             )
@@ -770,7 +782,7 @@ private fun DanmakuBlockManagerDialog(
                                             }
                                         }
                                     ) {
-                                        AppText("删除")
+                                        AppText(stringResource(R.string.common_delete))
                                     }
                                 }
                                 if (index != currentRules.lastIndex) {
@@ -786,7 +798,7 @@ private fun DanmakuBlockManagerDialog(
                     horizontalArrangement = Arrangement.End
                 ) {
                     AppTextButton(onClick = onDismiss) {
-                        AppText("取消")
+                        AppText(stringResource(R.string.common_cancel))
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     AppButton(
@@ -822,7 +834,7 @@ private fun DanmakuBlockManagerDialog(
                             onDismiss()
                         }
                     ) {
-                        AppText("保存")
+                        AppText(stringResource(R.string.common_save))
                     }
                 }
             }
@@ -880,7 +892,7 @@ private fun PortraitDanmakuDisplayAreaModeSelector(
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             AppText(
-                text = "竖屏弹幕显示区域",
+                text = stringResource(R.string.vp_dm_portrait_area_title),
                 color = colors.titleColor,
                 style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
             )
@@ -962,14 +974,14 @@ private fun DanmakuAreaSelector(
     data class AreaOption(val value: Float, val label: String, val subLabel: String)
 
     val areaOptions = listOf(
-        AreaOption(0.125f, "1/8", "窄带"),
-        AreaOption(0.25f, "1/4", "顶部"),
-        AreaOption(0.375f, "3/8", "小半"),
-        AreaOption(0.5f, "1/2", "半屏"),
-        AreaOption(0.625f, "5/8", "过半"),
-        AreaOption(0.75f, "3/4", "大部"),
-        AreaOption(0.875f, "7/8", "近全"),
-        AreaOption(1.0f, "全屏", "铺满")
+        AreaOption(0.125f, "1/8", stringResource(R.string.vp_dm_area_narrow)),
+        AreaOption(0.25f, "1/4", stringResource(R.string.vp_dm_area_top)),
+        AreaOption(0.375f, "3/8", stringResource(R.string.vp_dm_area_three_eighths)),
+        AreaOption(0.5f, "1/2", stringResource(R.string.vp_dm_area_half)),
+        AreaOption(0.625f, "5/8", stringResource(R.string.vp_dm_area_five_eighths)),
+        AreaOption(0.75f, "3/4", stringResource(R.string.vp_dm_area_three_quarters)),
+        AreaOption(0.875f, "7/8", stringResource(R.string.vp_dm_area_seven_eighths)),
+        AreaOption(1.0f, stringResource(R.string.vp_dm_area_fullscreen), stringResource(R.string.vp_dm_area_fill))
     )
 
     AppSurface(
@@ -981,7 +993,7 @@ private fun DanmakuAreaSelector(
             modifier = Modifier.padding(16.dp)
         ) {
             AppText(
-                text = "显示区域",
+                text = stringResource(R.string.vp_dm_display_area),
                 color = colors.titleColor,
                 style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
             )
@@ -1122,7 +1134,7 @@ private fun DanmakuSliderItem(
                     ) {
                         AppIcon(
                             imageVector = Icons.Outlined.Refresh,
-                            contentDescription = "重置",
+                            contentDescription = stringResource(R.string.vp_dm_reset),
                             tint = colors.resetButtonColor,
                             modifier = Modifier.size(20.dp)
                         )

@@ -1,6 +1,7 @@
 // 文件路径: feature/video/ui/components/EmotePanelSheet.kt
 package com.android.purebilibili.feature.video.ui.components
 
+import com.android.purebilibili.core.ui.components.PageAwareAsyncImage
 import com.android.purebilibili.core.ui.AppContentColors
 
 import coil3.request.crossfade
@@ -27,13 +28,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import com.android.purebilibili.data.model.response.EmotePackage
 import com.android.purebilibili.data.model.response.EmoteItem
 import com.android.purebilibili.core.ui.AdaptiveLoadingIndicator
 import com.android.purebilibili.core.ui.AppShapes
 import com.android.purebilibili.core.ui.ContainerLevel
+import androidx.compose.ui.res.stringResource
+import com.android.purebilibili.R
 
 /**
  * [新增] 表情选择面板组件
@@ -68,7 +70,7 @@ fun EmotePanelSheet(
                     .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
                 AppText(
-                    text = "表情",
+                    text = stringResource(R.string.w10v_emoji),
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = AppContentColors.primaryText()
                 )
@@ -91,7 +93,7 @@ fun EmotePanelSheet(
                     contentAlignment = Alignment.Center
                 ) {
                     AppText(
-                        text = "暂无表情包",
+                        text = stringResource(R.string.w10v_no_emote_packages),
                         color = AppContentColors.secondaryText(),
                         style = MaterialTheme.typography.bodyMedium
                     )
@@ -171,7 +173,7 @@ private fun EmoteGridItem(
             .padding(4.dp),
         contentAlignment = Alignment.Center
     ) {
-        AsyncImage(
+        PageAwareAsyncImage(
             model = emoteRequest,
             contentDescription = emote.text,
             modifier = Modifier.fillMaxSize()

@@ -1,12 +1,25 @@
 package com.android.purebilibili.feature.audio.screen
 
+import androidx.annotation.StringRes
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
+import com.android.purebilibili.R
 import com.android.purebilibili.core.store.SettingsManager
 import com.android.purebilibili.feature.video.ui.components.PlayerMenuEntry
 
-internal enum class MusicMoreMenuGroup(val title: String) {
-    PLAYBACK("播放控制"),
-    APPEARANCE("外观样式"),
-    TOOLS("工具"),
+internal enum class MusicMoreMenuGroup(val title: String, @StringRes val titleRes: Int) {
+    PLAYBACK("播放控制", R.string.w9u_music_menu_group_playback),
+    APPEARANCE("外观样式", R.string.w9u_music_menu_group_appearance),
+    TOOLS("工具", R.string.w9u_music_menu_group_tools),
+}
+
+@Composable
+internal fun MusicMoreMenuGroup.localizedTitle(): String = stringResource(titleRes)
+
+@Composable
+internal fun SettingsManager.MusicPlayerUiStyle.localizedLabel(): String = when (this) {
+    SettingsManager.MusicPlayerUiStyle.ALBUM -> stringResource(R.string.w9u_music_ui_style_album)
+    SettingsManager.MusicPlayerUiStyle.PODCAST -> stringResource(R.string.w9u_music_ui_style_podcast)
 }
 
 internal data class MusicMoreMenuSection(
@@ -20,7 +33,8 @@ internal fun isMusicMoreMenuEntrySupportedForStyle(
 ): Boolean = when (entry) {
     MusicMoreMenuEntry.COVER_STYLE,
     MusicMoreMenuEntry.TITLE_COLLAPSE -> uiStyle == SettingsManager.MusicPlayerUiStyle.ALBUM
-    MusicMoreMenuEntry.PODCAST_VIDEO_PREVIEW -> uiStyle == SettingsManager.MusicPlayerUiStyle.PODCAST
+    MusicMoreMenuEntry.PODCAST_VIDEO_PREVIEW,
+    MusicMoreMenuEntry.PODCAST_CARD_SUBTITLE_OVERLAY -> uiStyle == SettingsManager.MusicPlayerUiStyle.PODCAST
     else -> true
 }
 
@@ -55,6 +69,7 @@ internal enum class MusicMoreMenuEntry(
     // 外观样式
     PLAYER_UI_STYLE("player_ui_style", "听视频界面", MusicMoreMenuGroup.APPEARANCE),
     PODCAST_VIDEO_PREVIEW("podcast_video_preview", "播客卡片画面", MusicMoreMenuGroup.APPEARANCE),
+    PODCAST_CARD_SUBTITLE_OVERLAY("podcast_card_subtitle_overlay", "画面字幕浮层", MusicMoreMenuGroup.APPEARANCE),
     COVER_STYLE("cover_style", "切换封面", MusicMoreMenuGroup.APPEARANCE),
     COVER_MOTION("cover_motion", "封面律动", MusicMoreMenuGroup.APPEARANCE),
     LYRICS_STYLE("lyrics_style", "歌词界面", MusicMoreMenuGroup.APPEARANCE),
@@ -89,4 +104,36 @@ internal enum class MusicMoreMenuEntry(
     PIP("pip", "画中画", MusicMoreMenuGroup.TOOLS),
     NEARBY_HANDOFF("nearby_handoff", "设备接力", MusicMoreMenuGroup.TOOLS),
     ORIENTATION("orientation", "切换横竖屏", MusicMoreMenuGroup.TOOLS),
+}
+
+@Composable
+internal fun MusicMoreMenuEntry.localizedTitle(): String = when (this) {
+    MusicMoreMenuEntry.SPEED -> stringResource(R.string.w9u_music_menu_speed)
+    MusicMoreMenuEntry.SLEEP_TIMER -> stringResource(R.string.w9u_music_menu_sleep_timer)
+    MusicMoreMenuEntry.AUDIO_QUALITY -> stringResource(R.string.w9u_music_menu_audio_quality)
+    MusicMoreMenuEntry.AB_LOOP -> stringResource(R.string.w9u_music_menu_ab_loop)
+    MusicMoreMenuEntry.QUEUE -> stringResource(R.string.w9u_music_menu_queue)
+    MusicMoreMenuEntry.COLLECTION -> stringResource(R.string.w9u_music_menu_collection)
+    MusicMoreMenuEntry.HISTORY -> stringResource(R.string.w9u_music_menu_history)
+    MusicMoreMenuEntry.VIDEO_MODE -> stringResource(R.string.w9u_music_menu_video_mode)
+    MusicMoreMenuEntry.PLAYER_UI_STYLE -> stringResource(R.string.w9u_music_menu_player_ui_style)
+    MusicMoreMenuEntry.PODCAST_VIDEO_PREVIEW -> stringResource(R.string.w9u_music_menu_podcast_video_preview)
+    MusicMoreMenuEntry.PODCAST_CARD_SUBTITLE_OVERLAY -> stringResource(R.string.w9u_music_menu_podcast_card_subtitle_overlay)
+    MusicMoreMenuEntry.COVER_STYLE -> stringResource(R.string.w9u_music_menu_cover_style)
+    MusicMoreMenuEntry.COVER_MOTION -> stringResource(R.string.w9u_music_menu_cover_motion)
+    MusicMoreMenuEntry.LYRICS_STYLE -> stringResource(R.string.w9u_music_menu_lyrics_style)
+    MusicMoreMenuEntry.THEME_COLOR -> stringResource(R.string.w9u_music_menu_theme_color)
+    MusicMoreMenuEntry.TITLE_COLLAPSE -> stringResource(R.string.w9u_music_menu_title_collapse)
+    MusicMoreMenuEntry.LAYOUT_AUTO -> stringResource(R.string.w9u_music_menu_layout_auto)
+    MusicMoreMenuEntry.LAYOUT_SPLIT -> stringResource(R.string.w9u_music_menu_layout_split)
+    MusicMoreMenuEntry.LAYOUT_TABLETOP -> stringResource(R.string.w9u_music_menu_layout_tabletop)
+    MusicMoreMenuEntry.LYRICS_SEARCH -> stringResource(R.string.w9u_music_menu_lyrics_search)
+    MusicMoreMenuEntry.SUBTITLE_SETTINGS -> stringResource(R.string.w9u_music_menu_subtitle_settings)
+    MusicMoreMenuEntry.FAVORITE -> stringResource(R.string.w9u_music_menu_favorite)
+    MusicMoreMenuEntry.DOWNLOAD -> stringResource(R.string.w9u_music_menu_download)
+    MusicMoreMenuEntry.SHARE -> stringResource(R.string.w9u_music_menu_share)
+    MusicMoreMenuEntry.IMPORT_PLAYLIST -> stringResource(R.string.w9u_music_menu_import_playlist)
+    MusicMoreMenuEntry.PIP -> stringResource(R.string.w9u_music_menu_pip)
+    MusicMoreMenuEntry.NEARBY_HANDOFF -> stringResource(R.string.w9u_music_menu_nearby_handoff)
+    MusicMoreMenuEntry.ORIENTATION -> stringResource(R.string.w9u_music_menu_orientation)
 }

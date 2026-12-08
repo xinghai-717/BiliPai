@@ -6,7 +6,9 @@ import com.android.purebilibili.core.util.appendDistinctByKey
 import com.android.purebilibili.core.util.prependDistinctByKey
 import com.android.purebilibili.data.model.response.DynamicItem
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.collections.immutable.toPersistentMap
 import kotlin.math.max
+import com.android.purebilibili.R
 
 // 头像、名称基线及字体下行（如英文 y）都需要落在裁切边界内。
 internal const val DynamicHorizontalUserListReservedHeightDp = 96
@@ -160,13 +162,13 @@ internal fun resolveDynamicUpPanelUsers(
 ): List<SidebarUser> {
     val allItem = SidebarUser(
         uid = DYNAMIC_UP_PANEL_ALL_UID,
-        name = "全部动态",
+        name = w11DynStr(R.string.w11_all_dynamics, "全部动态"),
         face = ""
     )
     val selfItem = selfUid.takeIf { it > 0L }?.let { uid ->
         SidebarUser(
             uid = uid,
-            name = "我",
+            name = w11DynStr(R.string.w11_me, "我"),
             face = selfFace
         )
     }
@@ -174,6 +176,46 @@ internal fun resolveDynamicUpPanelUsers(
         user.uid == DYNAMIC_UP_PANEL_ALL_UID || (selfUid > 0L && user.uid == selfUid)
     }
     return listOfNotNull(allItem, selfItem) + rest
+}
+
+internal fun sortDynamicFollowedUsers(
+    users: List<SidebarUser>,
+    pinnedUserIds: Set<Long>,
+    hiddenUserIds: Set<Long>,
+    showHidden: Boolean,
+    sortUpdateMids: Set<Long>,
+    sortMode: com.android.purebilibili.core.store.home.DynamicUpListSortMode,
+): List<SidebarUser> {
+    val comparator = when (sortMode) {
+        com.android.purebilibili.core.store.home.DynamicUpListSortMode.UPDATES_FIRST ->
+            compareByDescending<SidebarUser> { it.isPinned }
+                .thenByDescending { it.isLive }
+                .thenByDescending { it.uid in sortUpdateMids }
+                .thenByDescending { it.lastActiveTs }
+                .thenBy { it.name }
+        com.android.purebilibili.core.store.home.DynamicUpListSortMode.RECENT_ACTIVE ->
+            compareByDescending<SidebarUser> { it.isPinned }
+                .thenByDescending { it.isLive }
+                .thenByDescending { it.lastActiveTs }
+                .thenBy { it.name }
+        com.android.purebilibili.core.store.home.DynamicUpListSortMode.UPDATES_ONLY_PRIORITY ->
+            compareByDescending<SidebarUser> { it.isPinned }
+                .thenByDescending { it.uid in sortUpdateMids }
+                .thenByDescending { it.lastActiveTs }
+                .thenBy { it.name }
+        com.android.purebilibili.core.store.home.DynamicUpListSortMode.NAME_ASC ->
+            compareByDescending<SidebarUser> { it.isPinned }
+                .thenBy { it.name }
+    }
+    return users
+        .map { user ->
+            user.copy(
+                isPinned = pinnedUserIds.contains(user.uid),
+                isHidden = hiddenUserIds.contains(user.uid),
+            )
+        }
+        .filter { showHidden || !it.isHidden }
+        .sortedWith(comparator)
 }
 
 internal fun isDynamicUpPanelAllShortcut(uid: Long?): Boolean {
@@ -578,6 +620,28 @@ internal fun resolveDynamicTimelinePageForLoadStart(
     }
 }
 
+/** 动态时间流单标签本地上限，防止长会话无限追加导致堆内存持续膨胀。 */
+internal const val DYNAMIC_FEED_MAX_ITEMS = 300
+
+internal fun trimInactiveDynamicTimelinePagesForBackground(state: DynamicUiState): DynamicUiState {
+    if (state.timelinePages.isEmpty()) return state
+    val activeType = state.timelineRequestType
+    var changed = false
+    val trimmed = state.timelinePages.entries.associate { (type, page) ->
+        if (type == activeType || (page.items.isEmpty() && !page.isLoading && page.error == null)) {
+            type to page
+        } else {
+            changed = true
+            type to DynamicTimelinePageState()
+        }
+    }
+    return if (changed) {
+        state.copy(timelinePages = trimmed.toPersistentMap())
+    } else {
+        state
+    }
+}
+
 internal fun resolveDynamicTimelinePageAfterSuccess(
     currentPage: DynamicTimelinePageState,
     incomingItems: List<DynamicItem>,
@@ -593,7 +657,7 @@ internal fun resolveDynamicTimelinePageAfterSuccess(
         existingItems = currentItems,
         incomingItems = incomingItems
     )
-    val mergedItems = when {
+    val rawMergedItems = when {
         canUseIncrementalRefresh -> sortDynamicTimelineItemsByPublishTime(
             prependDistinctByKey(
                 existing = currentItems,
@@ -608,6 +672,8 @@ internal fun resolveDynamicTimelinePageAfterSuccess(
             keySelector = ::dynamicFeedItemKey
         )
     }
+    val reachedCap = rawMergedItems.size > DYNAMIC_FEED_MAX_ITEMS
+    val mergedItems = if (reachedCap) rawMergedItems.take(DYNAMIC_FEED_MAX_ITEMS) else rawMergedItems
     val boundary = when {
         canUseIncrementalRefresh -> resolveIncrementalRefreshBoundary(
             existingKeys = currentItems.map(::dynamicFeedItemKey),
@@ -623,7 +689,7 @@ internal fun resolveDynamicTimelinePageAfterSuccess(
         items = mergedItems.toImmutableList(),
         isLoading = false,
         error = null,
-        hasMore = hasMore,
+        hasMore = hasMore && mergedItems.size < DYNAMIC_FEED_MAX_ITEMS,
         incrementalRefreshBoundaryKey = boundary.boundaryKey,
         incrementalPrependedCount = boundary.prependedCount,
         errorSource = DynamicFeedErrorSource.NONE,
@@ -763,4 +829,29 @@ internal fun resolveDynamicFeedStateAfterFailure(
         error = errorMessage,
         errorSource = source
     )
+}
+
+/**
+ * 合并服务端未读 UP 集合与本会话已读集合：
+ * - 已读 UP 在服务端仍返回未读且无更新动态时继续隐藏红点，避免下拉刷新后红点复现；
+ * - 若已读 UP 在动态流中出现了比已读快照更新的动态 ID，则立即重新触发红点；
+ * - 当前正在查看的 UP 不显示红点；
+ * - 服务端已清零的 UP 会从已读集合回收，确保其后续发新动态时红点重新出现。
+ */
+internal fun reconcileDynamicUplistUpdateMids(
+    serverMids: Set<Long>,
+    dismissedMids: Set<Long>,
+    dismissedSeenDynamicIds: Map<Long, String> = emptyMap(),
+    latestFeedDynamicIdsByMid: Map<Long, String> = emptyMap(),
+    selectedUserId: Long? = null,
+): Pair<Set<Long>, Set<Long>> {
+    val reopenedByNewDynamic = dismissedMids.filter { mid ->
+        val seenId = dismissedSeenDynamicIds[mid]
+        val latestId = latestFeedDynamicIdsByMid[mid]
+        !seenId.isNullOrBlank() && !latestId.isNullOrBlank() && latestId != seenId
+    }.toSet()
+    val effectiveServerMids = serverMids + reopenedByNewDynamic
+    val retainedDismissed = (dismissedMids - reopenedByNewDynamic).intersect(effectiveServerMids)
+    val visibleMids = (effectiveServerMids - retainedDismissed) - setOfNotNull(selectedUserId)
+    return visibleMids to retainedDismissed
 }

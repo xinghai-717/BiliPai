@@ -81,6 +81,28 @@ class BackgroundPlaybackPolicyTest {
     }
 
     @Test
+    fun explicitMiniPlayerEntryOverridesStopOnExit() {
+        assertTrue(
+            shouldShowInAppMiniPlayerByPolicy(
+                mode = SettingsManager.MiniPlayerMode.OFF,
+                isActive = true,
+                isNavigatingToVideo = false,
+                stopPlaybackOnExit = true,
+                forcedByUser = true,
+            )
+        )
+        assertFalse(
+            shouldShowInAppMiniPlayerByPolicy(
+                mode = SettingsManager.MiniPlayerMode.OFF,
+                isActive = true,
+                isNavigatingToVideo = false,
+                stopPlaybackOnExit = true,
+                forcedByUser = false,
+            )
+        )
+    }
+
+    @Test
     fun stopOnExitDisablesSystemPip() {
         assertFalse(
             shouldEnterPipByPolicy(
@@ -1509,6 +1531,58 @@ class BackgroundPlaybackPolicyTest {
                 MiniPlayerManager.ACTION_PREVIOUS
             ),
             resolveExternalTransportActionOrder().toList()
+        )
+    }
+
+    @Test
+    fun longIdleBackgroundPlayerTeardownRequiresUnretainedStoppedBackgroundPlayer() {
+        assertTrue(
+            shouldTeardownLongIdleBackgroundPlayer(
+                isInBackground = true,
+                didApplyIdleRelease = true,
+                ownsBackgroundPlayer = true,
+                isPageRetained = false,
+                isPipActiveOrPending = false,
+                isRemoteAudioActive = false,
+                isPlaying = false,
+                playWhenReady = false,
+            )
+        )
+        assertFalse(
+            shouldTeardownLongIdleBackgroundPlayer(
+                isInBackground = true,
+                didApplyIdleRelease = true,
+                ownsBackgroundPlayer = true,
+                isPageRetained = true,
+                isPipActiveOrPending = false,
+                isRemoteAudioActive = false,
+                isPlaying = false,
+                playWhenReady = false,
+            )
+        )
+        assertFalse(
+            shouldTeardownLongIdleBackgroundPlayer(
+                isInBackground = true,
+                didApplyIdleRelease = true,
+                ownsBackgroundPlayer = true,
+                isPageRetained = false,
+                isPipActiveOrPending = true,
+                isRemoteAudioActive = false,
+                isPlaying = false,
+                playWhenReady = false,
+            )
+        )
+        assertFalse(
+            shouldTeardownLongIdleBackgroundPlayer(
+                isInBackground = false,
+                didApplyIdleRelease = true,
+                ownsBackgroundPlayer = true,
+                isPageRetained = false,
+                isPipActiveOrPending = false,
+                isRemoteAudioActive = false,
+                isPlaying = false,
+                playWhenReady = false,
+            )
         )
     }
 }

@@ -1,12 +1,12 @@
 package com.android.purebilibili.feature.video.ui.components
 
+import androidx.compose.ui.res.stringResource
+import com.android.purebilibili.R
 import com.android.purebilibili.app.StatusBarScrollToTopHandler
 
 import com.android.purebilibili.core.util.animateScrollToTop
 
 import com.android.purebilibili.core.ui.AppContentColors
-
-import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalAnimationApi
 import androidx.compose.animation.core.MutableTransitionState
@@ -116,6 +116,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 import com.android.purebilibili.core.ui.AppShapes
 import com.android.purebilibili.core.ui.ContainerLevel
+import com.android.purebilibili.core.ui.AppStatusPillBus
 
 private const val MAIN_COMMENT_SHEET_HEIGHT_FRACTION = 0.60f
 private const val MAIN_COMMENT_SHEET_SCRIM_ALPHA = 0.5f
@@ -671,7 +672,7 @@ fun VideoCommentSheetHost(
     LaunchedEffect(useBuiltInComposer, commentViewModel, context) {
         if (!useBuiltInComposer) return@LaunchedEffect
         commentViewModel.sendErrorEvents.collect { message ->
-            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+            AppStatusPillBus.showOrToast(context, message, longDuration = true)
         }
     }
     LaunchedEffect(useBuiltInComposer, commentState.composerDrafts.sessionId, commentState.composerDrafts.completedSessionId) {
@@ -681,11 +682,11 @@ fun VideoCommentSheetHost(
     }
     fun openBuiltInComposer(reply: ReplyItem? = null) {
         if (TokenManager.sessDataCache.isNullOrBlank()) {
-            Toast.makeText(context, "请先登录", Toast.LENGTH_SHORT).show()
+            AppStatusPillBus.showOrToast(context, context.getString(R.string.vp_cmt_login_required))
             return
         }
         if (!commentState.canInputComment) {
-            Toast.makeText(context, commentState.rootInputHint.ifBlank { "当前评论区暂不可发言" }, Toast.LENGTH_SHORT).show()
+            AppStatusPillBus.showOrToast(context, commentState.rootInputHint.ifBlank { context.getString(R.string.vp_cmt_disabled_hint) })
             return
         }
         if (reply == null) commentViewModel.cancelReply() else commentViewModel.replyTo(reply)
@@ -1181,7 +1182,7 @@ internal fun VideoCommentMainList(
                             onClick = onRootCommentClick
                         ) {
                             AppText(
-                                text = "说点什么，直接评论 UP 主和大家",
+                                text = stringResource(R.string.vp_cmt_input_placeholder),
                                 color = appearance.secondaryTextColor,
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
@@ -1355,7 +1356,7 @@ private fun NoMoreFooter() {
         contentAlignment = Alignment.Center
     ) {
         AppText(
-            text = "没有更多了",
+            text = stringResource(R.string.vp_cmt_no_more),
             color = appearance.secondaryTextColor,
             fontWeight = FontWeight.Normal
         )

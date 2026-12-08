@@ -2,15 +2,24 @@ package com.android.purebilibili.core.plugin.bpx
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.Base64
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import com.android.purebilibili.core.lifecycle.BackgroundManager
 import com.android.purebilibili.core.network.NetworkModule
 import com.android.purebilibili.core.network.buildAppDns
+import com.android.purebilibili.core.plugin.web.SandboxHttpCalls
+import com.android.purebilibili.core.plugin.web.WebSandboxClient
 import com.android.purebilibili.core.util.Logger
+import com.android.purebilibili.feature.web.WebViewProcessTimerBudget
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -36,15 +45,17 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
+import com.android.purebilibili.R
+import com.android.purebilibili.core.util.localizedString
 
 /**
  * `.bpx` 隔离脚本运行时（Beta）：
  * 1. 严格使用 CookieJar.NO_COOKIES 独立网络栈，物理级阻断 B 站登录 SESSDATA / bili_jct 泄露；
  * 2. 精确校验 `manifest.permissions.networkDomains` 二级域名白名单；
  * 3. 原生桥接 `BiliPai.http.{get, post, streamSse}`、`BiliPai.crypto`、`BiliPai.storage` 与增量 `emit()`；
- * 4. 复用驻留沙盒并在退入后台时自动释放内存，超时异常联动熔断器。
+ * 4. 在 `:web` 进程复用驻留沙盒，由沙盒服务在空闲、解绑或内存压力时释放。
  */
-object BpxSandboxRuntime : BackgroundManager.BackgroundStateListener {
+object BpxSandboxRuntime {
     private const val TAG = "BpxSandbox"
     private val json = Json {
         ignoreUnknownKeys = true
@@ -60,11 +71,11 @@ object BpxSandboxRuntime : BackgroundManager.BackgroundStateListener {
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
             .build()
+            .also { NetworkModule.registerIdleConnectionPool(it.connectionPool) }
     }
 
-    private var appContext: Context? = null
     private var warmWebView: WebView? = null
-    private var listenerRegistered = false
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val activeRuns = ConcurrentHashMap<String, ActiveRunContext>()
 
     private data class ActiveRunContext(
@@ -73,6 +84,7 @@ object BpxSandboxRuntime : BackgroundManager.BackgroundStateListener {
         val storageDir: File,
         val deferred: CompletableDeferred<String>,
         val onEmit: ((String) -> Unit)? = null,
+        val httpCalls: SandboxHttpCalls = SandboxHttpCalls(),
     )
 
     @Serializable
@@ -82,22 +94,18 @@ object BpxSandboxRuntime : BackgroundManager.BackgroundStateListener {
         val headers: Map<String, String> = emptyMap(),
     )
 
-    override fun onEnterBackground() {
-        releaseWarmSandbox()
+    internal fun releaseWarmSandboxLocally() {
+        val view = warmWebView ?: return
+        warmWebView = null
+        destroySandbox(view)
     }
 
-    override fun onEnterForeground() = Unit
-
-    fun releaseWarmSandbox() {
-        val wv = warmWebView ?: return
-        warmWebView = null
-        wv.post {
-            runCatching {
-                wv.stopLoading()
-                wv.removeJavascriptInterface("BpxNativeBridge")
-                wv.destroy()
-            }
+    private fun destroySandbox(view: WebView, rendererGone: Boolean = false) {
+        if (!rendererGone) {
+            view.stopLoading()
+            view.removeJavascriptInterface("BpxNativeBridge")
         }
+        view.destroy()
     }
 
     suspend fun runCompanionSheet(
@@ -108,7 +116,7 @@ object BpxSandboxRuntime : BackgroundManager.BackgroundStateListener {
         onEmit: (BpxSheetDocument) -> Unit,
     ): Result<BpxSheetDocument> = runCatching {
         val script = BpxInstaller.readScriptSource(context, record)
-            ?: throw IllegalStateException("找不到扩展源码文件")
+            ?: throw IllegalStateException(localizedString(R.string.w17_bpx_src_not_found, "找不到扩展源码文件"))
         val entryFn = mount.entry?.takeIf { it.isNotBlank() } ?: "onOpenSheet"
         val settingsJson = buildSettingsJson(record)
         val rawResult = executeInSandbox(
@@ -127,6 +135,7 @@ object BpxSandboxRuntime : BackgroundManager.BackgroundStateListener {
         )
         json.decodeFromString(BpxSheetDocument.serializer(), rawResult)
     }.onFailure { err ->
+        currentCoroutineContext().ensureActive()
         Logger.w(TAG, "Companion extension ${record.manifest.id} failed: ${err.message}")
         BpxInstaller.recordCircuitBreakerFailure(context, record.manifest.id)
     }
@@ -138,7 +147,7 @@ object BpxSandboxRuntime : BackgroundManager.BackgroundStateListener {
         commentsSnapshotJson: JsonObject,
     ): Result<BpxCommentCraftResult> = runCatching {
         val script = BpxInstaller.readScriptSource(context, record)
-            ?: throw IllegalStateException("找不到扩展源码文件")
+            ?: throw IllegalStateException(localizedString(R.string.w17_bpx_src_not_found, "找不到扩展源码文件"))
         val entryFn = mount.entry?.takeIf { it.isNotBlank() } ?: "enhanceComments"
         val settingsJson = buildSettingsJson(record)
         val rawResult = executeInSandbox(
@@ -153,6 +162,7 @@ object BpxSandboxRuntime : BackgroundManager.BackgroundStateListener {
         )
         json.decodeFromString(BpxCommentCraftResult.serializer(), rawResult)
     }.onFailure { err ->
+        currentCoroutineContext().ensureActive()
         Logger.w(TAG, "Community craft extension ${record.manifest.id} failed: ${err.message}")
         BpxInstaller.recordCircuitBreakerFailure(context, record.manifest.id)
     }
@@ -200,7 +210,7 @@ object BpxSandboxRuntime : BackgroundManager.BackgroundStateListener {
         videos: List<com.android.purebilibili.data.model.response.VideoItem>,
     ): Result<List<BpxLensScoreItem>> = runCatching {
         val script = BpxInstaller.readScriptSource(context, record)
-            ?: throw IllegalStateException("找不到扩展源码文件")
+            ?: throw IllegalStateException(localizedString(R.string.w17_bpx_src_not_found, "找不到扩展源码文件"))
         val entryFn = mount.entry?.takeIf { it.isNotBlank() } ?: "rerankCandidates"
         val reqJson = buildJsonObject {
             put(
@@ -238,6 +248,7 @@ object BpxSandboxRuntime : BackgroundManager.BackgroundStateListener {
             rawResult,
         )
     }.onFailure { err ->
+        currentCoroutineContext().ensureActive()
         Logger.w(TAG, "Home lens extension ${record.manifest.id} failed: ${err.message}")
         BpxInstaller.recordCircuitBreakerFailure(context, record.manifest.id)
     }
@@ -268,7 +279,7 @@ object BpxSandboxRuntime : BackgroundManager.BackgroundStateListener {
             val mount = rec.manifest.mounts.firstOrNull { it.slot == "player.track" } ?: continue
             runCatching {
                 val script = BpxInstaller.readScriptSource(context, rec)
-                    ?: throw IllegalStateException("找不到扩展源码文件")
+                    ?: throw IllegalStateException(localizedString(R.string.w17_bpx_src_not_found, "找不到扩展源码文件"))
                 val entryFn = mount.entry?.takeIf { it.isNotBlank() } ?: "loadTracks"
                 val settingsJson = buildSettingsJson(rec)
                 val raw = executeInSandbox(
@@ -285,6 +296,7 @@ object BpxSandboxRuntime : BackgroundManager.BackgroundStateListener {
             }.onSuccess { result ->
                 merged.addAll(result.danmaku.take(2_500))
             }.onFailure { err ->
+                currentCoroutineContext().ensureActive()
                 Logger.w(TAG, "Player track extension ${rec.manifest.id} failed: ${err.message}")
                 BpxInstaller.recordCircuitBreakerFailure(context, rec.manifest.id)
             }
@@ -299,14 +311,10 @@ object BpxSandboxRuntime : BackgroundManager.BackgroundStateListener {
     @SuppressLint("SetJavaScriptEnabled")
     private suspend fun ensureSandboxWebView(ctx: Context): WebView = withContext(Dispatchers.Main) {
         val app = ctx.applicationContext
-        appContext = app
-        if (!listenerRegistered) {
-            listenerRegistered = true
-            BackgroundManager.addListener(this@BpxSandboxRuntime)
-        }
         warmWebView?.let { return@withContext it }
 
         val createdReady = CompletableDeferred<Unit>()
+        var rendererGone = false
         val wv = WebView(app).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = false
@@ -319,6 +327,17 @@ object BpxSandboxRuntime : BackgroundManager.BackgroundStateListener {
                 override fun onPageFinished(view: WebView, url: String?) {
                     createdReady.complete(Unit)
                 }
+
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    rendererGone = true
+                    val error = IllegalStateException("BPX WebView renderer exited")
+                    if (warmWebView === view) warmWebView = null
+                    activeRuns.keys.forEach { runId -> WebViewProcessTimerBudget.discard(runId) }
+                    createdReady.completeExceptionally(error)
+                    activeRuns.values.forEach { it.deferred.completeExceptionally(error) }
+                    destroySandbox(view, rendererGone = true)
+                    return true
+                }
             }
             loadDataWithBaseURL(
                 "https://bpx-sandbox.local/",
@@ -328,9 +347,14 @@ object BpxSandboxRuntime : BackgroundManager.BackgroundStateListener {
                 null,
             )
         }
-        createdReady.await()
-        warmWebView = wv
-        wv
+        try {
+            createdReady.await()
+            warmWebView = wv
+            wv
+        } catch (error: Exception) {
+            if (!rendererGone) destroySandbox(wv)
+            throw error
+        }
     }
 
     private suspend fun executeInSandbox(
@@ -342,31 +366,70 @@ object BpxSandboxRuntime : BackgroundManager.BackgroundStateListener {
         arg2Json: String,
         timeoutMs: Long,
         onEmit: ((String) -> Unit)?,
+    ): String {
+        val app = context.applicationContext
+        val safeId = record.manifest.id.replace(Regex("[^A-Za-z0-9_.-]"), "_")
+        val storageDir = File(File(app.filesDir, "bpx_storage"), safeId)
+        val allowedDomains = record.manifest.permissions.networkDomains.map { it.lowercase().trim() }.toSet()
+        return WebSandboxClient.runBpx(
+            context = app,
+            extensionId = record.manifest.id,
+            allowedDomains = allowedDomains,
+            storageDirPath = storageDir.absolutePath,
+            script = script,
+            entryFunction = entryFunction,
+            arg1Json = arg1Json,
+            arg2Json = arg2Json,
+            timeoutMs = timeoutMs,
+            onEmit = onEmit,
+        )
+    }
+
+    internal suspend fun executeLocallyInSandbox(
+        context: Context,
+        extensionId: String,
+        allowedDomains: Set<String>,
+        storageDir: File,
+        script: String,
+        entryFunction: String,
+        arg1Json: String,
+        arg2Json: String,
+        timeoutMs: Long,
+        onEmit: ((String) -> Unit)?,
     ): String = mutex.withLock {
         val runId = UUID.randomUUID().toString()
         val deferred = CompletableDeferred<String>()
-        val safeId = record.manifest.id.replace(Regex("[^A-Za-z0-9_.-]"), "_")
-        val storageDir = File(File(context.applicationContext.filesDir, "bpx_storage"), safeId).also { it.mkdirs() }
-        val allowedDomains = record.manifest.permissions.networkDomains.map { it.lowercase().trim() }.toSet()
-
-        activeRuns[runId] = ActiveRunContext(
-            extensionId = record.manifest.id,
+        val run = ActiveRunContext(
+            extensionId = extensionId,
             allowedDomains = allowedDomains,
             storageDir = storageDir,
             deferred = deferred,
             onEmit = onEmit,
         )
+        activeRuns[runId] = run
         try {
             withTimeout(timeoutMs) {
                 val wv = ensureSandboxWebView(context)
+                WebViewProcessTimerBudget.activate(runId, wv)
                 val harness = buildSandboxHarnessJs(runId, script, entryFunction, arg1Json, arg2Json)
                 withContext(Dispatchers.Main) {
                     wv.evaluateJavascript(harness, null)
                 }
                 deferred.await()
             }
-        } finally {
+        } catch (cancelled: CancellationException) {
             activeRuns.remove(runId)
+            run.httpCalls.cancel()
+            withContext(NonCancellable + Dispatchers.Main.immediate) {
+                WebViewProcessTimerBudget.deactivate(runId)
+                releaseWarmSandboxLocally()
+            }
+            throw cancelled
+        } finally {
+            withContext(NonCancellable + Dispatchers.Main.immediate) {
+                WebViewProcessTimerBudget.deactivate(runId)
+            }
+            activeRuns.remove(runId)?.httpCalls?.cancel()
         }
     }
 
@@ -438,25 +501,25 @@ object BpxSandboxRuntime : BackgroundManager.BackgroundStateListener {
         private fun requireDomainAllowed(run: ActiveRunContext, rawUrl: String): URI {
             val uri = URI(rawUrl.trim())
             val scheme = uri.scheme?.lowercase()
-            require(scheme == "https" || scheme == "http") { "仅支持 HTTP(S) 请求: $rawUrl" }
-            val host = uri.host?.lowercase()?.trim() ?: throw SecurityException("URL 缺少有效域名")
+            require(scheme == "https" || scheme == "http") { localizedString(R.string.w17_sbx_https_only_fmt, "仅支持 HTTP(S) 请求: $rawUrl", rawUrl) }
+            val host = uri.host?.lowercase()?.trim() ?: throw SecurityException(localizedString(R.string.w17_sbx_bad_host, "URL 缺少有效域名"))
             if (host !in run.allowedDomains) {
-                throw SecurityException("拦截未授权域名请求: $host（未在 permissions.networkDomains 中声明）")
+                throw SecurityException(localizedString(R.string.w17_sbx_unauth_domain_fmt, "拦截未授权域名请求: $host（未在 permissions.networkDomains 中声明）", host))
             }
             return uri
         }
 
         @JavascriptInterface
         fun httpGet(runId: String, url: String, headersJson: String): String {
-            val run = activeRuns[runId] ?: throw IllegalStateException("沙盒会话已结束")
+            val run = activeRuns[runId] ?: throw IllegalStateException(localizedString(R.string.w17_sbx_closed, "沙盒会话已结束"))
             requireDomainAllowed(run, url)
             val req = Request.Builder()
                 .url(url)
                 .headers(parseHeaders(headersJson))
                 .get()
                 .build()
-            isolatedHttpClient.newCall(req).execute().use { resp ->
-                return json.encodeToString(
+            return run.httpCalls.execute(isolatedHttpClient.newCall(req)) { resp ->
+                json.encodeToString(
                     SandboxHttpResponse(
                         status = resp.code,
                         body = resp.body.string(),
@@ -468,7 +531,7 @@ object BpxSandboxRuntime : BackgroundManager.BackgroundStateListener {
 
         @JavascriptInterface
         fun httpPost(runId: String, url: String, body: String, headersJson: String): String {
-            val run = activeRuns[runId] ?: throw IllegalStateException("沙盒会话已结束")
+            val run = activeRuns[runId] ?: throw IllegalStateException(localizedString(R.string.w17_sbx_closed, "沙盒会话已结束"))
             requireDomainAllowed(run, url)
             val headers = parseHeaders(headersJson)
             val contentType = headers["Content-Type"] ?: "application/json; charset=utf-8"
@@ -477,8 +540,8 @@ object BpxSandboxRuntime : BackgroundManager.BackgroundStateListener {
                 .headers(headers)
                 .post(body.toRequestBody(contentType.toMediaTypeOrNull()))
                 .build()
-            isolatedHttpClient.newCall(req).execute().use { resp ->
-                return json.encodeToString(
+            return run.httpCalls.execute(isolatedHttpClient.newCall(req)) { resp ->
+                json.encodeToString(
                     SandboxHttpResponse(
                         status = resp.code,
                         body = resp.body.string(),
@@ -490,7 +553,7 @@ object BpxSandboxRuntime : BackgroundManager.BackgroundStateListener {
 
         @JavascriptInterface
         fun httpStreamSse(runId: String, cbId: String, url: String, initJson: String): String {
-            val run = activeRuns[runId] ?: return "沙盒会话已结束"
+            val run = activeRuns[runId] ?: return localizedString(R.string.w17_sbx_closed, "沙盒会话已结束")
             return try {
                 requireDomainAllowed(run, url)
                 val initObj = json.parseToJsonElement(initJson) as? JsonObject ?: JsonObject(emptyMap())
@@ -509,9 +572,9 @@ object BpxSandboxRuntime : BackgroundManager.BackgroundStateListener {
                     val ct = headers["Content-Type"] ?: "application/json; charset=utf-8"
                     reqBuilder.post(bodyStr.toRequestBody(ct.toMediaTypeOrNull()))
                 }
-                isolatedHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                run.httpCalls.execute(isolatedHttpClient.newCall(reqBuilder.build())) { resp ->
                     if (!resp.isSuccessful) {
-                        return "HTTP ${resp.code}: ${resp.body.string().take(180)}"
+                        return@execute "HTTP ${resp.code}: ${resp.body.string().take(180)}"
                     }
                     val source = resp.body.source()
                     while (!source.exhausted() && activeRuns.containsKey(runId)) {
@@ -519,16 +582,17 @@ object BpxSandboxRuntime : BackgroundManager.BackgroundStateListener {
                         if (line.startsWith("data:")) {
                             val dataPayload = line.removePrefix("data:").trim()
                             if (dataPayload.isNotEmpty()) {
-                                val wv = warmWebView
                                 val jsCall = "globalThis.__bpxOnSseEvent && globalThis.__bpxOnSseEvent(${json.encodeToString(cbId)}, ${json.encodeToString(dataPayload)});"
-                                wv?.post { wv.evaluateJavascript(jsCall, null) }
+                                mainHandler.post {
+                                    if (activeRuns.containsKey(runId)) warmWebView?.evaluateJavascript(jsCall, null)
+                                }
                             }
                         }
                     }
+                    ""
                 }
-                ""
             } catch (e: Exception) {
-                e.message ?: "SSE 请求失败"
+                e.message ?: localizedString(R.string.w17_sbx_sse_fail, "SSE 请求失败")
             }
         }
 
@@ -545,7 +609,7 @@ object BpxSandboxRuntime : BackgroundManager.BackgroundStateListener {
         @JavascriptInterface
         fun rejectRun(runId: String, message: String) {
             activeRuns[runId]?.deferred?.completeExceptionally(
-                IllegalStateException(message.ifBlank { "扩展脚本执行异常" })
+                IllegalStateException(message.ifBlank { localizedString(R.string.w17_sbx_exec_err, "扩展脚本执行异常") })
             )
         }
 

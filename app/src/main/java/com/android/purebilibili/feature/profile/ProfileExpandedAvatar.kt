@@ -1,6 +1,7 @@
 /** 头像大图的形变、渐进模糊和文字遮罩。 */
 package com.android.purebilibili.feature.profile
 
+import com.android.purebilibili.core.ui.components.PageAwareAsyncImage
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.Orientation
@@ -36,6 +37,8 @@ import com.android.purebilibili.core.ui.components.AppIcon
 import com.android.purebilibili.core.ui.components.appScrollBoundaryHaptics
 import kotlin.math.min
 import kotlin.math.roundToInt
+import com.android.purebilibili.R
+import androidx.compose.ui.res.stringResource
 
 @Composable
 internal fun ProfileExpandedAvatar(
@@ -112,9 +115,9 @@ internal fun ProfileExpandedAvatar(
                         else Modifier.clearAndSetSemantics {},
                     ),
             ) {
-                AsyncImage(
+                PageAwareAsyncImage(
                     model = request,
-                    contentDescription = "${user.name}的头像大图，点按收起",
+                    contentDescription = stringResource(R.string.w14_prof_avatar_collapse_cd_fmt, user.name),
                     contentScale = ContentScale.Crop,
                     onLoading = { state.reportPhotoLoad(user.face, ProfileAvatarPhotoLoadStatus.Loading) },
                     onSuccess = { state.reportPhotoLoad(user.face, ProfileAvatarPhotoLoadStatus.Ready) },
@@ -128,7 +131,7 @@ internal fun ProfileExpandedAvatar(
                     // Sample the avatar itself and mask its blurred lower edge with a
                     // 56dp gradient, and composites it over the lower photo region.
                     // This layer never samples the statistics, settings or feed below.
-                    AsyncImage(
+                    PageAwareAsyncImage(
                         model = request,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,

@@ -1,6 +1,9 @@
 // 文件路径: feature/home/components/HomeRefreshIndicator.kt
 package com.android.purebilibili.feature.home.components
 
+import com.android.purebilibili.core.ui.components.PageAwareAsyncImage
+import androidx.compose.ui.res.stringResource
+import com.android.purebilibili.R
 import com.android.purebilibili.core.ui.AppContentColors
 
 import com.android.purebilibili.core.ui.AppSpacingTokens
@@ -36,7 +39,6 @@ import com.android.purebilibili.core.plugin.skin.UiSkinAnimatedAsset
 import com.android.purebilibili.core.plugin.skin.UiSkinSurface
 import com.android.purebilibili.core.plugin.skin.assetPath
 import com.android.purebilibili.feature.home.resolvePullRefreshHintText
-import coil3.compose.AsyncImage
 import androidx.compose.ui.layout.ContentScale
 import java.io.File
 
@@ -101,7 +103,7 @@ fun Md3ScreenshotRefreshIndicator(
                     UiSkinAnimatedAsset(
                         path = skinLoadingAnim,
                         size = 42.dp,
-                        contentDescription = "正在刷新",
+                        contentDescription = stringResource(R.string.home_refreshing),
                     )
                 } else {
                     // Official M3 morphing LoadingIndicator (dynamic primary).
@@ -110,7 +112,7 @@ fun Md3ScreenshotRefreshIndicator(
                     )
                 }
             } else if (skinLoadingFrame != null && !skinLoadingFrame.endsWith(".json", ignoreCase = true)) {
-                AsyncImage(
+                PageAwareAsyncImage(
                     model = File(skinLoadingFrame),
                     contentDescription = null,
                     contentScale = ContentScale.Fit,
@@ -133,7 +135,11 @@ fun Md3ScreenshotRefreshIndicator(
             if (hintText.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(AppSpacingTokens.Small + AppSpacingTokens.Micro))
                 AppText(
-                    text = if (hintText == "松手刷新") "松开刷新" else hintText,
+                    text = if (hintText == stringResource(R.string.home_pull_release_to_refresh) || hintText == stringResource(R.string.w11_release_to_refresh) || hintText == "松手刷新") {
+                        stringResource(R.string.home_pull_release_to_refresh)
+                    } else {
+                        hintText
+                    },
                     fontSize = MaterialTheme.typography.bodyMedium.fontSize,
                     lineHeight = MaterialTheme.typography.bodyMedium.lineHeight,
                     fontWeight = FontWeight.SemiBold,
@@ -224,14 +230,14 @@ fun HomeRefreshIndicator(
                     UiSkinAnimatedAsset(
                         path = skinLoadingAnim,
                         size = 34.dp,
-                        contentDescription = "正在刷新",
+                        contentDescription = stringResource(R.string.home_refreshing),
                     )
                 } else {
                     AppPullRefreshLoadingIndicator()
                 }
             } else if (progress > 0.1f) {
                 if (skinLoadingFrame != null && !skinLoadingFrame.endsWith(".json", ignoreCase = true)) {
-                    AsyncImage(
+                    PageAwareAsyncImage(
                         model = File(skinLoadingFrame),
                         contentDescription = null,
                         contentScale = ContentScale.Fit,

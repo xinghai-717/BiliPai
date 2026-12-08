@@ -1,8 +1,6 @@
 package com.android.purebilibili.feature.live
 
 import com.android.purebilibili.core.util.toUserFriendlyMessage
-
-import android.widget.Toast
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import com.android.purebilibili.core.ui.components.appVerticalScroll as verticalScroll
@@ -16,6 +14,9 @@ import com.android.purebilibili.core.ui.components.AppText
 import com.android.purebilibili.core.ui.components.AppTextButton
 import com.android.purebilibili.data.model.response.LiveFeedbackReason
 import kotlinx.coroutines.launch
+import com.android.purebilibili.R
+import androidx.compose.ui.res.stringResource
+import com.android.purebilibili.core.ui.AppStatusPillBus
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -34,10 +35,10 @@ internal fun LiveFeedbackDialog(
         scope.launch {
             try {
                 onSubmit(reason).onSuccess {
-                    Toast.makeText(context, "提交成功", Toast.LENGTH_SHORT).show()
+                    AppStatusPillBus.showOrToast(context, context.getString(R.string.w12_submit_success))
                     onDismiss()
                 }.onFailure {
-                    Toast.makeText(context, it.toUserFriendlyMessage("提交失败，请重试"), Toast.LENGTH_SHORT).show()
+                    AppStatusPillBus.showOrToast(context, it.toUserFriendlyMessage(context.getString(R.string.w12_submit_failed_retry)))
                 }
             } finally { submitting = false }
         }
@@ -45,7 +46,7 @@ internal fun LiveFeedbackDialog(
     if (com.android.purebilibili.core.ui.components.AppGlassMenu(
             expanded = true,
             onDismissRequest = { if (!submitting) onDismiss() },
-            title = "推荐反馈",
+            title = stringResource(R.string.w12_live_feedback_title),
             source = source,
             maxHeight = 400.dp,
         ) {
@@ -65,12 +66,12 @@ internal fun LiveFeedbackDialog(
                         )
                     }
                 }
-                if (submitting) AppText("正在提交…", modifier = Modifier.padding(12.dp))
+                if (submitting) AppText(stringResource(R.string.w12_submitting), modifier = Modifier.padding(12.dp))
             }
         }) return
     AppAlertDialog(
         onDismissRequest = { if (!submitting) onDismiss() },
-        title = { AppText("推荐反馈") },
+        title = { AppText(stringResource(R.string.w12_live_feedback_title)) },
         text = {
             Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
                 card.feedback.forEach { group ->
@@ -85,9 +86,9 @@ internal fun LiveFeedbackDialog(
                     }
                     Spacer(Modifier.height(8.dp))
                 }
-                if (submitting) AppText("正在提交…", color = AppContentColors.secondaryText())
+                if (submitting) AppText(stringResource(R.string.w12_submitting), color = AppContentColors.secondaryText())
             }
         },
-        confirmButton = { AppTextButton(enabled = !submitting, onClick = onDismiss) { AppText("取消") } },
+        confirmButton = { AppTextButton(enabled = !submitting, onClick = onDismiss) { AppText(stringResource(R.string.w12_cancel)) } },
     )
 }

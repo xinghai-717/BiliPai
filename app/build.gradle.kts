@@ -162,8 +162,8 @@ android {
         targetSdk = 37
         // 版本名按发行计划确定；versionCode 每次发布单调 +1
         // 规范：docs/wiki/VERSIONING.md · 更新日志：CHANGELOG.md
-        versionCode = bilipaiVersionCodeOverride ?: 647
-        versionName = bilipaiVersionNameOverride ?: "0.12.2"
+        versionCode = bilipaiVersionCodeOverride ?: 654
+        versionName = bilipaiVersionNameOverride ?: "0.12.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -403,6 +403,8 @@ androidComponents {
 kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+        // 并行执行 JVM 后端 IR → 字节码生成；固定 4 线程在 16GB 开发机上平衡吞吐与堆峰值。
+        freeCompilerArgs.add("-Xbackend-threads=4")
     }
 }
 

@@ -51,13 +51,23 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableSet
+import com.android.purebilibili.core.ui.AppStatusPillBus
 
 internal const val VIDEO_COMMENT_TYPE = 1
 
 // 评论排序模式：只保留最热和最新。
-enum class CommentSortMode(val apiMode: Int, val label: String) {
-    HOT(3, "最热"),
-    NEWEST(2, "最新");
+enum class CommentSortMode(
+    val apiMode: Int,
+    val label: String,
+    @androidx.annotation.StringRes val labelRes: Int,
+) {
+    HOT(3, "最热", com.android.purebilibili.R.string.w10b_sort_hot),
+    NEWEST(2, "最新", com.android.purebilibili.R.string.w10b_sort_newest);
+
+    @androidx.compose.runtime.Composable
+    fun localizedLabel(): String = androidx.compose.ui.res.stringResource(labelRes)
+
+    fun localizedLabel(context: android.content.Context?): String = context?.getString(labelRes) ?: label
 
     companion object {
         fun fromApiMode(mode: Int): CommentSortMode = entries.find { it.apiMode == mode } ?: HOT
@@ -137,8 +147,8 @@ data class CommentUiState(
     // [新增] 当前登录用户 Mid (直接暴露以便 UI 判断是否显示删除按钮)
     val currentMid: Long = 0,
     // [新增] 评论输入控制
-    val rootInputHint: String = "进来唠会嗑呗~",
-    val childInputHint: String = "回复一下吧~",
+    val rootInputHint: String = w10bStr(com.android.purebilibili.R.string.w10b_comment_root_hint, "进来唠会嗑呗~"),
+    val childInputHint: String = w10bStr(com.android.purebilibili.R.string.w10b_comment_child_hint, "回复一下吧~"),
     val canInputComment: Boolean = true,
     val showUpFlag: Boolean = false,
     val pinnedReplyIds: ImmutableSet<Long> = persistentSetOf(),
@@ -583,7 +593,12 @@ class VideoCommentViewModel : ViewModel() {
                 } else {
                     (allReplies + newReplies).distinctBy { it.rpid }
                 }
-                val combinedReplies = sentReplies.merge(remoteReplies)
+                val mergedReplies = sentReplies.merge(remoteReplies)
+                val combinedReplies = if (mergedReplies.size > VIDEO_COMMENT_MAX_ITEMS) {
+                    mergedReplies.take(VIDEO_COMMENT_MAX_ITEMS)
+                } else {
+                    mergedReplies
+                }
                 allReplies = combinedReplies
                 
                 // 统一获取评论总数和结束标志 (兼容 WBI 游客 all_count=0 场景)
@@ -596,8 +611,8 @@ class VideoCommentViewModel : ViewModel() {
                     fallbackCount = current.replyCount
                 )
                 val totalCount = pageResolution.totalCount
-                // 手机入口已按所选接口解析末页；不因本页去重后没有新增而截断有效游标。
-                val isEnd = data.cursor.isEnd
+                // 手机入口已按所选接口解析末页；不因本页去重后没有新增而截断有效游标，到达本地上限时停止继续拉取。
+                val isEnd = data.cursor.isEnd || combinedReplies.size >= VIDEO_COMMENT_MAX_ITEMS
                 
                 android.util.Log.d(
                     "CommentVM",
@@ -654,10 +669,10 @@ class VideoCommentViewModel : ViewModel() {
                     _commentState.update { it.copy(
                         isRepliesLoading = loading, isRepliesRefreshing = refresh && !initialPageApplied && loading,
                         isRepliesEnd = end,
-                        repliesError = if (failure != null && (blocked || cached == null || initialPageApplied)) failure.message ?: "加载评论失败" else null,
+                        repliesError = if (failure != null && (blocked || cached == null || initialPageApplied)) failure.message ?: w10bStr(com.android.purebilibili.R.string.w10b_load_comments_failed, "加载评论失败") else null,
                         commentReadBlocked = blocked || it.commentReadBlocked,
                         canInputComment = if (blocked) false else it.canInputComment,
-                        rootInputHint = if (blocked) failure?.message ?: "评论区暂不可用" else it.rootInputHint,
+                        rootInputHint = if (blocked) failure?.message ?: w10bStr(com.android.purebilibili.R.string.w10b_comments_unavailable, "评论区暂不可用") else it.rootInputHint,
                     ) }
                 }
             }
@@ -1038,9 +1053,9 @@ class VideoCommentViewModel : ViewModel() {
                         paginationOffset = request.offset
                     ).getOrThrow()
                     if (data.resolvedRootId > 0L) threadRootId = data.resolvedRootId
-                    check(data.root?.let { it.rpid == threadRootId } != false) { "回复楼层不匹配，请重试" }
+                    check(data.root?.let { it.rpid == threadRootId } != false) { w10bStr(com.android.purebilibili.R.string.w10b_subreply_root_mismatch, "回复楼层不匹配，请重试") }
                     resolvedRoot = resolveRoutedCommentRootReply(emptyList(), data, threadRootId) ?: resolvedRoot
-                    check(resolvedRoot != null || data.isTargetOnly) { "回复可能已被删除或不可见" }
+                    check(resolvedRoot != null || data.isTargetOnly) { w10bStr(com.android.purebilibili.R.string.w10b_reply_deleted_or_hidden, "回复可能已被删除或不可见") }
                     data
                 }
             },
@@ -1073,7 +1088,12 @@ class VideoCommentViewModel : ViewModel() {
                             localSubReplies.clear()
                             store.repliesFor(threadRootId).forEach { localSubReplies[it.rpid] = it }
                         }
-                        remoteSubReplies = initialRemoteItems + pages.flatMap { it.data.replies.orEmpty() }
+                        val mergedSubReplies = initialRemoteItems + pages.flatMap { it.data.replies.orEmpty() }
+                        remoteSubReplies = if (mergedSubReplies.size > VIDEO_SUB_REPLY_MAX_ITEMS) {
+                            mergedSubReplies.take(VIDEO_SUB_REPLY_MAX_ITEMS)
+                        } else {
+                            mergedSubReplies
+                        }
                         val items = mergeSentSubReplies(remoteSubReplies, localSubReplies.values)
                             .filterNot { it.rpid in removedSubReplyIds || sentReplies.isReplyRemoved(it.rpid) }
                             .toImmutableList()
@@ -1110,11 +1130,13 @@ class VideoCommentViewModel : ViewModel() {
                         targetToOpen = if (ready && page == 1 && readyLast?.data?.isTargetOnly == true) {
                             next.items.firstOrNull { it.rpid == next.targetReplyId }
                         } else null
+                        val reachedSubReplyEnd = states.append.endOfPaginationReached ||
+                            next.items.size >= VIDEO_SUB_REPLY_MAX_ITEMS
                         next.copy(
                             isLoading = states.refresh is LoadState.Loading || states.append is LoadState.Loading,
                             isRefreshing = latest.isRefreshing && states.refresh is LoadState.Loading,
-                            isEnd = states.append.endOfPaginationReached, baseIsEnd = states.append.endOfPaginationReached,
-                            error = failure?.let { it.message ?: "回复加载失败" }
+                            isEnd = reachedSubReplyEnd, baseIsEnd = reachedSubReplyEnd,
+                            error = failure?.let { it.message ?: w10bStr(com.android.purebilibili.R.string.w10b_subreply_load_failed, "回复加载失败") }
                         )
                     }
                     targetToOpen?.let(::openSubReplyConversation)
@@ -1217,7 +1239,7 @@ class VideoCommentViewModel : ViewModel() {
                     )) {
                     _subReplyState.update { it.copy(
                         isLoading = loading, isRefreshing = it.isRefreshing && loading, isEnd = end,
-                        error = failure?.let { error -> error.message ?: "对话加载失败" }
+                        error = failure?.let { error -> error.message ?: w10bStr(com.android.purebilibili.R.string.w10b_conversation_load_failed, "对话加载失败") }
                     ) }
                 }
             }
@@ -1260,7 +1282,7 @@ class VideoCommentViewModel : ViewModel() {
         val currentState = _commentState.value
         if (currentState.isSending) return
         if (!currentState.canInputComment) {
-            _sendErrorEvents.trySend(currentState.rootInputHint.ifBlank { "当前评论区暂不可发言" })
+            _sendErrorEvents.trySend(currentState.rootInputHint.ifBlank { w10bStr(com.android.purebilibili.R.string.w10b_comment_disabled_short, "当前评论区暂不可发言") })
             return
         }
         
@@ -1298,7 +1320,7 @@ class VideoCommentViewModel : ViewModel() {
                 if (shouldApplyCommentSubjectResult(sendSubject, currentSubject) &&
                     sendAccount == TokenManager.accountIdentity.value) {
                     _commentState.update { it.copy(isSending = false) }
-                    _sendErrorEvents.trySend(error.message ?: "图片上传失败")
+                    _sendErrorEvents.trySend(error.message ?: w10bStr(com.android.purebilibili.R.string.w10b_image_upload_failed, "图片上传失败"))
                 }
                 return@launch
             }
@@ -1392,14 +1414,14 @@ class VideoCommentViewModel : ViewModel() {
                     sendAccount != TokenManager.accountIdentity.value) return@onFailure
                 android.util.Log.e("CommentVM", " sendComment failed: ${e.message}")
                 _commentState.update { it.copy(isSending = false) }
-                _sendErrorEvents.trySend(e.message ?: "评论发送失败")
+                _sendErrorEvents.trySend(e.message ?: w10bStr(com.android.purebilibili.R.string.w10b_comment_send_failed, "评论发送失败"))
             }
         }
     }
 
     private suspend fun uploadCommentPictures(imageUris: List<Uri>): Result<List<ReplyPicture>> {
         if (imageUris.isEmpty()) return Result.success(emptyList())
-        val context = NetworkModule.appContext ?: return Result.failure(Exception("应用上下文不可用"))
+        val context = NetworkModule.appContext ?: return Result.failure(Exception(w10bStr(com.android.purebilibili.R.string.w10b_app_context_unavailable, "应用上下文不可用")))
         return withContext(Dispatchers.IO) {
             runCatching {
                 imageUris.take(9).mapIndexed { index, uri ->
@@ -1506,7 +1528,7 @@ class VideoCommentViewModel : ViewModel() {
                     result.onFailure { error ->
                         if (error is CancellationException) throw error
                         applyAction(previousAction)
-                        showCommentActionError(error.message ?: "操作失败，请重试")
+                        showCommentActionError(error.message ?: w10bStr(com.android.purebilibili.R.string.w10b_op_failed_retry, "操作失败，请重试"))
                     }
                 }
             } finally {
@@ -1516,7 +1538,7 @@ class VideoCommentViewModel : ViewModel() {
     }
 
     private fun showCommentActionError(message: String) {
-        android.widget.Toast.makeText(NetworkModule.appContext, message, android.widget.Toast.LENGTH_SHORT).show()
+        AppStatusPillBus.showOrToast(NetworkModule.appContext, message)
     }
 
     /** 加载只更新未被本次会话操作覆盖的服务器状态。 */
@@ -1668,7 +1690,7 @@ class VideoCommentViewModel : ViewModel() {
                     if (error is CancellationException) throw error
                     _commentState.update { it.copy(dissolvingIds = (it.dissolvingIds - rpid).toImmutableSet()) }
                     _subReplyState.update { it.copy(dissolvingIds = (it.dissolvingIds - rpid).toImmutableSet()) }
-                    showCommentActionError(error.message ?: "删除失败，请重试")
+                    showCommentActionError(error.message ?: w10bStr(com.android.purebilibili.R.string.w10b_delete_failed_retry, "删除失败，请重试"))
                 }
             } finally {
                 pendingDeletes.remove(operation)

@@ -1,5 +1,6 @@
 package com.android.purebilibili.feature.profile
 
+import com.android.purebilibili.core.ui.components.PageAwareAsyncImage
 import com.android.purebilibili.core.ui.AppContentColors
 
 import coil3.request.crossfade
@@ -8,7 +9,6 @@ import com.android.purebilibili.core.ui.components.AppText
 import com.android.purebilibili.core.ui.components.AppTextButton
 
 import android.net.Uri
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.PickVisualMediaRequest
@@ -43,7 +43,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import com.android.purebilibili.R
 import com.android.purebilibili.core.store.HomeWallpaperEffectMode
@@ -68,6 +67,8 @@ import com.android.purebilibili.core.util.PickGalleryVisualMedia
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import com.android.purebilibili.core.util.localizedString
+import com.android.purebilibili.core.ui.AppStatusPillBus
 
 /**
  * 🖼️ 开屏壁纸选择器 (用于设置页)
@@ -136,7 +137,7 @@ fun SplashWallpaperPickerSheet(
                     throw cancelled
                 } catch (error: Exception) {
                     Logger.w("SplashWallpaperPicker", "Unable to import selected wallpaper", error)
-                    Toast.makeText(context, "无法导入壁纸，请确认文件已下载到本机且格式受支持", Toast.LENGTH_LONG).show()
+                    AppStatusPillBus.showOrToast(context, context.getString(R.string.w14_wp_import_unsupported))
                 } finally {
                     isImportingWallpaper = false
                 }
@@ -151,14 +152,14 @@ fun SplashWallpaperPickerSheet(
         }
     }
     val titleText = when (target) {
-        WallpaperPickerTarget.SPLASH -> "选择开屏壁纸"
+        WallpaperPickerTarget.SPLASH -> localizedString(R.string.w14_wp_choose_splash, "选择开屏壁纸")
         WallpaperPickerTarget.HOME -> stringResource(R.string.appearance_home_wallpaper_choose)
-        WallpaperPickerTarget.SUBSCRIPTION_ARTICLE -> "选择正文壁纸"
+        WallpaperPickerTarget.SUBSCRIPTION_ARTICLE -> localizedString(R.string.w14_wp_choose_article, "选择正文壁纸")
     }
     val actionText = when (target) {
-        WallpaperPickerTarget.SPLASH -> "设为开屏壁纸"
+        WallpaperPickerTarget.SPLASH -> localizedString(R.string.w14_wp_set_splash_title, "设为开屏壁纸")
         WallpaperPickerTarget.HOME -> stringResource(R.string.appearance_home_wallpaper_apply)
-        WallpaperPickerTarget.SUBSCRIPTION_ARTICLE -> "设为正文壁纸"
+        WallpaperPickerTarget.SUBSCRIPTION_ARTICLE -> localizedString(R.string.w14_wp_set_article_title, "设为正文壁纸")
     }
 
     val dismissSheet = {
@@ -206,7 +207,7 @@ fun SplashWallpaperPickerSheet(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     AppIconButton(onClick = dismissSheet) {
-                        AppIcon(clearIcon, contentDescription = "关闭")
+                        AppIcon(clearIcon, contentDescription = stringResource(R.string.w14_close))
                     }
 
                     AppText(
@@ -220,7 +221,7 @@ fun SplashWallpaperPickerSheet(
                         enabled = !isLoading,
                         modifier = Modifier.widthIn(min = 48.dp),
                     ) {
-                        AppText(if (isLoading) "加载中" else "刷新")
+                        AppText(stringResource(if (isLoading) R.string.w14_loading else R.string.w14_refresh))
                     }
                 }
             }
@@ -231,13 +232,13 @@ fun SplashWallpaperPickerSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 AppText(
-                    "共 ${officialWallpapers.size} 张 · 历史来源",
+                    stringResource(R.string.w14_wp_total_source_fmt, officialWallpapers.size),
                     style = MaterialTheme.typography.labelSmall,
                     modifier = Modifier.weight(1f),
                 )
                 com.android.purebilibili.data.repository.wallpaperArchiveSources.forEach { (name, url) ->
                     AppTextButton(onClick = { archiveUriHandler.openUri(url) }) {
-                        AppText(if (name == "bili_app_splash") "开屏归档" else "插画归档", style = MaterialTheme.typography.labelSmall)
+                        AppText(stringResource(if (name == "bili_app_splash") R.string.w14_wp_splash_archive else R.string.w14_wp_illu_archive), style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
@@ -262,7 +263,7 @@ fun SplashWallpaperPickerSheet(
                         AppOutlinedButton(onClick = openCustomWallpaperPicker) {
                             AppIcon(photoIcon, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
-                            AppText("从相册选择")
+                            AppText(stringResource(R.string.w14_wp_pick_album))
                         }
                         Spacer(modifier = Modifier.height(16.dp))
                         AdaptiveLoadingIndicator()
@@ -274,16 +275,16 @@ fun SplashWallpaperPickerSheet(
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        AppText(text = error ?: "加载失败", color = AppContentColors.secondaryText())
+                        AppText(text = error ?: stringResource(R.string.w14_load_failed), color = AppContentColors.secondaryText())
                         Spacer(modifier = Modifier.height(12.dp))
                         AppOutlinedButton(onClick = openCustomWallpaperPicker) {
                             AppIcon(photoIcon, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
-                            AppText("从相册选择")
+                            AppText(stringResource(R.string.w14_wp_pick_album))
                         }
                         Spacer(modifier = Modifier.height(8.dp))
                         AppButton(onClick = { viewModel.loadOfficialWallpapers() }) {
-                            AppText("重试")
+                            AppText(stringResource(R.string.w14_retry))
                         }
                     }
                 }
@@ -293,12 +294,12 @@ fun SplashWallpaperPickerSheet(
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        AppText(text = "暂无官方壁纸", color = AppContentColors.secondaryText())
+                        AppText(text = stringResource(R.string.w14_wp_no_official), color = AppContentColors.secondaryText())
                         Spacer(modifier = Modifier.height(12.dp))
                         AppOutlinedButton(onClick = openCustomWallpaperPicker) {
                             AppIcon(photoIcon, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
-                            AppText("从相册选择")
+                            AppText(stringResource(R.string.w14_wp_pick_album))
                         }
                     }
                 }
@@ -324,7 +325,7 @@ fun SplashWallpaperPickerSheet(
                                     onClick = { selectedUrl = ALPINE_PAGE_WALLPAPER_URI },
                                     title = stringResource(R.string.appearance_wallpaper_alpine_daylight),
                                 ) {
-                                    AsyncImage(
+                                    PageAwareAsyncImage(
                                         model = ALPINE_PAGE_WALLPAPER_URI,
                                         contentDescription = null,
                                         contentScale = ContentScale.Crop,
@@ -342,9 +343,9 @@ fun SplashWallpaperPickerSheet(
                             WallpaperSelectionTile(
                                 isSelected = isSelected,
                                 onClick = { selectedUrl = detailUrl },
-                                title = item.title.ifEmpty { "未命名" },
+                                title = item.title.ifEmpty { stringResource(R.string.w14_unnamed) },
                             ) {
-                                AsyncImage(
+                                PageAwareAsyncImage(
                                     model = ImageRequest.Builder(LocalContext.current)
                                         .data(imageUrl)
                                         .crossfade(true)
@@ -386,7 +387,7 @@ fun SplashWallpaperPickerSheet(
                                 WallpaperPickerTarget.SUBSCRIPTION_ARTICLE -> {
                                     viewModel.setAsSubscriptionArticleWallpaper(url, saveToGallery) {
                                         onDismiss()
-                                        Toast.makeText(context, "正文壁纸设置成功", Toast.LENGTH_SHORT).show()
+                                        AppStatusPillBus.showOrToast(context, context.getString(R.string.w14_wp_article_set_ok))
                                     }
                                 }
 
@@ -419,7 +420,7 @@ fun SplashWallpaperPickerSheet(
                                 val done = {
                                     showHomeAdjustmentSheet = false
                                     onDismiss()
-                                    Toast.makeText(context, "壁纸设置成功", Toast.LENGTH_SHORT).show()
+                                    AppStatusPillBus.showOrToast(context, context.getString(R.string.w14_wp_bg_set_ok))
                                 }
                                 if (bundledWallpaperSelected || isUserSelectedSplashWallpaperUri(previewUri)) {
                                     viewModel.setLocalHomeWallpaper(
@@ -461,7 +462,7 @@ fun SplashWallpaperPickerSheet(
                                             tabletScale = tScale
                                         ) {
                                             onDismiss()
-                                            Toast.makeText(context, "自定义壁纸设置成功", Toast.LENGTH_SHORT).show()
+                                            AppStatusPillBus.showOrToast(context, context.getString(R.string.w14_wp_custom_set_ok))
                                         }
                                     } else {
                                         viewModel.setAsSplashWallpaper(
@@ -473,7 +474,7 @@ fun SplashWallpaperPickerSheet(
                                             tabletScale = tScale
                                         ) {
                                             onDismiss()
-                                            Toast.makeText(context, "开屏壁纸设置成功", Toast.LENGTH_SHORT).show()
+                                            AppStatusPillBus.showOrToast(context, context.getString(R.string.w14_wp_splash_set_ok))
                                         }
                                     }
                                 }
@@ -494,7 +495,7 @@ fun SplashWallpaperPickerSheet(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             AppText(
-                                text = "同时保存到相册",
+                                text = stringResource(R.string.w14_wp_also_save_album),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = AppContentColors.primaryText()
                             )
@@ -558,14 +559,14 @@ private fun SplashCustomWallpaperTile(
     WallpaperSelectionTile(
         isSelected = isSelected,
         onClick = onClick,
-        title = "从相册选择",
+        title = stringResource(R.string.w14_wp_pick_album),
         modifier = modifier,
         unselectedBorderColor = MaterialTheme.colorScheme.outlineVariant,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             AppIcon(photoIcon, contentDescription = null, tint = contentColor, modifier = Modifier.size(28.dp))
             Spacer(modifier = Modifier.height(8.dp))
-            AppText("相册", style = MaterialTheme.typography.labelMedium, color = contentColor)
+            AppText(stringResource(R.string.w14_album_short), style = MaterialTheme.typography.labelMedium, color = contentColor)
         }
     }
 }

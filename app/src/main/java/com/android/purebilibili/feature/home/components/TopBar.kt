@@ -1,6 +1,9 @@
 // 文件路径: feature/home/components/TopBar.kt
 package com.android.purebilibili.feature.home.components
 
+import com.android.purebilibili.core.ui.components.PageAwareAsyncImage
+import androidx.compose.ui.res.stringResource
+import com.android.purebilibili.R
 import com.android.purebilibili.navigation.tabSelectedPage
 import com.android.purebilibili.navigation.tabIndicatorPosition
 import androidx.compose.foundation.text.handwriting.handwritingDetector
@@ -101,7 +104,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
-import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import com.android.purebilibili.core.ui.AppIconStyle
 import com.android.purebilibili.core.ui.AppSemanticIconFamily
@@ -871,12 +873,13 @@ fun FluidHomeTopBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 //  左侧：头像
+                val profileDesc = stringResource(R.string.bottom_nav_profile_desc)
                 Box(
                     modifier = Modifier
                         .size(AppChromeSizeTokens.MinimumTouchTarget)
                         .clip(CircleShape)
                         .premiumClickable { onAvatarClick() }
-                        .semantics { contentDescription = "个人中心" },
+                        .semantics { contentDescription = profileDesc },
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
@@ -895,7 +898,7 @@ fun FluidHomeTopBar(
                                     .crossfade(true)
                                     .build()
                             }
-                            AsyncImage(
+                            PageAwareAsyncImage(
                                 model = avatarRequest,
                                 contentDescription = null,
                                 modifier = Modifier.fillMaxSize()
@@ -907,7 +910,9 @@ fun FluidHomeTopBar(
                             ) {
                                 AppIcon(
                                     imageVector = Icons.Filled.Person,
-                                    contentDescription = if (user.isLogin) "用户头像" else "未登录，点击登录",
+                                    contentDescription = stringResource(
+                                        if (user.isLogin) R.string.home_user_avatar else R.string.home_not_logged_in_tap
+                                    ),
                                     tint = AppContentColors.accent(),
                                     modifier = Modifier.fillMaxSize(0.6f),
                                 )
@@ -944,7 +949,7 @@ fun FluidHomeTopBar(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             AppIcon(
                                 Icons.Outlined.Search,
-                                "搜索",
+                                stringResource(R.string.common_search),
                                 tint = AppContentColors.secondaryText().copy(0.5f),
                                 modifier = Modifier.size(AppSpacingTokens.Large + AppSpacingTokens.Micro)
                             )
@@ -960,7 +965,7 @@ fun FluidHomeTopBar(
                 ) {
                     AppIcon(
                         Icons.Outlined.Settings,
-                        contentDescription = "设置",
+                        contentDescription = stringResource(R.string.bottom_nav_settings),
                         tint = AppContentColors.primaryText().copy(alpha = 0.7f),
                         modifier = Modifier.size(AppSpacingTokens.ExtraLarge - AppSpacingTokens.Micro)
                     )
@@ -2437,16 +2442,16 @@ private fun LightweightHomeTopTabs(
                     contentAlignment = Alignment.Center
                 ) {
                     if (!partitionSkinIconPath.isNullOrBlank()) {
-                        AsyncImage(
+                        PageAwareAsyncImage(
                             model = File(partitionSkinIconPath),
-                            contentDescription = "浏览全部分区",
+                            contentDescription = stringResource(R.string.home_browse_all_partitions),
                             contentScale = ContentScale.Fit,
                             modifier = Modifier.size(resolveTopTabSkinPartitionIconSize())
                         )
                     } else {
                         AppIcon(
                             resolveTopTabPartitionIcon(topTabIconFamily),
-                            contentDescription = "浏览全部分区",
+                            contentDescription = stringResource(R.string.home_browse_all_partitions),
                             tint = skinPlainContentColor ?: AppContentColors.secondaryText(),
                             modifier = Modifier.size(actionIconSize)
                         )
@@ -2962,7 +2967,7 @@ private fun LightweightTopTabItem(
         ) {
             if (showIcon) {
                 if (!skinIconPath.isNullOrBlank()) {
-                    AsyncImage(
+                    PageAwareAsyncImage(
                         model = File(skinIconPath),
                         contentDescription = null,
                         contentScale = ContentScale.Fit,

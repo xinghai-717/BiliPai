@@ -1,6 +1,9 @@
 // 文件路径: feature/home/components/HomeHeader.kt
 package com.android.purebilibili.feature.home.components
 
+import com.android.purebilibili.core.ui.components.PageAwareAsyncImage
+import androidx.compose.ui.res.stringResource
+import com.android.purebilibili.R
 import com.android.purebilibili.core.ui.AppContentColors
 import com.android.purebilibili.core.ui.components.AppIcon
 import com.android.purebilibili.core.ui.components.appElasticPress
@@ -71,7 +74,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
 import com.android.purebilibili.core.ui.components.AppExactTouchTargets
 import com.android.purebilibili.core.ui.LocalComponentMotionEnabled
 import com.android.purebilibili.core.ui.LocalSystemReduceMotion
@@ -307,9 +309,9 @@ internal fun resolveHomeTopRightActionContentDescription(
     unreadCount: Int
 ): String {
     if (action != HomeTopRightAction.INBOX || unreadCount == 0) return action.label
-    if (unreadCount == HOME_TOP_RIGHT_BADGE_DOT) return "${action.label}，有未读消息"
+    if (unreadCount == HOME_TOP_RIGHT_BADGE_DOT) return com.android.purebilibili.feature.home.w11HomeStr(R.string.w11_header_unread_dot_fmt, "${action.label}，有未读消息", action.label)
     val badgeText = formatHomeTopRightUnreadBadge(action, unreadCount) ?: return action.label
-    return "${action.label}，$badgeText 条未读"
+    return com.android.purebilibili.feature.home.w11HomeStr(R.string.w11_header_unread_count_fmt, "${action.label}，$badgeText 条未读", action.label, badgeText)
 }
 
 internal fun resolveHomeTopChromeLiquidGlassEnabled(
@@ -1579,9 +1581,10 @@ internal fun HomeTopAvatarButton(
     onClick: () -> Unit,
     content: @Composable () -> Unit,
 ) {
+    val profileContentDesc = stringResource(R.string.bottom_nav_profile_desc)
     Box(
         Modifier.size(touchSize).appActionClickable(onClick = onClick)
-            .semantics { contentDescription = "个人中心" },
+            .semantics { contentDescription = profileContentDesc },
         contentAlignment = Alignment.Center,
     ) {
         // 共享元素锚点必须包裹可见头像内容（并留在按压缩放外层），
@@ -1684,22 +1687,47 @@ internal fun HomeHeader(
         )
     }
     val edgeButtonShape = resolveHomeTopEdgeButtonShape(topChromePolicy)
-    val topActionIcons = resolveHomeTopActionIcons(semanticVisualPolicy.effectiveIconFamily)
-    val searchIconOpticalScale = resolveAppSearchGlyphOpticalScale(semanticVisualPolicy.effectiveIconFamily)
+    val themeTopActionIcons = resolveHomeTopActionIcons(semanticVisualPolicy.effectiveIconFamily)
+    val phosphorSearchIcon = com.android.purebilibili.core.ui.rememberAppPhosphorIconOrNull("Search")
+    val phosphorSettingsIcon = com.android.purebilibili.core.ui.rememberAppPhosphorIconOrNull("Settings")
+    val phosphorInboxIcon = com.android.purebilibili.core.ui.rememberAppPhosphorIconOrNull("MailOutline")
+    val topActionIcons = if (phosphorSearchIcon != null && phosphorSettingsIcon != null && phosphorInboxIcon != null) {
+        HomeTopActionIcons(
+            search = phosphorSearchIcon,
+            settings = phosphorSettingsIcon,
+            inbox = phosphorInboxIcon,
+        )
+    } else {
+        themeTopActionIcons
+    }
+    val searchIconOpticalScale = if (phosphorSearchIcon != null) {
+        1f
+    } else {
+        resolveAppSearchGlyphOpticalScale(semanticVisualPolicy.effectiveIconFamily)
+    }
     val topRightAction = homeSettings?.homeTopRightAction ?: HomeTopRightAction.SETTINGS
     val topRightActionIcon = if (topRightAction == HomeTopRightAction.INBOX) {
         topActionIcons.inbox
     } else {
         topActionIcons.settings
     }
-    val topRightActionContentDescription = resolveHomeTopRightActionContentDescription(
-        action = topRightAction,
-        unreadCount = topRightUnreadCount
-    )
+    val topRightActionLabel = if (topRightAction == HomeTopRightAction.INBOX) {
+        stringResource(R.string.home_top_action_inbox)
+    } else {
+        stringResource(R.string.bottom_nav_settings)
+    }
     val topRightUnreadBadge = formatHomeTopRightUnreadBadge(
         action = topRightAction,
         unreadCount = topRightUnreadCount
     )
+    val topRightActionContentDescription = when {
+        topRightAction != HomeTopRightAction.INBOX || topRightUnreadCount == 0 -> topRightActionLabel
+        topRightUnreadCount == HOME_TOP_RIGHT_BADGE_DOT ->
+            stringResource(R.string.home_top_inbox_unread_dot, topRightActionLabel)
+        topRightUnreadBadge != null ->
+            stringResource(R.string.home_top_inbox_unread_count, topRightActionLabel, topRightUnreadBadge)
+        else -> topRightActionLabel
+    }
     val topRightUnreadBadgeLayout = resolveHomeTopRightUnreadBadgeLayout()
     val topRightActionSize = resolveHomeTopSettingsButtonSize(topChromePolicy)
     val endTarget = if (topRightAction == HomeTopRightAction.INBOX) BiliPaiNavKey.Inbox else BiliPaiNavKey.Settings
@@ -2618,7 +2646,7 @@ internal fun HomeHeader(
         val renderTabs: @Composable () -> Unit = {
         Box(modifier = Modifier.fillMaxWidth()) {
             uiSkinDecoration?.topTabBackgroundImagePath?.let { tabBackground ->
-                AsyncImage(
+                PageAwareAsyncImage(
                     model = File(tabBackground),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
@@ -2828,6 +2856,10 @@ internal fun HomeHeader(
         }
     }
 
+    androidx.compose.runtime.CompositionLocalProvider(
+        com.android.purebilibili.core.ui.LocalProgressiveTopChromeActive provides
+            (isProgressiveBlurActive || isProgressiveFadeActive),
+    ) {
     HomeHeaderControlBounds(
         modifier = Modifier
             .fillMaxWidth()
@@ -2849,7 +2881,7 @@ internal fun HomeHeader(
                 isProgressiveBlurEligible ||
                 isProgressiveFadeActive
             val skinHeaderFeatherTail = if (featherSkinHeaderBottom) 24.dp else 0.dp
-            AsyncImage(
+            PageAwareAsyncImage(
                 model = File(topTrimImagePath),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
@@ -3173,7 +3205,7 @@ internal fun HomeHeader(
                                     val searchContainerShape = resolveHomeTopSearchContainerShape(topChromePolicy)
                                     val skinSearchImagePath = uiSkinDecoration?.searchCapsuleImagePath
                                     if (!skinSearchImagePath.isNullOrBlank()) {
-                                        AsyncImage(
+                                        PageAwareAsyncImage(
                                             model = File(skinSearchImagePath),
                                             contentDescription = null,
                                             contentScale = ContentScale.Crop,
@@ -3368,6 +3400,7 @@ internal fun HomeHeader(
             }
         }
         }
+    }
     }
 }
 

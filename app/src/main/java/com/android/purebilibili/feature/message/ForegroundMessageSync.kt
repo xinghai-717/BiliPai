@@ -1,6 +1,4 @@
 package com.android.purebilibili.feature.message
-
-import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -31,6 +29,8 @@ import com.android.purebilibili.core.util.Logger
 import java.io.IOException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import com.android.purebilibili.R
+import com.android.purebilibili.core.ui.AppStatusPillBus
 
 internal data class ForegroundMessageSnapshot(
     val identity: AccountSessionIdentity,
@@ -145,7 +145,7 @@ internal fun ForegroundMessageSyncHost(
                     }
                     previous?.let { ForegroundMessageSync.publish(identity, it, sessionMessageKeys) }
                     if (newMessage && !latestMessagePageOpen && latestForegroundToastEnabled) {
-                        Toast.makeText(context, "收到新消息，可前往「我的 → 消息中心」查看", Toast.LENGTH_LONG).show()
+                        AppStatusPillBus.showOrToast(context, context.getString(R.string.w14_msg_new_msg_toast))
                     }
                     ForegroundMessageSync.refreshRequests.setFetchInFlight(refreshOwner, false)
                     withTimeoutOrNull(15_000L) { refreshSignals.receive() }
