@@ -161,6 +161,8 @@ import com.android.purebilibili.feature.video.playback.policy.resolveVideoUiWork
 import com.android.purebilibili.feature.video.playback.policy.runVisibleVideoUiWork
 import com.android.purebilibili.core.player.policy.PlaybackQualityMode
 import com.android.purebilibili.feature.video.playback.policy.PlaybackHeartbeatSnapshot
+import com.android.purebilibili.feature.video.playback.policy.PLAYBACK_HEARTBEAT_TICK_MS
+import com.android.purebilibili.feature.video.playback.policy.shouldSendPeriodicPlaybackHeartbeat
 import com.android.purebilibili.feature.video.playback.policy.OnlineCountMediaKey
 import com.android.purebilibili.feature.video.playback.policy.OnlineCountRequest
 import com.android.purebilibili.feature.video.playback.policy.observeOnlineCountRequests
@@ -11510,7 +11512,12 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
             syncHeartbeatPlaybackTracking(isActivelyPlaying = exoPlayer?.isPlaying == true)
             
             while (true) {
-                delay(30_000)
+                delay(PLAYBACK_HEARTBEAT_TICK_MS)
+                if (exoPlayer?.isPlaying != true || BackgroundManager.isInBackground) continue
+                val playedTimeSec = playbackUseCase.getCurrentPosition() / 1000L
+                if (!shouldSendPeriodicPlaybackHeartbeat(playedTimeSec, lastReportedHeartbeatSnapshot)) {
+                    continue
+                }
                 if (reportPlaybackHeartbeatSnapshot(forceFlush = false, reason = "interval")) {
                     recordCreatorWatchProgressSnapshot()
                 }

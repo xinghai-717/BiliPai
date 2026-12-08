@@ -201,6 +201,18 @@ class PlaybackAncillaryTaskPolicyTest {
     }
 
     @Test
+    fun `periodic heartbeat follows piliplus five second cadence`() {
+        val last = PlaybackHeartbeatSnapshot(playedTimeSec = 30L, realPlayedTimeSec = 30L)
+        assertFalse(shouldSendPeriodicPlaybackHeartbeat(playedTimeSec = 30L, lastReportedSnapshot = last))
+        assertFalse(shouldSendPeriodicPlaybackHeartbeat(playedTimeSec = 34L, lastReportedSnapshot = last))
+        assertTrue(shouldSendPeriodicPlaybackHeartbeat(playedTimeSec = 35L, lastReportedSnapshot = last))
+        assertTrue(shouldSendPeriodicPlaybackHeartbeat(playedTimeSec = 95L, lastReportedSnapshot = last))
+        // 首次上报前由 initial 心搏负责，避免开头 0~4 秒重复发。
+        assertFalse(shouldSendPeriodicPlaybackHeartbeat(playedTimeSec = 3L, lastReportedSnapshot = null))
+        assertTrue(shouldSendPeriodicPlaybackHeartbeat(playedTimeSec = 5L, lastReportedSnapshot = null))
+    }
+
+    @Test
     fun `backward seek including restart is flushed without extra watch time`() {
         val previous = PlaybackHeartbeatSnapshot(playedTimeSec = 120L, realPlayedTimeSec = 30L)
         listOf(60L, 0L).forEach { position ->

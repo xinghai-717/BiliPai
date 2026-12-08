@@ -3743,9 +3743,11 @@ object NetworkModule {
                 if (isHdFeedRequest || isPhoneFeedRequest) {
                     val account = original.tag(AccountCookieSession::class.java)?.seed
                     val mid = account?.get("DedeUserID")
-                    // 与 PiliPlus 首页 App 请求一致：app-key 跟随身份，buvid 用 SPI 签发并已激活的值。
-                    val feedBuvid = TokenManager.buvid3Cache.orEmpty()
-                        .ifBlank { account?.get("buvid3").orEmpty() }
+                    // 与 PiliPlus 首页 App 请求一致：app-key 跟随身份，buvid 取该槽位账号自己的设备标识
+                    // （PiliPlus 用的是 Accounts.get(AccountType.recommend).buvid），只有槽位没有自己
+                    // 的 buvid3 时才回退到全局 SPI 签发的值。
+                    val feedBuvid = account?.get("buvid3").orEmpty()
+                        .ifBlank { TokenManager.buvid3Cache.orEmpty() }
                     builder
                         .header("app-key", if (isHdFeedRequest) "android_hd" else "android64")
                         .header("buvid", feedBuvid)
