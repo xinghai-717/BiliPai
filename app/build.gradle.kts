@@ -322,10 +322,13 @@ android {
                 "BiliPaiHardcodedMotion",
                 "BiliPaiHardcodedSurface",
             )
+            val performanceIssues = setOf("BiliPaiFrameBlurAllocation", "BiliPaiModelStability")
             val selectedIssues = when (ciChecks) {
-                "performance" -> setOf("BiliPaiFrameBlurAllocation", "BiliPaiModelStability")
+                // CI 只跑一遍 lint：性能契约保持 error，硬编码类风格规则降级成 warning。
+                "all" -> performanceIssues + styleIssues
+                "performance" -> performanceIssues
                 "style" -> styleIssues
-                else -> throw GradleException("bili.ciChecks must be performance or style")
+                else -> throw GradleException("bili.ciChecks must be all, performance or style")
             }
             // Never let a platform baseline or style warnings hide a broken checker.
             baseline = null
@@ -333,7 +336,7 @@ android {
             fatal += checkerFailures
             checkOnly += selectedIssues
             checkOnly += checkerFailures
-            if (ciChecks == "style") {
+            if (ciChecks == "style" || ciChecks == "all") {
                 warning += styleIssues
             }
         }

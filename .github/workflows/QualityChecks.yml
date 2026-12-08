@@ -20,8 +20,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # 三组检查合并在同一个 job：只付一次 checkout、JDK 安装和 Gradle 配置，
-  # 后面的组直接复用前一组编译出的类，避免三个 runner 各编译一遍 app 模块。
+  # 所有检查都在同一个 job、同一次 Gradle 调用里跑：只付一次 checkout、JDK 安装、
+  # 配置阶段和 Kotlin 编译，lint 也只跑一遍。
   checks:
     name: Quality checks
     runs-on: ubuntu-latest
@@ -38,18 +38,12 @@ jobs:
         with:
           # 必须允许写缓存：feature 分支是唯一跑构建的分支，只读会让缓存永远是空的。
           cache-read-only: false
-      - name: Run preferences cache and version behavior
+      # 三组检查合并成一次 Gradle 调用：只编译一次、只跑一遍 lint，
+      # 原来 style / performance 各跑一次 :app:lintDebug（参数不同无法命中缓存）占了近 10 分钟。
+      - name: Run quality checks
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: bash scripts/ci_quality.sh correctness
-      - name: Run style checker regressions and report style warnings
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: bash scripts/ci_quality.sh style
-      - name: Run performance contracts and degradation behavior
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: bash scripts/ci_quality.sh performance
+        run: bash scripts/ci_quality.sh all
       - name: Upload quality diagnostics
         if: always()
         uses: actions/upload-artifact@v6
