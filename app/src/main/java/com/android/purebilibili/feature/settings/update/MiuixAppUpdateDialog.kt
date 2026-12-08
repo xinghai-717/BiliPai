@@ -135,7 +135,7 @@ private fun MiuixUpdateContent(
                 .verticalScroll(scrollState),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            if (state.downloadState.status != AppUpdateDownloadStatus.IDLE) {
+            if (state.showDownloadStatus) {
                 MiuixDownloadStatus(state = state.downloadState)
             }
             MiuixVersionCard(state = state)
@@ -318,7 +318,7 @@ private fun MiuixUpdateActions(
         val isDownloading = state.downloadState.isActiveDownload()
         if (state.showSecondaryAction) {
             TextButton(
-                text = if (isDownloading) "取消下载" else "稍后",
+                text = appUpdateSecondaryLabel(state.downloadState, state.showReleaseNotesOnly),
                 onClick = if (isDownloading) actions.onCancelDownload else actions.onDismissRequest,
                 modifier = Modifier.weight(1f).appElasticPress(),
                 minHeight = 48.dp,

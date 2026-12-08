@@ -80,8 +80,10 @@ internal fun Material3AppUpdateDialog(
         text = {
             Material3UpdateContent(state = state, actions = actions, scrollState = contentScrollState)
         },
-        confirmButton = {
-            if (state.showPrimaryAction) {
+        confirmButton = if (!state.showPrimaryAction) {
+            null
+        } else {
+            {
                 Button(
                     onClick = actions.onPrimaryAction,
                     enabled = !isDownloading,
@@ -108,7 +110,7 @@ internal fun Material3AppUpdateDialog(
                     modifier = Modifier.appElasticPress(),
                 ) {
                     Text(
-                        text = if (isDownloading) "取消下载" else "稍后",
+                        text = appUpdateSecondaryLabel(state.downloadState, state.showReleaseNotesOnly),
                         maxLines = 1,
                         softWrap = false,
                     )
@@ -148,7 +150,7 @@ private fun Material3UpdateContent(
                 .verticalScroll(scrollState),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            if (state.downloadState.status != AppUpdateDownloadStatus.IDLE) {
+            if (state.showDownloadStatus) {
                 Material3DownloadStatus(state = state.downloadState)
             }
             Material3VersionCard(state = state)

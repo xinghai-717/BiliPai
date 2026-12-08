@@ -150,8 +150,16 @@ internal data class AppUpdateDialogState(
     val mirrorEnabled: Boolean,
     val mirrorSource: AppUpdateMirror,
 ) {
-    val showPrimaryAction: Boolean get() = !showReleaseNotesOnly || hasAsset
-    val showSecondaryAction: Boolean get() = !showReleaseNotesOnly || downloadState.isActiveDownload()
+    /** 「更新日志」是只读入口，不能挂下载/安装动作，否则会出现「看日志却让我装包」。 */
+    val showPrimaryAction: Boolean get() = !showReleaseNotesOnly
+    /** 次要动作始终保留：更新场景是「稍后」，日志场景是「关闭」，下载中是「取消下载」。 */
+    val showSecondaryAction: Boolean get() = true
+    val showDownloadStatus: Boolean
+        get() = if (showReleaseNotesOnly) {
+            downloadState.isActiveDownload()
+        } else {
+            downloadState.status != AppUpdateDownloadStatus.IDLE
+        }
 }
 
 internal data class AppUpdateDialogActions(
@@ -170,6 +178,12 @@ internal fun appUpdatePrimaryLabel(state: AppUpdateDownloadState, hasAsset: Bool
     state.status == AppUpdateDownloadStatus.DOWNLOADING -> "下载中"
     !hasAsset -> "前往下载"
     else -> "下载更新"
+}
+
+internal fun appUpdateSecondaryLabel(state: AppUpdateDownloadState, showReleaseNotesOnly: Boolean): String = when {
+    state.isActiveDownload() -> "取消下载"
+    showReleaseNotesOnly -> "关闭"
+    else -> "稍后"
 }
 
 internal fun appUpdateStatusText(state: AppUpdateDownloadState): String = when (state.status) {
