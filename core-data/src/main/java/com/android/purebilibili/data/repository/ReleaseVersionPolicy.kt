@@ -33,7 +33,9 @@ object ReleaseVersionPolicy {
     private fun parseComparableVersion(version: String): ParsedVersion {
         val normalized = normalizeVersion(version)
         val match = Regex(
-            pattern = """^(\d+(?:\.\d+)*)(?:[\s._-]*(alpha|beta|rc)[\s._-]*(\d+)?)?$""",
+            // bilipai 是本 fork 的修订后缀：0.12.2-bilipai.2 > 0.12.2-bilipai.1 > 0.12.2。
+            // 不认这个后缀时，两个 fork 修订会被裁成同一个 0.12.2，检查更新永远显示“已是最新版本”。
+            pattern = """^(\d+(?:\.\d+)*)(?:[\s._-]*(alpha|beta|rc|bilipai)[\s._-]*(\d+)?)?$""",
             option = RegexOption.IGNORE_CASE
         ).matchEntire(normalized)
         if (match != null) {
@@ -44,6 +46,8 @@ object ReleaseVersionPolicy {
                 "alpha" -> 0
                 "beta" -> 1
                 "rc" -> 2
+                // fork 修订排在稳定版之后：上游同一个版本号被我们重编过一次就不该被上游包“升级”回去。
+                "bilipai" -> 4
                 else -> 3
             }
             return ParsedVersion(

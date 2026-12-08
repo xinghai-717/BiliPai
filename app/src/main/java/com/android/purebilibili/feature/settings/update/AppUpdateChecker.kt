@@ -209,11 +209,14 @@ object AppUpdateChecker {
             return remoteVersionCode > currentVersionCode
         }
 
+        // Release 里没带 build-metadata.json 时只能比版本名。
+        // 世代（主版本）回退的要拒掉——上游版本号重启过，9.x 不能当成可以“升级”到 0.x；
+        // 但同一世代必须按语义版本比较，否则 0.12.2-bilipai.1 → 0.12.2-bilipai.2 永远算“最新”。
         val currentEpoch = parseVersionParts(normalizeVersion(currentVersion)).firstOrNull()
+            ?: return false
         val latestEpoch = parseVersionParts(normalizeVersion(latestVersion)).firstOrNull()
-        return currentEpoch != null &&
-            currentEpoch == latestEpoch &&
-            isRemoteNewer(currentVersion, latestVersion)
+            ?: return false
+        return latestEpoch >= currentEpoch && isRemoteNewer(currentVersion, latestVersion)
     }
 
     internal fun parseVersionParts(version: String): List<Int> = com.android.purebilibili.data.repository.ReleaseVersionPolicy.parseVersionParts(version)

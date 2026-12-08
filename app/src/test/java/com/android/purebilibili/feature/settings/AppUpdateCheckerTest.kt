@@ -472,4 +472,43 @@ class AppUpdateCheckerTest {
             )
         )
     }
+
+    @Test
+    fun `fork revisions order after the upstream release of the same version`() {
+        assertTrue(AppUpdateChecker.isRemoteNewer("0.12.2", "0.12.2-bilipai.1"))
+        assertTrue(AppUpdateChecker.isRemoteNewer("0.12.2-bilipai.1", "0.12.2-bilipai.2"))
+        assertTrue(AppUpdateChecker.isRemoteNewer("0.12.2-bilipai.2", "0.12.2-bilipai.10"))
+        assertTrue(AppUpdateChecker.isRemoteNewer("0.12.1", "0.12.2-bilipai.2"))
+        assertFalse(AppUpdateChecker.isRemoteNewer("0.12.2-bilipai.2", "0.12.2"))
+        assertFalse(AppUpdateChecker.isRemoteNewer("0.12.2-bilipai.2", "0.12.2-bilipai.2"))
+    }
+
+    @Test
+    fun `metadata fallback still offers the next release when the epoch advances`() {
+        assertTrue(
+            AppUpdateChecker.shouldOfferUpdate(
+                currentVersion = "0.12.2-bilipai.1",
+                currentVersionCode = 0,
+                latestVersion = "0.12.2-bilipai.2",
+                buildMetadata = null
+            )
+        )
+        assertTrue(
+            AppUpdateChecker.shouldOfferUpdate(
+                currentVersion = "0.12.1",
+                currentVersionCode = 0,
+                latestVersion = "0.12.2-bilipai.2",
+                buildMetadata = null
+            )
+        )
+        // 上游版本号重启过，装着一个更大的旧世代版本时不能提示“升级”到更小的新世代。
+        assertFalse(
+            AppUpdateChecker.shouldOfferUpdate(
+                currentVersion = "9.9.9.8.7",
+                currentVersionCode = 0,
+                latestVersion = "0.12.2-bilipai.2",
+                buildMetadata = null
+            )
+        )
+    }
 }

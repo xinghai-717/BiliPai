@@ -238,6 +238,11 @@ jobs:
             -Pbilipai.minify=false \
             -Pbilipai.versionName="${{ steps.version.outputs.name }}" \
             -Pbilipai.versionCode="${{ steps.version.outputs.code }}" \
+            -Pbili.build.commitSha="${{ github.sha }}" \
+            -Pbili.build.gitRef="${{ github.ref }}" \
+            -Pbili.build.workflowRunId="${{ github.run_id }}" \
+            -Pbili.build.workflowRunUrl="https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            -Pbili.build.releaseTag="${{ steps.version.outputs.tag }}" \
             -x lintVitalRelease -x lintVitalAnalyzeRelease
 
       - name: Verify APK signature
@@ -297,16 +302,70 @@ jobs:
           fi
 
       - name: Collect artifacts
+        env:
+          REUSED: ${{ steps.reuse.outputs.hit }}
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+          TAG_NAME: ${{ steps.version.outputs.tag }}
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          WORKFLOW_RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          APP_ID: com.xinghai.bilipai
         run: |
           mkdir -p out
-          find app/build/outputs/apk/release -name "*.apk" -exec cp {} out/ \;
+          if [ "${REUSED}" = "true" ]; then
+            # 复用 Build 的产物时，连它的 build-metadata.json / checksums.txt / verification-metadata.json
+            # 一起发出去：客户端靠这几个文件比对 versionCode 与 SHA-256，缺了就只能看到「已是最新版本」「无法验证」。
+            find reuse -maxdepth 2 -type f -exec cp -f {} out/ \;
+          else
+            find app/build/outputs/apk/release -name "*.apk" -exec cp {} out/ \;
+            pushd out >/dev/null
+            sha256sum *.apk > checksums.txt
+            popd >/dev/null
+            python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          dist_dir = Path("out")
+          apk_files = sorted(dist_dir.glob("*.apk"))
+          if not apk_files:
+              raise SystemExit("out/ 里没有 APK")
+          payload = {
+              "schemaVersion": 1,
+              "appId": os.environ["APP_ID"],
+              "versionName": os.environ["VERSION_NAME"],
+              "versionCode": int(os.environ["VERSION_CODE"]),
+              "gitCommitSha": os.environ["GITHUB_SHA"],
+              "gitRef": os.environ["GITHUB_REF"],
+              "workflowRunId": os.environ["GITHUB_RUN_ID"],
+              "workflowRunUrl": os.environ["WORKFLOW_RUN_URL"],
+              "releaseTag": os.environ["TAG_NAME"],
+              "generatedAt": datetime.now(timezone.utc).isoformat(),
+              "artifacts": [
+                  {
+                      "name": apk.name,
+                      "sha256": hashlib.sha256(apk.read_bytes()).hexdigest(),
+                      "sizeBytes": apk.stat().st_size,
+                  }
+                  for apk in apk_files
+              ],
+          }
+          (dist_dir / "build-metadata.json").write_text(
+              json.dumps(payload, ensure_ascii=True, indent=2) + "\n",
+          )
+          PY
+          fi
           ls -lh out
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: BiliPai-release-${{ steps.version.outputs.name }}
-          path: out/*.apk
+          path: out/*
           retention-days: 30
 
       - name: Publish GitHub Release
@@ -316,7 +375,9 @@ jobs:
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: ${{ steps.version.outputs.name }}
-          files: out/*.apk
+          # 必须带上 build-metadata.json / checksums.txt：客户端检查更新靠 metadata 里的
+          # versionCode，来源验证靠它和 SHA-256 对照，只发 APK 会一直显示「已是最新」「无法验证」。
+          files: out/*
           generate_release_notes: true
           make_latest: true
 

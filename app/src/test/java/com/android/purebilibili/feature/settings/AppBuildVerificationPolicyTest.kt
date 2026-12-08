@@ -68,7 +68,7 @@ class AppBuildVerificationPolicyTest {
     }
 
     @Test
-    fun `resolveAppBuildVerificationState returns unverified when release is mutable`() {
+    fun `resolveAppBuildVerificationState stays likely verified when release is mutable`() {
         val state = resolveAppBuildVerificationState(
             currentVersion = "7.3.3",
             localBuildCommitSha = "abcdef1234567890",
@@ -103,8 +103,10 @@ class AppBuildVerificationPolicyTest {
             )
         )
 
-        assertEquals(AppBuildVerificationStatus.UNVERIFIED, state.status)
-        assertTrue(state.summary.contains("还可被修改"))
+        assertEquals(AppBuildVerificationStatus.LIKELY_VERIFIED, state.status)
+        assertEquals("基本可验证", resolveAppBuildVerificationLabel(state.status))
+        assertTrue(state.summary.contains("SHA-256"))
+        assertTrue(state.summary.contains("未被GitHub锁定"))
     }
 
     @Test

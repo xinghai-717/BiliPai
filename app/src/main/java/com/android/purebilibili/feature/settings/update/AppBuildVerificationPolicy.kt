@@ -75,14 +75,18 @@ internal fun resolveAppBuildVerificationState(
         remoteRelease != null &&
         !remoteRelease.releaseIsImmutable &&
         remoteMatchesCurrentVersion &&
+        digestMatches &&
         metadataMatchesLocalBuild
     ) {
+        // GitHub 的不可变发布开关不是每个仓库都能开（我们的 Release 一直是 immutable=false）。
+        // 版本、包内来源、Release 的 build-metadata 与 SHA-256 全对上已经是「基本可验证」，
+        // 只是发布者理论上还能替换资产，不必再降成「未验证」。
         return AppBuildVerificationState(
-            status = AppBuildVerificationStatus.UNVERIFIED,
+            status = AppBuildVerificationStatus.LIKELY_VERIFIED,
             summary = if (hasAttestation) {
-                "已找到同版本GitHub Release和provenance，但发布内容仍可修改，暂不能确认。"
+                "版本、来源和安装包 SHA-256与GitHub Release一致，并有provenance；该发布未被GitHub锁定。"
             } else {
-                "已找到同版本GitHub Release，但发布内容仍可修改，暂不能确认。"
+                "版本、来源和安装包 SHA-256与GitHub Release一致；该发布未被GitHub锁定。"
             },
             sourceCommitSha = remoteCommit ?: localBuildCommitSha,
             workflowRunId = remoteRunId ?: localWorkflowRunId,

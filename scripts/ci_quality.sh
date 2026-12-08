@@ -18,6 +18,7 @@ DETECTOR_TESTS=(
 )
 APP_CORRECTNESS_TESTS=(
   'com.android.purebilibili.feature.settings.AppUpdateCheckerTest'
+  'com.android.purebilibili.feature.settings.AppBuildVerificationPolicyTest'
   'com.android.purebilibili.core.store.SerializedSettingsCacheWriterTest'
   'com.android.purebilibili.core.store.AppNavigationSettingsMappingPolicyTest.gestureRotationAndTranslationPreferencesAreIndependent'
   'com.android.purebilibili.core.store.AppNavigationSettingsMappingPolicyTest.populatedPreferences_mapToNavigationSettingsCorrectly'

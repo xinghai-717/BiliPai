@@ -268,7 +268,7 @@ jobs:
           apk_files = sorted(dist_dir.glob("*.apk"))
           payload = {
               "schemaVersion": 1,
-              "appId": "com.android.purebilibili",
+              "appId": "com.xinghai.bilipai",
               "versionName": os.environ["VERSION_NAME"],
               "versionCode": int(os.environ["VERSION_CODE"]),
               "gitCommitSha": os.environ["GITHUB_SHA"],
