@@ -169,11 +169,6 @@ jobs:
         run: |
           COMMON_ARGS=(
             "--max-workers=4"
-            "-Pbili.build.commitSha=${BILI_BUILD_COMMIT_SHA}"
-            "-Pbili.build.gitRef=${BILI_BUILD_GIT_REF}"
-            "-Pbili.build.workflowRunId=${BILI_BUILD_WORKFLOW_RUN_ID}"
-            "-Pbili.build.workflowRunUrl=${BILI_BUILD_WORKFLOW_RUN_URL}"
-            "-Pbili.build.releaseTag=${BILI_BUILD_RELEASE_TAG}"
           )
           if [ -n "${{ steps.fork_version.outputs.name }}" ]; then
             COMMON_ARGS+=(
@@ -182,6 +177,17 @@ jobs:
             )
           fi
           if [ "${{ steps.set_build_type.outputs.build_type }}" = "release" ]; then
+            # 只有 release 包需要把源码出处烧进 BuildConfig（关于页的来源验证靠它）。
+            # dev 包也传这些值的话，每次提交的 commitSha 都会改变 BuildConfig 常量，
+            # :app:compileDevKotlin 及其下游 dex/package 全部失效——实测 12 分钟里有 6.3 分钟
+            # 就耗在这一个任务上，其余 157 个任务其实都命中构建缓存。
+            COMMON_ARGS+=(
+              "-Pbili.build.commitSha=${BILI_BUILD_COMMIT_SHA}"
+              "-Pbili.build.gitRef=${BILI_BUILD_GIT_REF}"
+              "-Pbili.build.workflowRunId=${BILI_BUILD_WORKFLOW_RUN_ID}"
+              "-Pbili.build.workflowRunUrl=${BILI_BUILD_WORKFLOW_RUN_URL}"
+              "-Pbili.build.releaseTag=${BILI_BUILD_RELEASE_TAG}"
+            )
             # 没有 FCM 配置时 crashlytics 无法上传 mapping，强制关闭避免 release 构建报错
             UPLOAD_MAPPING="false"
             if [ -n "${{ secrets.FCM }}" ]; then UPLOAD_MAPPING="true"; fi
