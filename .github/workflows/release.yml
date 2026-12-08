@@ -1,7 +1,8 @@
 name: Release
 
 # 发布正式 APK。
-#   1. push tag v* → 自动构建并发布（版本信息从 tag / gradle 基线推导）。
+#   1. push tag v* → Build 会用同一个 tag 先出一份签好名的 release APK，
+#      这里直接复用那份产物发布，不再重复编译；找不到匹配产物时才回退到本流水线编译。
 #   2. workflow_dispatch → 由 upstream-sync 在合并成功后调用，显式传入版本号与 tag。
 # 版本规则：versionName = <上游版本>-bilipai.<N>，versionCode = 上游 build × 100 + N。
 on:
@@ -29,6 +30,8 @@ on:
 
 permissions:
   contents: write
+  # 复用 Build 产物需要读其它 workflow 的 run / artifact。
+  actions: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -53,44 +56,95 @@ jobs:
         id: version
         shell: bash
         run: |
-          NAME="${{ inputs.version_name }}"
-          CODE="${{ inputs.version_code }}"
           TAG="${{ inputs.tag_name }}"
-
           if [ -z "${TAG}" ]; then
             TAG="${GITHUB_REF_NAME}"
           fi
-
-          # 仓库里的基线始终是上游版本；fork 版本由 tag 或 dispatch 输入决定。
-          BASE_NAME="$(grep -m1 -E '^[[:space:]]*versionName = ' app/build.gradle.kts | grep -oE '"[^"]+"' | tail -n 1 | tr -d '"')"
-          BASE_CODE="$(grep -m1 -E '^[[:space:]]*versionCode = ' app/build.gradle.kts | grep -oE '[0-9]+' | tail -n 1)"
-          BASE_NAME="${BASE_NAME%%-bilipai.*}"
-          if [ -n "${BASE_CODE}" ] && [ "${BASE_CODE}" -gt 9999 ]; then
-            BASE_CODE=$(( BASE_CODE / 100 ))
-          fi
-
-          # tag 形如 v0.12.2-bilipai.1：versionCode = 上游 build × 100 + N
-          if [[ "${TAG}" =~ ^v(.+)-bilipai\.([0-9]+)$ ]]; then
-            FORK_BASE="${BASH_REMATCH[1]}"
-            FORK_N="${BASH_REMATCH[2]}"
-            if [ "${FORK_BASE}" != "${BASE_NAME}" ]; then
-              echo "::warning::tag 基线 ${FORK_BASE} 与 build.gradle.kts 基线 ${BASE_NAME} 不一致，versionCode 仍按当前基线计算"
-            fi
-            if [ -z "${NAME}" ]; then NAME="${FORK_BASE}-bilipai.${FORK_N}"; fi
-            if [ -z "${CODE}" ]; then CODE=$(( BASE_CODE * 100 + 10#${FORK_N} )); fi
-          fi
-
-          if [ -z "${NAME}" ]; then NAME="${BASE_NAME}"; fi
-          if [ -z "${CODE}" ]; then CODE="${BASE_CODE}"; fi
-
-          if [ -z "${NAME}" ] || [ -z "${CODE}" ]; then
-            echo "::error::无法解析版本号 name='${NAME}' code='${CODE}'"
-            exit 1
-          fi
-          echo "name=${NAME}" >> "$GITHUB_OUTPUT"
-          echo "code=${CODE}" >> "$GITHUB_OUTPUT"
+          bash .github/scripts/resolve-fork-version.sh "${TAG}" "${{ inputs.version_name }}" "${{ inputs.version_code }}"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "版本：${NAME} (${CODE})，tag=${TAG}"
+
+      - name: Reuse Build artifact
+        id: reuse
+        # 只有本地推送 tag 时 Build 才会同 tag 起跑；由 upstream-sync dispatch 的发布没有
+        # 对应的 Build 产物，直接走本流水线编译。
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_SHA: ${{ github.sha }}
+          TARGET_NAME: ${{ steps.version.outputs.name }}
+          TARGET_CODE: ${{ steps.version.outputs.code }}
+        run: |
+          echo "hit=false" >> "$GITHUB_OUTPUT"
+
+          # 同一次发布不编译两遍：等同一提交的 Build 把签好名的 release APK 传上来，直接复用。
+          # tag 推送时 Build 与 Release 同时起跑，所以先给 Build 一点注册时间（3 次查询 ≈ 3 分钟）。
+          PICK=""
+          MISSES=0
+          for attempt in $(seq 1 40); do
+            RUNS=$(gh run list --workflow=Build --commit "$TARGET_SHA" --limit 10 \
+              --json databaseId,status,conclusion,createdAt 2>/dev/null || echo '[]')
+            PICK=$(echo "$RUNS" | jq -r '[.[] | select(.status=="completed" and .conclusion=="success")] | sort_by(.createdAt) | reverse | .[0].databaseId // empty')
+            PENDING=$(echo "$RUNS" | jq -r '[.[] | select(.status!="completed")] | length')
+            if [ -n "$PICK" ]; then break; fi
+            if [ "$PENDING" = "0" ]; then
+              MISSES=$(( MISSES + 1 ))
+              if [ "$MISSES" -ge 3 ]; then
+                echo "同一提交没有 Build 运行，回退到本流水线编译"
+                exit 0
+              fi
+            else
+              MISSES=0
+            fi
+            echo "等待 Build 产出 APK（第 ${attempt} 次）"
+            sleep 45
+          done
+
+          if [ -z "$PICK" ]; then
+            echo "等待 Build 超时，回退到本流水线编译"
+            exit 0
+          fi
+
+          rm -rf reuse && mkdir -p reuse
+          if ! gh run download "$PICK" -n BiliPai -D reuse; then
+            echo "::warning::下载 Build 产物失败，回退到本流水线编译"
+            exit 0
+          fi
+
+          APK=$(find reuse -maxdepth 2 -name '*.apk' | head -n 1)
+          META=$(find reuse -maxdepth 2 -name 'build-metadata.json' | head -n 1)
+          if [ -z "$APK" ] || [ -z "$META" ]; then
+            echo "::warning::Build 产物里没有 APK 或 build-metadata.json，回退到本流水线编译"
+            exit 0
+          fi
+
+          # 只有版本号与提交都对得上才复用，避免把 dev 包或上一个版本当成正式包发出去。
+          if ! python3 - "$META" "$TARGET_NAME" "$TARGET_CODE" "$TARGET_SHA" <<'PY'
+          import json
+          import sys
+
+          meta = json.load(open(sys.argv[1], encoding="utf-8"))
+          expected_name, expected_code, expected_sha = sys.argv[2], int(sys.argv[3]), sys.argv[4]
+          problems = []
+          if meta.get("versionName") != expected_name:
+              problems.append(f"versionName={meta.get('versionName')} 期望 {expected_name}")
+          if int(meta.get("versionCode") or 0) != expected_code:
+              problems.append(f"versionCode={meta.get('versionCode')} 期望 {expected_code}")
+          if meta.get("gitCommitSha") != expected_sha:
+              problems.append(f"commit={meta.get('gitCommitSha')} 期望 {expected_sha}")
+          if problems:
+              print("::warning::Build 产物与本次发布不匹配（" + "；".join(problems) + "），回退到本流水线编译")
+              sys.exit(1)
+          PY
+          then
+            exit 0
+          fi
+
+          mkdir -p app/build/outputs/apk/release app/build/outputs/bilipai/release
+          cp "$APK" app/build/outputs/apk/release/
+          cp "$APK" app/build/outputs/bilipai/release/
+          echo "hit=true" >> "$GITHUB_OUTPUT"
+          echo "复用 Build run ${PICK} 的产物：$(basename "$APK")"
 
       - name: Set up Java 21
         uses: actions/setup-java@v4
@@ -99,9 +153,11 @@ jobs:
           java-version: '21'
 
       - name: Set up Gradle cache
+        if: steps.reuse.outputs.hit != 'true'
         uses: gradle/actions/setup-gradle@v6
 
       - name: Accept Android SDK licenses
+        # apksigner 校验复用包时未必需要 license，但这步只花十几秒，保持无条件执行最稳。
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
 
       - name: Restore release keystore
@@ -116,6 +172,7 @@ jobs:
           ls -l "$RUNNER_TEMP/release.keystore"
 
       - name: Build signed release APK
+        if: steps.reuse.outputs.hit != 'true'
         timeout-minutes: 90
         env:
           BILI_RELEASE_STORE_FILE: ${{ runner.temp }}/release.keystore
@@ -130,10 +187,42 @@ jobs:
             -Pbilipai.versionCode="${{ steps.version.outputs.code }}"
 
       - name: Verify APK signature
+        env:
+          # 复用的产物理论上已在 Build 里用正式密钥签过；万一不是，这里补签。
+          BILI_RELEASE_STORE_FILE: ${{ runner.temp }}/release.keystore
+          BILI_RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          BILI_RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          BILI_RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
-          APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/36.0.0"
+          APK=$(find app/build/outputs/apk/release -name "*.apk" 2>/dev/null | head -n 1)
+          if [ -z "$APK" ]; then
+            APK=$(find app/build/outputs/bilipai/release -name "*.apk" 2>/dev/null | head -n 1)
+          fi
+          if [ -z "$APK" ]; then
+            echo "::error::找不到待发布的 APK"
+            exit 1
+          fi
           echo "APK: $APK"
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$APK" | head -n 5
+          if ! "$BUILD_TOOLS/apksigner" verify --print-certs "$APK" > "$RUNNER_TEMP/verify.txt" 2>&1; then
+            echo "APK 未签名或签名不完整，改用正式 keystore 签名"
+            "$BUILD_TOOLS/zipalign" -f -p 4 "$APK" "$RUNNER_TEMP/aligned.apk"
+            "$BUILD_TOOLS/apksigner" sign \
+              --ks "$BILI_RELEASE_STORE_FILE" \
+              --ks-pass "pass:${BILI_RELEASE_STORE_PASSWORD}" \
+              --ks-key-alias "${BILI_RELEASE_KEY_ALIAS}" \
+              --key-pass "pass:${BILI_RELEASE_KEY_PASSWORD}" \
+              --out "$APK" "$RUNNER_TEMP/aligned.apk"
+            "$BUILD_TOOLS/apksigner" verify --print-certs "$APK" > "$RUNNER_TEMP/verify.txt" 2>&1 || {
+              cat "$RUNNER_TEMP/verify.txt"; echo "::error::补签后仍然校验失败"; exit 1;
+            }
+          fi
+          head -n 5 "$RUNNER_TEMP/verify.txt"
+          # 统一放一份到 apk/release，后面的收集步骤只认这个目录。
+          case "$APK" in
+            app/build/outputs/apk/release/*) ;;
+            *) mkdir -p app/build/outputs/apk/release; cp -f "$APK" app/build/outputs/apk/release/ ;;
+          esac
 
       - name: Collect artifacts
         run: |

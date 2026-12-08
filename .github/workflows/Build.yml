@@ -1,10 +1,13 @@
 name: Build
 
 on:
-  # 只在功能分支和 tag 上构建：main 是上游镜像加本仓库提交，推 main 时构建会重复消耗 runner。
+  # 功能分支推 dev 做编译验证；tag 推 release，产物由 release.yml 直接复用，
+  # 避免同一次发布编译两遍（Build 一遍 + Release 一遍）。
   push:
     branches:
       - feature/home-feed-app-source
+    tags:
+      - 'v*'
     # 纯文档改动不产出 APK，跳过整条流水线。
     paths-ignore:
       - '**.md'
@@ -43,6 +46,8 @@ env:
 jobs:
   quality-guards:
     name: Quality checks
+    # tag 发布时跳过：同一份代码在分支 push 时刚检查过，重复跑只是白白多占一台 runner。
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     uses: ./.github/workflows/QualityChecks.yml
     permissions:
       contents: read
@@ -62,11 +67,22 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             echo "build_type=${{ github.event.inputs.build_type }}" >> $GITHUB_OUTPUT
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            # tag 就是正式发布：直接出 release 包，签名后留给 release.yml 发布。
+            echo "build_type=release" >> $GITHUB_OUTPUT
           else
-            # push 只做编译验证：dev 变体无 R8/签名，最快；正式包走 workflow_dispatch 或 tag 的 release.yml。
+            # push 只做编译验证：dev 变体无 R8/签名，最快；正式包走 tag 或 workflow_dispatch。
             echo "build_type=dev" >> $GITHUB_OUTPUT
           fi
           echo "构建类型已设置"
+
+      - name: Resolve fork version
+        id: fork_version
+        # tag 形如 v0.12.2-bilipai.1：把 fork 版本号在编译期就烧进 APK，
+        # release.yml 复用产物时才能保证 versionCode 与 tag 对得上（自更新靠它比较）。
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: bash .github/scripts/resolve-fork-version.sh "${GITHUB_REF_NAME}" "" ""
   
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -144,6 +160,12 @@ jobs:
             "-Pbili.build.workflowRunUrl=${BILI_BUILD_WORKFLOW_RUN_URL}"
             "-Pbili.build.releaseTag=${BILI_BUILD_RELEASE_TAG}"
           )
+          if [ -n "${{ steps.fork_version.outputs.name }}" ]; then
+            COMMON_ARGS+=(
+              "-Pbilipai.versionName=${{ steps.fork_version.outputs.name }}"
+              "-Pbilipai.versionCode=${{ steps.fork_version.outputs.code }}"
+            )
+          fi
           if [ "${{ steps.set_build_type.outputs.build_type }}" = "release" ]; then
             # 没有 FCM 配置时 crashlytics 无法上传 mapping，强制关闭避免 release 构建报错
             UPLOAD_MAPPING="false"
@@ -211,8 +233,9 @@ jobs:
 
           pushd "$DIST_DIR" >/dev/null
           sha256sum *.apk | tee checksums.txt
-          VERSION_NAME=$(grep -m1 -E '^[[:space:]]*versionName = ' "${{ github.workspace }}/app/build.gradle.kts" | grep -oE '"[^"]+"' | tail -n 1 | tr -d '"')
-          VERSION_CODE=$(grep -m1 -E '^[[:space:]]*versionCode = ' "${{ github.workspace }}/app/build.gradle.kts" | grep -oE '[0-9]+' | tail -n 1)
+          # tag 构建用的是编译期覆盖的 fork 版本号，未覆盖时退回 gradle 基线。
+          VERSION_NAME="${BILIPAI_VERSION_NAME:-$(grep -m1 -E '^[[:space:]]*versionName = ' "${{ github.workspace }}/app/build.gradle.kts" | grep -oE '"[^"]+"' | tail -n 1 | tr -d '"')}"
+          VERSION_CODE="${BILIPAI_VERSION_CODE:-$(grep -m1 -E '^[[:space:]]*versionCode = ' "${{ github.workspace }}/app/build.gradle.kts" | grep -oE '[0-9]+' | tail -n 1)}"
           if [ -z "$VERSION_NAME" ] || [ -z "$VERSION_CODE" ]; then
             echo "::error::无法从 app/build.gradle.kts 解析版本号 (name='$VERSION_NAME' code='$VERSION_CODE')"
             exit 1
@@ -263,6 +286,8 @@ jobs:
           GITHUB_RUN_ID: ${{ github.run_id }}
           WORKFLOW_RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
           RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
+          BILIPAI_VERSION_NAME: ${{ steps.fork_version.outputs.name }}
+          BILIPAI_VERSION_CODE: ${{ steps.fork_version.outputs.code }}
 
       - name: Generate artifact attestation
         id: attest_release
@@ -350,7 +375,10 @@ jobs:
   notify:
     name: Mail build result
     needs: [quality-guards, build]
-    if: always() && (needs.build.result == 'success' || needs.build.result == 'failure' || needs['quality-guards'].result == 'failure')
+    # tag 构建成功后由 release.yml 统一发「发布成功」邮件，这里只报分支构建和失败。
+    if: |
+      always() && !startsWith(github.ref, 'refs/tags/') &&
+      (needs.build.result == 'success' || needs.build.result == 'failure' || needs['quality-guards'].result == 'failure')
     runs-on: ubuntu-latest
     env:
       MAIL_SERVER: ${{ secrets.MAIL_SERVER }}
