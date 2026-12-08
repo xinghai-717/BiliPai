@@ -60,8 +60,9 @@ jobs:
           if [ -z "${TAG}" ]; then
             TAG="${GITHUB_REF_NAME}"
           fi
+          # 手动 dispatch 且没填版本时，脚本会接在当前基线后面自动分配下一个序号，
+          # 不再把分支名 main 当成 tag、把上游基线 0.12.2 当成新版本发出去。
           bash .github/scripts/resolve-fork-version.sh "${TAG}" "${{ inputs.version_name }}" "${{ inputs.version_code }}"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
 
       - name: Reuse Build artifact
         id: reuse
@@ -224,6 +225,24 @@ jobs:
             *) mkdir -p app/build/outputs/apk/release; cp -f "$APK" app/build/outputs/apk/release/ ;;
           esac
 
+      - name: Verify APK version matches tag
+        # 防呆：APK 里的 versionName/versionCode 必须与解析出的版本一致，
+        # 免得像 12/8 那次把上游基线的 0.12.2/647 当成新版本发出去。
+        env:
+          EXPECTED_NAME: ${{ steps.version.outputs.name }}
+          EXPECTED_CODE: ${{ steps.version.outputs.code }}
+        run: |
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/36.0.0"
+          APK=$(find app/build/outputs/apk/release -name "*.apk" 2>/dev/null | head -n 1)
+          BADGING=$("$BUILD_TOOLS/aapt2" dump badging "$APK")
+          ACTUAL_NAME=$(printf '%s\n' "$BADGING" | sed -n "s/^package:.*versionName='\([^']*\)'.*/\1/p" | head -n 1)
+          ACTUAL_CODE=$(printf '%s\n' "$BADGING" | sed -n "s/^package:.*versionCode='\([^']*\)'.*/\1/p" | head -n 1)
+          echo "APK 版本：${ACTUAL_NAME} (${ACTUAL_CODE})，期望：${EXPECTED_NAME} (${EXPECTED_CODE})"
+          if [ "${ACTUAL_NAME}" != "${EXPECTED_NAME}" ] || [ "${ACTUAL_CODE}" != "${EXPECTED_CODE}" ]; then
+            echo "::error::APK 版本与 tag 解析结果不一致，拒绝发布"
+            exit 1
+          fi
+
       - name: Collect artifacts
         run: |
           mkdir -p out
@@ -238,7 +257,8 @@ jobs:
           retention-days: 30
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish == true
+        # tag 必须是 v* 才允许发布，避免 dispatch 时空输入把分支名当成 tag 发出去。
+        if: (startsWith(github.ref, 'refs/tags/v') || inputs.publish == true) && startsWith(steps.version.outputs.tag, 'v')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.tag }}
