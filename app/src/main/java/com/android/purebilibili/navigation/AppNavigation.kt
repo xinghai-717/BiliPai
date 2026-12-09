@@ -770,28 +770,36 @@ fun AppNavigation(
             enabled = !isInPipMode && !hasPendingExternalNavigation,
         )
         var previousOrientationDestination by remember { mutableStateOf(currentNavigation3Key) }
+        val appOrientationPolicy = com.android.purebilibili.core.util.LocalAppOrientationPolicy.current
         val latestOnSurfaceViewPlaybackRouteChanged by rememberUpdatedState(onSurfaceViewPlaybackRouteChanged)
-        LaunchedEffect(currentNavigation3Key) {
+        LaunchedEffect(currentNavigation3Key, appOrientationPolicy) {
             latestOnSurfaceViewPlaybackRouteChanged(
                 com.android.purebilibili.core.ui.foldable.isSurfaceViewPlaybackNavKey(currentNavigation3Key)
             )
-            val leavingVideo = previousOrientationDestination is BiliPaiNavKey.VideoDetail
+            val leavingPlayer = previousOrientationDestination is BiliPaiNavKey.VideoDetail ||
+                previousOrientationDestination is BiliPaiNavKey.BangumiPlayer ||
+                previousOrientationDestination is BiliPaiNavKey.Live ||
+                previousOrientationDestination is BiliPaiNavKey.OfflineVideoPlayer ||
+                previousOrientationDestination is BiliPaiNavKey.AudioMode
             val orientationActivity = context.findActivity()
-            val keepLandscape = leavingVideo && orientationActivity?.let {
-                com.android.purebilibili.feature.video.VideoActivityLauncher.consumeLandscapeBack(it)
-            } == true
+            val keepLandscape = (previousOrientationDestination is BiliPaiNavKey.VideoDetail) &&
+                orientationActivity?.let {
+                    com.android.purebilibili.feature.video.VideoActivityLauncher.consumeLandscapeBack(it)
+                } == true
             previousOrientationDestination = currentNavigation3Key
             val destinationOwnsOrientation = currentNavigation3Key is BiliPaiNavKey.VideoDetail ||
                 currentNavigation3Key is BiliPaiNavKey.BangumiPlayer ||
                 currentNavigation3Key is BiliPaiNavKey.Live ||
                 currentNavigation3Key is BiliPaiNavKey.OfflineVideoPlayer ||
                 currentNavigation3Key is BiliPaiNavKey.AudioMode
-            if (leavingVideo && !destinationOwnsOrientation) {
-                // 普通退出恢复系统旋转；显式横屏返回将当前方向交给上一页。
+            if (!destinationOwnsOrientation && (leavingPlayer || previousOrientationDestination == currentNavigation3Key)) {
+                // 普通退出按全局方向策略恢复方向；显式横屏返回将当前方向交给上一页。
                 // 按导航所有权交接，避免等退场组件销毁时覆盖新播放器的方向。
+                val baseOrientation =
+                    com.android.purebilibili.core.util.resolveAppBaseRequestedOrientation(appOrientationPolicy)
                 orientationActivity?.applyPlayerRequestedOrientation(
                     if (keepLandscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                    else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED,
+                    else baseOrientation,
                 )
             }
         }
@@ -3273,9 +3281,12 @@ fun AppNavigation(
         )
         val isReturningSameAudioVideo = navigation3ReturnSession.isReturningFromDetail &&
             navigation3ReturnSession.transitionSession?.bvid == audioNowPlayingItem?.bvid
+        val suppressIndependentBarForReturnTransition = isReturningSameAudioVideo &&
+            (hasReturningDetailOnStack || !effectiveCardIdle || cardTransitionGestureActive)
         val isPlayerIndependentDestination = !sharedNowPlayingTransitionVisible && (
             companionVideoDetailVisible ||
-                isAudioNowPlayingPlayerDestination(currentRoute) || isReturningSameAudioVideo
+                isAudioNowPlayingPlayerDestination(currentRoute) ||
+                suppressIndependentBarForReturnTransition
             )
         val isHomeSearchWithSideDock = verticalDockSpace != null &&
             currentBottomNavItem == BottomNavItem.HOME &&
@@ -5793,6 +5804,11 @@ fun AppNavigation(
                         } else {
                             com.android.purebilibili.feature.space.FavoriteDetailSortOrder.NEWEST_FIRST
                         }
+                        val savedArchiveOrder = com.android.purebilibili.core.store.resolveStoredCollectionArchiveOrder(
+                            SettingsManager.getCollectionArchiveOrdersRaw(context).first(),
+                            seasonSeriesKey.type,
+                            seasonSeriesKey.id,
+                        )
                         viewModel.init(
                             seasonSeriesKey.type,
                             seasonSeriesKey.id,
@@ -5800,6 +5816,7 @@ fun AppNavigation(
                             seasonSeriesKey.title,
                             seasonSeriesKey.ownerName,
                             initialSortOrder = savedSortOrder,
+                            initialArchiveOrder = savedArchiveOrder,
                         )
                     }
                     val seasonSeriesSourceRoute =

@@ -1262,8 +1262,9 @@ internal fun HomeScreen(
     val readyHomeWallpaperBackdrop =
         (homeWallpaperBackdropSource ?: globalWallpaperBackdrop)?.takeIf { it.isReady }?.backdrop
 
+    val hideGlobalStatusBar = com.android.purebilibili.core.ui.LocalHideGlobalStatusBar.current
     if (!view.isInEditMode && shouldApplyHomeSystemBars(isTopLevelActive)) {
-        LaunchedEffect(view, isTopLevelActive, useDarkStatusBarIcons, isLightBackground) {
+        LaunchedEffect(view, isTopLevelActive, useDarkStatusBarIcons, isLightBackground, hideGlobalStatusBar) {
             val window = (context as? android.app.Activity)?.window ?: return@LaunchedEffect
             val insetsController = androidx.core.view.WindowCompat.getInsetsController(window, view)
             //  根据背景亮度设置状态栏/导航栏图标颜色。
@@ -1280,16 +1281,18 @@ internal fun HomeScreen(
             //  沉浸式播放覆盖层（小窗全屏播放等）隐藏系统栏期间，首页不得抢权恢复
             //  系统栏可见性/滑出行为，否则会打断播放器的沉浸；覆盖层退出时会通过
             //  快照自行还原。仅 show() 与 behavior 需要这层守卫。
-            val systemBarsVisible = androidx.core.view.ViewCompat.getRootWindowInsets(view)
-                ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.systemBars()) ?: true
-            if (!systemBarsVisible) return@LaunchedEffect
-            //  [修复] 从直播/番剧等沉浸页面返回时导航栏可能仍被隐藏，系统栏整体恢复，
-            //  并重置滑出行为，避免上一页面遗留 BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            if (insetsController.systemBarsBehavior != androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_DEFAULT) {
-                insetsController.systemBarsBehavior =
-                    androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+            val barVisibilityType = if (hideGlobalStatusBar) {
+                androidx.core.view.WindowInsetsCompat.Type.navigationBars()
+            } else {
+                androidx.core.view.WindowInsetsCompat.Type.systemBars()
             }
-            insetsController.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            val systemBarsVisible = androidx.core.view.ViewCompat.getRootWindowInsets(view)
+                ?.isVisible(barVisibilityType) ?: true
+            if (!systemBarsVisible) return@LaunchedEffect
+            com.android.purebilibili.core.ui.showSystemBarsRespectingGlobalPolicy(
+                insetsController = insetsController,
+                hideGlobalStatusBar = hideGlobalStatusBar,
+            )
             com.android.purebilibili.core.ui.setWindowStatusBarColor(window, android.graphics.Color.TRANSPARENT)
             //  [修复] 导航栏也设为透明，确保底栏隐藏时手势区域沉浸
             com.android.purebilibili.core.ui.setWindowNavigationBarColor(window, android.graphics.Color.TRANSPARENT)
@@ -1297,8 +1300,13 @@ internal fun HomeScreen(
     }
 
     //  [修复] 动态计算内容顶部边距，防止被头部遮挡
-    // 首页在沉浸播放页下仍保留状态栏占位，返回时顶栏、列表和卡片落点不随可见性跳动。
-    val statusBarHeight = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
+    // 首页在沉浸播放页下仍保留状态栏占位，返回时顶栏、列表和卡片落点不随可见性跳动；
+    // 开启全局隐藏状态栏时仅避让挖孔安全区，避免顶部残留空白。
+    val statusBarHeight = if (hideGlobalStatusBar) {
+        WindowInsets.statusBars.union(WindowInsets.displayCutout).asPaddingValues().calculateTopPadding()
+    } else {
+        WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
+    }
     val homeStartupElapsedAt = remember { SystemClock.elapsedRealtime() }
 
     //  当前选中的导航项
@@ -1860,14 +1868,31 @@ internal fun HomeScreen(
     val refreshDeltaTipVisible by remember { derivedStateOf { refreshDeltaTipText.value != null } }
     val refreshDeltaTipVisibility = remember { MutableTransitionState(false) }
     refreshDeltaTipVisibility.targetState = refreshDeltaTipVisible
+    val sleepReminderBannerVisibleState = remember { mutableStateOf(false) }
+    val sleepReminderBannerHeightPxState = remember { mutableIntStateOf(0) }
+    val sleepReminderOverlayGlassEnabled = refreshOverlayGlassEnabled()
+    val sleepReminderNeedsBackdrop by remember(
+        sleepReminderOverlayGlassEnabled,
+        isTopLevelActive,
+        pageOnScreen,
+        homeFeedUnobscured,
+    ) {
+        derivedStateOf {
+            sleepReminderOverlayGlassEnabled &&
+                isTopLevelActive && pageOnScreen && homeFeedUnobscured &&
+                sleepReminderBannerVisibleState.value
+        }
+    }
     val refreshDeltaTipNeedsBackdrop = refreshOverlayGlassEnabled() &&
         isTopLevelActive && pageOnScreen && homeFeedUnobscured &&
         (refreshDeltaTipVisibility.currentState || refreshDeltaTipVisibility.targetState)
-    val mountHomeChromeBackdrop = shouldCaptureHomeChromeBackdrop || refreshDeltaTipNeedsBackdrop
+    val pinchHudNeedsBackdrop = refreshOverlayGlassEnabled() && isPinchPillVisible
+    val mountHomeChromeBackdrop = shouldCaptureHomeChromeBackdrop || refreshDeltaTipNeedsBackdrop ||
+        sleepReminderNeedsBackdrop || pinchHudNeedsBackdrop
     val homeChromeRecordingAllowed = LocalChromeBackdropRecordingAllowed.current
     val recordHomeChromeBackdrop = mountHomeChromeBackdrop && homeChromeRecordingAllowed && (
         headerNeedsBackdrop || (drawerMounted && isLiquidGlassEnabled) || previewNeedsBackdrop ||
-            refreshDeltaTipNeedsBackdrop
+            refreshDeltaTipNeedsBackdrop || sleepReminderNeedsBackdrop || pinchHudNeedsBackdrop
         )
     val rasterizeHomeChromeBackdrop by remember(
         isLiquidGlassEnabled, cardTransitionEnabled, systemReduceMotion,
@@ -2533,6 +2558,7 @@ internal fun HomeScreen(
                                   displayMode,
                                   homeSettings.compactVideoStatsOnCover,
                                   homeSettings.showHomePublishTime,
+                                  homeSettings.singleColumnCardStyle,
                                   skeletonPulseState,
                               ) {
                                   if (!showInitialSkeleton) return@remember null
@@ -2571,6 +2597,11 @@ internal fun HomeScreen(
                                               compactCornerFooter = displayMode != 1,
                                               storyStyle = displayMode == 1,
                                               storyHorizontalPadding = homeFeedCardLayout.storyCardHorizontalPaddingDp.dp,
+                                              cardCornerRadiusDp = homeFeedCardLayout.cardCornerOverrideDp,
+                                              horizontal = useHorizontalSingleColumnCard(
+                                                  effectiveGridColumns,
+                                                  homeSettings.singleColumnCardStyle,
+                                              ) && displayMode != 1,
                                           )
                                       }
                                   }
@@ -2733,6 +2764,7 @@ internal fun HomeScreen(
                                          longPressCallback = onLongPressCallback,
                                          downloadSelection = downloadSelection.takeIf { category == currentCategory },
                                          displayMode = displayMode,
+                                         singleColumnCardStyle = homeSettings.singleColumnCardStyle,
                                          // 刷新数据换位时不再同时启动整屏卡片 placement spring。
                                          cardAnimationEnabled = cardAnimationEnabled && !isPageRefreshing,
                                          refreshedCardKeys = refreshedCardKeys.takeIf { cardAnimationEnabled },
@@ -3001,6 +3033,19 @@ internal fun HomeScreen(
             }
         }
 
+        HomeSleepReminderHost(
+            visibleInChrome = isTopLevelActive && pageOnScreen && homeFeedUnobscured,
+            listTopPadding = listTopPadding,
+            isLiquidGlassEnabled = isLiquidGlassEnabled,
+            isHeaderBlurEnabled = isHeaderBlurEnabled,
+            isBottomBarBlurEnabled = isBottomBarBlurEnabled,
+            backdrop = homeMiuixBackdropSource?.takeIf { sleepReminderNeedsBackdrop && it.isReady }?.backdrop,
+            hazeState = readyHomeHaze.takeIf { headerUsesHomeHaze },
+            liquidGlassTuning = homeLiquidGlassTuning,
+            bannerVisibleState = sleepReminderBannerVisibleState,
+            bannerHeightPxState = sleepReminderBannerHeightPxState,
+        )
+
         HomeRefreshDeltaTip(
             text = refreshDeltaTipText,
             visibilityState = refreshDeltaTipVisibility,
@@ -3010,12 +3055,14 @@ internal fun HomeScreen(
             isBottomBarBlurEnabled = isBottomBarBlurEnabled,
             backdrop = homeMiuixBackdropSource?.takeIf { refreshDeltaTipNeedsBackdrop && it.isReady }?.backdrop,
             liquidGlassTuning = homeLiquidGlassTuning,
+            extraTopPaddingPx = sleepReminderBannerHeightPxState,
         )
 
         // [新增] 双指缩放切换网格列数 HUD 胶囊 (自适应 MD3 / MIUIX)
         GridPinchColumnHudPill(
             visible = isPinchPillVisible,
             columns = effectiveGridColumns,
+            backdrop = homeMiuixBackdropSource?.takeIf { pinchHudNeedsBackdrop && it.isReady }?.backdrop,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = listTopPadding + AppSpacingTokens.Small)

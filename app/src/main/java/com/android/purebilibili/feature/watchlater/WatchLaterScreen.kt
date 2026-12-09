@@ -90,7 +90,17 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.android.purebilibili.core.ui.LocalUpBadgeVisibility
+import com.android.purebilibili.core.ui.MediaContrastPalette
 import com.android.purebilibili.core.ui.components.PageAwareAsyncImage
+import com.android.purebilibili.core.ui.components.UpBadgeName
+import com.android.purebilibili.core.ui.feedContentTypography
+import com.android.purebilibili.feature.home.components.cards.resolveVideoCardCoverOverlayTextShadow
+import com.android.purebilibili.feature.list.resolvePersonalCardPlaybackStatPlacement
+import com.android.purebilibili.feature.list.PersonalCardPlaybackStatPlacement
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.TextStyle
 import coil3.request.ImageRequest
 import com.android.purebilibili.core.coroutines.AppScope
 import com.android.purebilibili.core.coroutines.AccountScopedRequests
@@ -1681,27 +1691,24 @@ fun WatchLaterScreen(
         val parentVisualWorkAllowed = LocalVisualWorkAllowed.current
         val parentImageLoadingAllowed = LocalPageImageLoadingAllowed.current
 
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(watchLaterChromeSource?.modifier ?: Modifier)
-                .then(
-                    if (hazeState != null &&
-                        com.android.purebilibili.core.ui.blur.LocalChromeBackdropRecordingAllowed.current
-                    ) {
-                        Modifier.hazeSourceCompat(state = hazeState)
-                    } else {
-                        Modifier
-                    }
-                )
-                .globalWallpaperAwareBackground(AppSurfaceTokens.groupedListContainer())
-        ) {
+        Box(modifier = Modifier.fillMaxSize()) {
             HorizontalPager(
                 state = filterPagerState,
                 key = { filters[it] },
                 userScrollEnabled = false,
                 modifier = Modifier
                     .fillMaxSize()
+                    .then(watchLaterChromeSource?.modifier ?: Modifier)
+                    .then(
+                        if (hazeState != null &&
+                            com.android.purebilibili.core.ui.blur.LocalChromeBackdropRecordingAllowed.current
+                        ) {
+                            Modifier.hazeSourceCompat(state = hazeState)
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .globalWallpaperAwareBackground(AppSurfaceTokens.groupedListContainer())
                     .contentTabPagerGestures(
                         pager = filterPagerState,
                         enabled = isCurrentPage && !isBatchMode,
@@ -1715,11 +1722,6 @@ fun WatchLaterScreen(
                 val displayedItems = remember(state.items, state.sortOrder) {
         applyWatchLaterDisplaySort(state.items, state.sortOrder)
     }
-                val renderKeys = remember(displayedItems) {
-                    resolveCommonListRenderKeys(displayedItems.map { item ->
-                        "watch_later_video_${item.bvid.ifBlank { "id_${item.id}" }}"
-                    })
-                }
                 CompositionLocalProvider(
                     LocalVisualWorkAllowed provides (parentVisualWorkAllowed && pageActive && !filterPagerState.isScrollInProgress),
                     LocalPageImageLoadingAllowed provides (parentImageLoadingAllowed && isCurrentPage &&
@@ -1804,11 +1806,6 @@ fun WatchLaterScreen(
                                     val columns = pinchListColumns
                                     val showFullCardContent = com.android.purebilibili.core.ui.LocalFullVideoCardContentVisible.current
                                     val alignRows = columns > 1 && !showFullCardContent
-                                    val alignedRows = remember(alignRows, displayedItems.size, columns) {
-                                        if (alignRows) {
-                                            com.android.purebilibili.feature.home.resolveHomeFeedAlignedRows(displayedItems.size, columns)
-                                        } else emptyList()
-                                    }
                                     AppLazyVerticalStaggeredGrid(
                                         state = gridState,
                                         columns = StaggeredGridCells.Fixed(columns),
@@ -1831,6 +1828,12 @@ fun WatchLaterScreen(
                                                 onGestureEnd = onPinchColumnsEnd,
                                             ),
                                     ) {
+                                        val renderKeys = resolveCommonListRenderKeys(displayedItems.map { item ->
+                                            "watch_later_video_${item.bvid.ifBlank { "id_${item.id}" }}"
+                                        })
+                                        val alignedRows = if (alignRows) {
+                                            com.android.purebilibili.feature.home.resolveHomeFeedAlignedRows(displayedItems.size, columns)
+                                        } else emptyList()
                                         val renderCard: @Composable (Int, Modifier) -> Unit = { index, cardModifier ->
                                             val item = displayedItems[index]
                                             Box(modifier = cardModifier) {
@@ -1850,6 +1853,7 @@ fun WatchLaterScreen(
                                                         item = item,
                                                         modifier = if (alignRows) Modifier.fillMaxHeight() else Modifier,
                                                         stacked = columns > 1,
+                                                        compactStatsOnCover = homeSettings.compactVideoStatsOnCover,
                                                         enabled = pageActive && !filterPagerState.isScrollInProgress,
                                                         isBatchMode = isBatchMode,
                                                         isSelected = isSelected,
@@ -1938,6 +1942,7 @@ fun WatchLaterScreen(
             GridPinchColumnHudPill(
                 visible = pinchPillVisible,
                 columns = pinchListColumns,
+                backdrop = watchLaterChromeBackdrop,
                 modifier = Modifier.align(Alignment.Center),
             )
 
@@ -2111,6 +2116,7 @@ private fun WatchLaterVideoCard(
     item: VideoItem,
     modifier: Modifier = Modifier,
     stacked: Boolean = false,
+    compactStatsOnCover: Boolean = false,
     enabled: Boolean = true,
     isBatchMode: Boolean,
     isSelected: Boolean,
@@ -2120,6 +2126,13 @@ private fun WatchLaterVideoCard(
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
+    val statPlacement = resolvePersonalCardPlaybackStatPlacement(
+        enabled = true,
+        compactOnCover = compactStatsOnCover,
+    )
+    val coverStatStyle = feedContentTypography().coverBadge.merge(
+        TextStyle(shadow = resolveVideoCardCoverOverlayTextShadow()),
+    )
     val sponsorStatusLabel = rememberSponsorFeedBadgeLabel(item.bvid)
     val configuration = LocalConfiguration.current
     val density = LocalDensity.current
@@ -2199,7 +2212,7 @@ private fun WatchLaterVideoCard(
                 infoPresentation = com.android.purebilibili.core.ui.transition
                     .resolveVideoCardSourceInfoPresentation(
                         publishTimeText = "",
-                        showStatsInInfo = true,
+                        showStatsInInfo = statPlacement == PersonalCardPlaybackStatPlacement.INFO,
                         showOverflowMenu = false,
                     ),
                 coverPresentation = VideoCardSourceCoverPresentation(
@@ -2268,34 +2281,49 @@ private fun WatchLaterVideoCard(
                 ),
                 verticalArrangement = Arrangement.spacedBy(AppSpacingTokens.ExtraSmall),
             ) {
-                AppText(
-                    text = item.owner.name,
-                    style = com.android.purebilibili.feature.home.components.cards.horizontalVideoCardTypography().author,
-                    color = AppContentColors.secondaryText(),
+                UpBadgeName(
+                    name = item.owner.name,
+                    nameStyle = com.android.purebilibili.feature.home.components.cards.horizontalVideoCardTypography().author,
+                    nameColor = AppContentColors.secondaryText(),
+                    spacing = 2.dp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                )
-                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    HorizontalVideoStatRow(
-                        playText = formatNumber(androidx.compose.ui.platform.LocalContext.current, item.stat.view),
-                        danmakuText = formatNumber(androidx.compose.ui.platform.LocalContext.current, item.stat.danmaku),
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (!isBatchMode) {
-                        AppIconButton(
-                            onClick = onRemove,
-                            enabled = enabled,
-                            modifier = Modifier.size(32.dp),
-                        ) {
-                            AppIcon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = stringResource(R.string.w13_wl_remove_item_cd),
-                                modifier = Modifier.size(20.dp),
-                                tint = AppContentColors.secondaryText(),
+                    leadingContent = if (
+                        LocalUpBadgeVisibility.current.showAvatars && item.owner.face.isNotBlank()
+                    ) {
+                        { WatchLaterOwnerFace(item.owner.face) }
+                    } else {
+                        null
+                    },
+                )
+                if (statPlacement == PersonalCardPlaybackStatPlacement.INFO || !isBatchMode) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (statPlacement == PersonalCardPlaybackStatPlacement.INFO) {
+                            HorizontalVideoStatRow(
+                                playText = formatNumber(androidx.compose.ui.platform.LocalContext.current, item.stat.view),
+                                danmakuText = formatNumber(androidx.compose.ui.platform.LocalContext.current, item.stat.danmaku),
+                                modifier = Modifier.weight(1f),
                             )
+                        } else {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                        if (!isBatchMode) {
+                            AppIconButton(
+                                onClick = onRemove,
+                                enabled = enabled,
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                AppIcon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.w13_wl_remove_item_cd),
+                                    modifier = Modifier.size(20.dp),
+                                    tint = AppContentColors.secondaryText(),
+                                )
+                            }
                         }
                     }
                 }
@@ -2316,6 +2344,19 @@ private fun WatchLaterVideoCard(
                 modifier = Modifier.align(Alignment.TopEnd).padding(AppSpacingTokens.ExtraSmall),
             )
             val progressState = com.android.purebilibili.data.model.resolveWatchLaterDisplayProgressState(item)
+            if (statPlacement == PersonalCardPlaybackStatPlacement.COVER) {
+                HorizontalVideoStatRow(
+                    playText = formatNumber(androidx.compose.ui.platform.LocalContext.current, item.stat.view),
+                    danmakuText = formatNumber(androidx.compose.ui.platform.LocalContext.current, item.stat.danmaku),
+                    contentColor = MediaContrastPalette.Foreground,
+                    textStyle = coverStatStyle,
+                    singleLine = true,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(start = AppSpacingTokens.ExtraSmall, end = 72.dp, bottom = AppSpacingTokens.ExtraSmall),
+                )
+            }
             VideoCardCoverDurationText(
                 text = if (progressState.progressSec == -1) stringResource(R.string.w13_wl_watched) else formatDuration(item.duration),
                 modifier = Modifier
@@ -2334,5 +2375,25 @@ private fun WatchLaterVideoCard(
         },
         onClick = cardClick,
         onLongClick = onLongClick,
+    )
+}
+
+@Composable
+private fun WatchLaterOwnerFace(faceUrl: String) {
+    val context = LocalContext.current
+    val request = remember(faceUrl) {
+        ImageRequest.Builder(context)
+            .data(FormatUtils.fixImageUrl(faceUrl))
+            .crossfade(false)
+            .build()
+    }
+    PageAwareAsyncImage(
+        model = request,
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = Modifier
+            .size(16.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceVariant),
     )
 }

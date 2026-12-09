@@ -40,6 +40,7 @@ import com.android.purebilibili.feature.common.resolveIndexedVideoLazyKey
 import com.android.purebilibili.feature.home.components.cards.ElegantVideoCard
 import com.android.purebilibili.feature.home.components.cards.StoryVideoCard
 import com.android.purebilibili.feature.home.resolveHomeFeedCardLayout
+import com.android.purebilibili.feature.home.useHorizontalSingleColumnCard
 import com.android.purebilibili.core.ui.skeleton.ContentVideoGridSkeletonFixedColumns
 import com.android.purebilibili.core.util.LocalWindowSizeClass
 import com.android.purebilibili.core.util.animateScrollToTop
@@ -208,13 +209,8 @@ fun CategoryScreen(
     val homeFeedCardStyle by SettingsManager
         .getHomeFeedCardStyle(context)
         .collectAsStateWithLifecycle(initialValue = HomeFeedCardStyle.CURRENT)
-    val cardLayout = remember(homeFeedCardStyle) {
-        resolveHomeFeedCardLayout(homeFeedCardStyle)
-    }
     val showOnlineCount by SettingsManager.getShowCardOnlineCount(context).collectAsStateWithLifecycle(initialValue = false)
     val displayMode = homeSettings.displayMode
-
-    // 📐 [Tablet Adaptation] Calculate adaptive columns
     val windowSizeClass = LocalWindowSizeClass.current
     val deviceUiProfile = remember(windowSizeClass.widthSizeClass) {
         resolveDeviceUiProfile(
@@ -240,6 +236,19 @@ fun CategoryScreen(
         } else {
             if (displayMode == 1) 1 else 2
         }
+    }
+    val nativeMiuixGrid = com.android.purebilibili.core.ui.isMiuixNonGlassEnabled()
+    val cardLayout = remember(homeFeedCardStyle, gridColumns, windowSizeClass.widthSizeClass, nativeMiuixGrid) {
+        resolveHomeFeedCardLayout(
+            style = homeFeedCardStyle,
+            gridColumns = gridColumns,
+            widthSizeClass = windowSizeClass.widthSizeClass,
+            nativeMiuix = nativeMiuixGrid,
+        )
+    }
+    val categoryCardWidthDp = remember(contentWidth, gridColumns, cardLayout) {
+        val totalSpacing = cardLayout.outerPaddingDp * 2f + cardLayout.itemSpacingDp * (gridColumns - 1).coerceAtLeast(0)
+        ((contentWidth.value - totalSpacing) / gridColumns.coerceAtLeast(1)).coerceAtLeast(120f)
     }
 
     // 首次加载
@@ -291,6 +300,10 @@ fun CategoryScreen(
             if (videos.isEmpty() && isLoading) {
                 ContentVideoGridSkeletonFixedColumns(
                     columns = gridColumns,
+                    horizontalCards = useHorizontalSingleColumnCard(
+                        gridColumns,
+                        homeSettings.singleColumnCardStyle,
+                    ),
                     coverAspectRatio = cardLayout.coverAspectRatio,
                     contentPadding = PaddingValues(12.dp),
                     spacing = 8.dp,
@@ -314,19 +327,6 @@ fun CategoryScreen(
                 ) {
                     // 视频网格
                     val alignRows = gridColumns > 1 && !homeSettings.showFullVideoCardContent
-                    val videoKeys = remember(videos) {
-                        videos.mapIndexed { index, video ->
-                            resolveIndexedVideoLazyKey(
-                                namespace = "category_video", index = index, bvid = video.bvid,
-                                id = video.id, aid = video.aid, cid = video.cid,
-                            )
-                        }
-                    }
-                    val alignedRows = remember(alignRows, videos.size, gridColumns) {
-                        if (alignRows) {
-                            com.android.purebilibili.feature.home.resolveHomeFeedAlignedRows(videos.size, gridColumns)
-                        } else emptyList()
-                    }
                     val categoryCardStyleConfig = remember(
                         homeSettings.cardAnimationEnabled,
                         cardMotionTier,
@@ -335,6 +335,10 @@ fun CategoryScreen(
                         homeSettings.compactVideoStatsOnCover,
                         homeSettings.homeDurationStyle,
                         showOnlineCount,
+                        alignRows,
+                        gridColumns,
+                        homeSettings.singleColumnCardStyle,
+                        categoryCardWidthDp,
                         isReturningFromVideoDetail,
                         isQuickReturningFromVideoDetail,
                     ) {
@@ -348,7 +352,17 @@ fun CategoryScreen(
                             homeDurationStyle = homeSettings.homeDurationStyle,
                             coverAspectRatio = cardLayout.coverAspectRatio,
                             compactMetadata = cardLayout.compactMetadata,
+                            titleMinLines = cardLayout.titleMinLines,
+                            titleMaxLines = cardLayout.titleMaxLines,
+                            compactCornerFooter = true,
+                            bottomAlignedMetadata = alignRows,
                             showOnlineCount = showOnlineCount,
+                            singleColumn = useHorizontalSingleColumnCard(
+                                gridColumns,
+                                homeSettings.singleColumnCardStyle,
+                            ),
+                            cardWidthDp = categoryCardWidthDp,
+                            cardCornerRadiusDp = cardLayout.cardCornerOverrideDp,
                         )
                     }
                     val categoryStoryCardStyleConfig = remember(
@@ -382,6 +396,15 @@ fun CategoryScreen(
                             .fillMaxSize()
                             .responsiveContentWidth(maxWidth = 1000.dp)
                     ) {
+                        val videoKeys = videos.mapIndexed { index, video ->
+                            resolveIndexedVideoLazyKey(
+                                namespace = "category_video", index = index, bvid = video.bvid,
+                                id = video.id, aid = video.aid, cid = video.cid,
+                            )
+                        }
+                        val alignedRows = if (alignRows) {
+                            com.android.purebilibili.feature.home.resolveHomeFeedAlignedRows(videos.size, gridColumns)
+                        } else emptyList()
                         val renderCard: @Composable (Int, Modifier) -> Unit = { index, cardModifier ->
                             val video = videos[index]
                             //  [修复] 根据首页设置选择卡片样式（与 HomeScreen 一致）

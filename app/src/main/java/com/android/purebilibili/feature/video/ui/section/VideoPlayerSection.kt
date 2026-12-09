@@ -930,6 +930,11 @@ private fun VideoPlayerSectionContent(
     val onlineCount = state.onlineCount
     val currentPlayMode = state.currentPlayMode
     val relatedVideos = state.relatedVideos
+    val detailRelatedVisibility = com.android.purebilibili.feature.video.screen.rememberDetailRelatedVisibility()
+    val fullscreenDrawerVideos = fullscreenDrawerRelatedVideos(
+        showRelatedPreference = detailRelatedVisibility == com.android.purebilibili.feature.video.screen.DetailRelatedVisibility.VISIBLE,
+        videos = relatedVideos,
+    )
     val ugcSeason = state.ugcSeason
     val isFollowed = state.isFollowed
     val followStatusKnown = state.followStatusKnown
@@ -1279,6 +1284,16 @@ private fun VideoPlayerSectionContent(
     }
     val queuedPlaylist by com.android.purebilibili.feature.video.player.PlaylistManager.playlist
         .collectAsStateWithLifecycle()
+    val isExternalPlaylist by com.android.purebilibili.feature.video.player.PlaylistManager.isExternalPlaylist
+        .collectAsStateWithLifecycle()
+    val isUserEditedPlaylist by com.android.purebilibili.feature.video.player.PlaylistManager.isUserEdited
+        .collectAsStateWithLifecycle()
+    val fullscreenDrawerQueue = fullscreenDrawerQueuedPlaylist(
+        showRelatedPreference = detailRelatedVisibility == com.android.purebilibili.feature.video.screen.DetailRelatedVisibility.VISIBLE,
+        isExternalPlaylist = isExternalPlaylist,
+        isUserEdited = isUserEditedPlaylist,
+        queuedPlaylist = queuedPlaylist,
+    )
     val queuedCurrentIndex by com.android.purebilibili.feature.video.player.PlaylistManager.currentIndex
         .collectAsStateWithLifecycle()
     val queuedNextItem = remember(bvid, queuedPlaylist, queuedCurrentIndex) {
@@ -3275,8 +3290,8 @@ private fun VideoPlayerSectionContent(
                 isScreenLocked,
                 isInPipMode,
                 showFullscreenRelatedDrawer,
-                relatedVideos.isNotEmpty(),
-                queuedPlaylist.isNotEmpty(),
+                fullscreenDrawerVideos.isNotEmpty(),
+                fullscreenDrawerQueue.isNotEmpty(),
             ) {
                 if (
                     !isFullscreen ||
@@ -3284,7 +3299,7 @@ private fun VideoPlayerSectionContent(
                     isScreenLocked ||
                     isInPipMode ||
                     showFullscreenRelatedDrawer ||
-                    (relatedVideos.isEmpty() && queuedPlaylist.isEmpty())
+                    (fullscreenDrawerVideos.isEmpty() && fullscreenDrawerQueue.isEmpty())
                 ) {
                     return@pointerInput
                 }
@@ -3467,6 +3482,7 @@ private fun VideoPlayerSectionContent(
             anime4kInputSurfaceState = anime4kInputSurfaceState,
             shouldBindInlinePlayerView = shouldBindInlinePlayerView,
             shouldUseAnime4kPipeline = shouldUseAnime4kPipeline,
+            isFullscreen = isFullscreen,
             isInPipMode = isInPipMode,
             isPortraitFullscreen = isPortraitFullscreen,
         )
@@ -4606,6 +4622,7 @@ private fun VideoPlayerSectionContent(
             requiresHdrSurface = requiresHdrSurface,
             controlsVisible = showControlsState,
             observedIsPlaying = observedIsPlaying,
+            videoSurfaceView = playerViewRef?.videoSurfaceView,
             useTextureSurface = useTextureSurface,
             shouldUseAnime4kPipeline = shouldUseAnime4kPipeline,
             currentAspectRatio = currentAspectRatio,
@@ -4764,8 +4781,8 @@ private fun VideoPlayerSectionContent(
             endScreenNextVideo = endScreenNextVideo,
             endScreenCountdownSeconds = endScreenCountdownSeconds,
             queuedNextItem = queuedNextItem,
-            relatedVideos = relatedVideos,
-            queuedPlaylist = queuedPlaylist,
+            relatedVideos = fullscreenDrawerVideos,
+            queuedPlaylist = fullscreenDrawerQueue,
             onRelatedVideoClick = onRelatedVideoClick,
         )
 
@@ -5509,6 +5526,7 @@ private fun VideoPlayerDanmakuOverlay(
     requiresHdrSurface: Boolean,
     controlsVisible: State<Boolean>,
     observedIsPlaying: Boolean,
+    videoSurfaceView: View?,
     useTextureSurface: Boolean,
     shouldUseAnime4kPipeline: Boolean,
     currentAspectRatio: VideoAspectRatio,
@@ -5564,6 +5582,7 @@ private fun VideoPlayerDanmakuOverlay(
             isFullscreen = state.isFullscreen,
             isInPipMode = state.isInPipMode,
             observedIsPlaying = observedIsPlaying,
+            videoSurfaceView = videoSurfaceView,
             useTextureVideoSurface = useTextureSurface,
             anime4kActive = shouldUseAnime4kPipeline,
             currentAspectRatio = currentAspectRatio,

@@ -262,6 +262,9 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     private val KEY_LOUDNESS_NORMALIZATION_ENABLED = booleanPreferencesKey("loudness_normalization_enabled")
     private val KEY_SLEEP_TIMER_FADE_OUT_ENABLED = booleanPreferencesKey("sleep_timer_fade_out_enabled")
     private val KEY_SLEEP_TIMER_FADE_DURATION_SEC = intPreferencesKey("sleep_timer_fade_duration_sec")
+    private val KEY_SLEEP_REMINDER_ENABLED = booleanPreferencesKey("sleep_reminder_enabled")
+    private val KEY_SLEEP_REMINDER_BEDTIME_MINUTES = intPreferencesKey("sleep_reminder_bedtime_minutes")
+    private val KEY_SLEEP_REMINDER_DISMISSED_NIGHT = stringPreferencesKey("sleep_reminder_dismissed_night")
     private val KEY_SETTINGS_RECIPE_GUIDES_ENABLED = booleanPreferencesKey("settings_recipe_guides_enabled")
     private val KEY_FOCUS_VIEWING_HIDE_STATS_ENABLED = booleanPreferencesKey("focus_viewing_hide_stats_enabled")
     private val KEY_AUDIO_SPECTRUM_ENABLED = booleanPreferencesKey("audio_spectrum_enabled")
@@ -385,6 +388,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     internal val KEY_HOME_FEED_CARD_WIDTH_PRESET =
         intPreferencesKey("home_feed_card_width_preset")
     internal val KEY_HOME_FEED_CARD_STYLE = intPreferencesKey("home_feed_card_style")
+    internal val KEY_SINGLE_COLUMN_CARD_STYLE = intPreferencesKey("single_column_card_style")
     internal val KEY_HOME_HERO_CAROUSEL_ENABLED =
         booleanPreferencesKey("home_hero_carousel_enabled")
     internal val KEY_HOME_HERO_CAROUSEL_AUTOPLAY_ENABLED =
@@ -700,6 +704,9 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
             ),
             homeFeedCardStyle = HomeFeedCardStyle.fromValue(
                 preferences[KEY_HOME_FEED_CARD_STYLE] ?: HomeFeedCardStyle.CURRENT.value
+            ),
+            singleColumnCardStyle = SingleColumnCardStyle.fromValue(
+                preferences[KEY_SINGLE_COLUMN_CARD_STYLE] ?: SingleColumnCardStyle.HORIZONTAL.value
             ),
             homeHeroCarouselEnabled = preferences[KEY_HOME_HERO_CAROUSEL_ENABLED] ?: false,
             homeHeroCarouselAutoplayEnabled =
@@ -2482,6 +2489,12 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     suspend fun setHomeFeedCardStyle(context: Context, style: HomeFeedCardStyle) {
         context.settingsDataStore.edit { preferences ->
             preferences[KEY_HOME_FEED_CARD_STYLE] = style.value
+        }
+    }
+
+    suspend fun setSingleColumnCardStyle(context: Context, style: SingleColumnCardStyle) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[KEY_SINGLE_COLUMN_CARD_STYLE] = style.value
         }
     }
 
@@ -6259,6 +6272,34 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
         return com.android.purebilibili.feature.audio.player.normalizeSleepTimerFadeDurationSec(raw)
     }
 
+    /** 首页深夜睡眠提醒配置。 */
+    fun getSleepReminderConfig(context: Context): Flow<com.android.purebilibili.feature.home.SleepReminderConfig> =
+        context.settingsDataStore.data.map { preferences ->
+            com.android.purebilibili.feature.home.SleepReminderConfig(
+                enabled = preferences[KEY_SLEEP_REMINDER_ENABLED] ?: true,
+                bedtimeMinutesOfDay = preferences[KEY_SLEEP_REMINDER_BEDTIME_MINUTES] ?: -1,
+                dismissedNightKey = preferences[KEY_SLEEP_REMINDER_DISMISSED_NIGHT].orEmpty(),
+            )
+        }.distinctUntilChanged()
+
+    suspend fun setSleepReminderEnabled(context: Context, enabled: Boolean) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[KEY_SLEEP_REMINDER_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setSleepReminderBedtimeMinutes(context: Context, minutesOfDay: Int) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[KEY_SLEEP_REMINDER_BEDTIME_MINUTES] = minutesOfDay
+        }
+    }
+
+    suspend fun dismissSleepReminderForNight(context: Context, nightKey: String) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[KEY_SLEEP_REMINDER_DISMISSED_NIGHT] = nightKey
+        }
+    }
+
     /** 设置页场景配方与隐藏手感引导卡片总开关（默认开启）。 */
     fun getSettingsRecipeGuidesEnabled(context: Context): Flow<Boolean> =
         context.settingsDataStore.data.map { preferences ->
@@ -6632,6 +6673,13 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     private val KEY_DOWNLOAD_EXPORT_TREE_URI = stringPreferencesKey("download_export_tree_uri")
     private val KEY_DOWNLOAD_LIST_SORT_ORDER = stringPreferencesKey("download_list_sort_order")
     private val KEY_FAVORITE_DETAIL_SORT_ORDER = stringPreferencesKey("favorite_detail_sort_order")
+    private val KEY_COLLECTION_DETAIL_GRID_COMPACT =
+        intPreferencesKey("collection_detail_grid_column_count_compact")
+    private val KEY_COLLECTION_DETAIL_GRID_WIDE_PORTRAIT =
+        intPreferencesKey("collection_detail_grid_column_count_wide_portrait")
+    private val KEY_COLLECTION_DETAIL_GRID_WIDE_LANDSCAPE =
+        intPreferencesKey("collection_detail_grid_column_count_wide_landscape")
+    private val KEY_COLLECTION_ARCHIVE_ORDERS = stringPreferencesKey("collection_archive_orders")
     private val KEY_DOWNLOAD_LIST_GROUP_MULTIPART = booleanPreferencesKey("download_list_group_multipart")
     private val KEY_DOWNLOAD_WIFI_ONLY = booleanPreferencesKey("download_wifi_only")
     private val KEY_DOWNLOAD_MAX_CONCURRENT = intPreferencesKey("download_max_concurrent")
@@ -6685,6 +6733,66 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     suspend fun setFavoriteDetailSortOrder(context: Context, sortOrderKey: String) {
         context.settingsDataStore.edit { preferences ->
             preferences[KEY_FAVORITE_DETAIL_SORT_ORDER] = sortOrderKey
+        }
+    }
+
+    @Volatile
+    private var lastCollectionDetailGridColumnMemory: CollectionDetailGridColumnMemory? = null
+
+    internal fun peekCollectionDetailGridColumnMemory(): CollectionDetailGridColumnMemory =
+        lastCollectionDetailGridColumnMemory ?: CollectionDetailGridColumnMemory()
+
+    internal fun getCollectionDetailGridColumnMemory(context: Context): Flow<CollectionDetailGridColumnMemory> =
+        context.settingsDataStore.data.map { preferences ->
+            CollectionDetailGridColumnMemory(
+                compact = preferences[KEY_COLLECTION_DETAIL_GRID_COMPACT]?.takeIf { it > 0 },
+                widePortrait = preferences[KEY_COLLECTION_DETAIL_GRID_WIDE_PORTRAIT]?.takeIf { it > 0 },
+                wideLandscape = preferences[KEY_COLLECTION_DETAIL_GRID_WIDE_LANDSCAPE]?.takeIf { it > 0 },
+            )
+        }.distinctUntilChanged().onEach { lastCollectionDetailGridColumnMemory = it }
+
+    internal suspend fun setCollectionDetailGridColumn(
+        context: Context,
+        slot: CollectionDetailColumnSlot,
+        count: Int,
+    ) {
+        val key = when (slot) {
+            CollectionDetailColumnSlot.COMPACT -> KEY_COLLECTION_DETAIL_GRID_COMPACT
+            CollectionDetailColumnSlot.WIDE_PORTRAIT -> KEY_COLLECTION_DETAIL_GRID_WIDE_PORTRAIT
+            CollectionDetailColumnSlot.WIDE_LANDSCAPE -> KEY_COLLECTION_DETAIL_GRID_WIDE_LANDSCAPE
+        }
+        val stored = count.coerceIn(1, 7)
+        context.settingsDataStore.edit { preferences ->
+            preferences[key] = stored
+        }
+        lastCollectionDetailGridColumnMemory =
+            (lastCollectionDetailGridColumnMemory ?: CollectionDetailGridColumnMemory()).withColumn(slot, stored)
+    }
+
+    fun getCollectionArchiveOrdersRaw(context: Context): Flow<String?> =
+        context.settingsDataStore.data.map { preferences ->
+            preferences[KEY_COLLECTION_ARCHIVE_ORDERS]
+        }.distinctUntilChanged()
+
+    internal suspend fun setCollectionArchiveOrder(
+        context: Context,
+        type: String,
+        id: Long,
+        order: CollectionArchiveOrder,
+    ) {
+        context.settingsDataStore.edit { preferences ->
+            val updated = upsertCollectionArchiveOrder(
+                current = decodeCollectionArchiveOrders(preferences[KEY_COLLECTION_ARCHIVE_ORDERS]),
+                type = type,
+                id = id,
+                order = order,
+            )
+            val encoded = encodeCollectionArchiveOrders(updated)
+            if (encoded.isEmpty()) {
+                preferences.remove(KEY_COLLECTION_ARCHIVE_ORDERS)
+            } else {
+                preferences[KEY_COLLECTION_ARCHIVE_ORDERS] = encoded
+            }
         }
     }
 
@@ -6988,6 +7096,8 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     internal val KEY_SWIPE_SEEK_SECONDS = intPreferencesKey("swipe_seek_seconds")
     internal val KEY_FULLSCREEN_GESTURE_REVERSE = booleanPreferencesKey("fullscreen_gesture_reverse")
     internal val KEY_HIDE_VIDEO_PAGE_STATUS_BAR = booleanPreferencesKey("hide_video_page_status_bar")
+    internal val KEY_HIDE_GLOBAL_STATUS_BAR = booleanPreferencesKey("hide_global_status_bar")
+    internal val KEY_APP_ORIENTATION_POLICY = intPreferencesKey("app_orientation_policy")
     private val KEY_PORTRAIT_LETTERBOX_AMBIENT_HAZE =
         booleanPreferencesKey("portrait_letterbox_ambient_haze")
     internal val KEY_TABLET_COMMENT_PANEL_WIDTH_PRESET =
@@ -7229,6 +7339,62 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     fun getHideVideoPageStatusBarSync(context: Context): Boolean {
         return context.getSharedPreferences(VIDEO_PAGE_STATUS_BAR_CACHE_PREFS, Context.MODE_PRIVATE)
             .getBoolean(CACHE_KEY_HIDE_VIDEO_PAGE_STATUS_BAR, false)
+    }
+
+    private const val GLOBAL_STATUS_BAR_CACHE_PREFS = "global_status_bar_cache"
+    private const val CACHE_KEY_HIDE_GLOBAL_STATUS_BAR = "hide_global_status_bar"
+    private const val APP_ORIENTATION_POLICY_CACHE_PREFS = "app_orientation_policy_cache"
+    private const val CACHE_KEY_APP_ORIENTATION_POLICY = "app_orientation_policy"
+    private const val HORIZONTAL_ADAPTATION_CACHE_PREFS = "horizontal_adaptation_cache"
+    private const val CACHE_KEY_HORIZONTAL_ADAPTATION = "enabled"
+
+    fun getHideGlobalStatusBar(context: Context): Flow<Boolean> = context.settingsDataStore.data
+        .map { preferences -> preferences[KEY_HIDE_GLOBAL_STATUS_BAR] ?: false }
+        .distinctUntilChanged()
+        .onEach { enabled ->
+            val prefs = context.getSharedPreferences(GLOBAL_STATUS_BAR_CACHE_PREFS, Context.MODE_PRIVATE)
+            if (prefs.getBoolean(CACHE_KEY_HIDE_GLOBAL_STATUS_BAR, !enabled) != enabled) {
+                prefs.edit().putBoolean(CACHE_KEY_HIDE_GLOBAL_STATUS_BAR, enabled).apply()
+            }
+        }
+
+    suspend fun setHideGlobalStatusBar(context: Context, enabled: Boolean) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[KEY_HIDE_GLOBAL_STATUS_BAR] = enabled
+        }
+        context.getSharedPreferences(GLOBAL_STATUS_BAR_CACHE_PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(CACHE_KEY_HIDE_GLOBAL_STATUS_BAR, enabled).apply()
+    }
+
+    fun getHideGlobalStatusBarSync(context: Context): Boolean {
+        return context.getSharedPreferences(GLOBAL_STATUS_BAR_CACHE_PREFS, Context.MODE_PRIVATE)
+            .getBoolean(CACHE_KEY_HIDE_GLOBAL_STATUS_BAR, false)
+    }
+
+    fun getAppOrientationPolicy(context: Context): Flow<AppOrientationPolicy> = context.settingsDataStore.data
+        .map { preferences ->
+            AppOrientationPolicy.fromValue(preferences[KEY_APP_ORIENTATION_POLICY] ?: AppOrientationPolicy.AUTO.value)
+        }
+        .distinctUntilChanged()
+        .onEach { policy ->
+            val prefs = context.getSharedPreferences(APP_ORIENTATION_POLICY_CACHE_PREFS, Context.MODE_PRIVATE)
+            if (prefs.getInt(CACHE_KEY_APP_ORIENTATION_POLICY, -1) != policy.value) {
+                prefs.edit().putInt(CACHE_KEY_APP_ORIENTATION_POLICY, policy.value).apply()
+            }
+        }
+
+    suspend fun setAppOrientationPolicy(context: Context, policy: AppOrientationPolicy) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[KEY_APP_ORIENTATION_POLICY] = policy.value
+        }
+        context.getSharedPreferences(APP_ORIENTATION_POLICY_CACHE_PREFS, Context.MODE_PRIVATE)
+            .edit().putInt(CACHE_KEY_APP_ORIENTATION_POLICY, policy.value).apply()
+    }
+
+    fun getAppOrientationPolicySync(context: Context): AppOrientationPolicy {
+        val raw = context.getSharedPreferences(APP_ORIENTATION_POLICY_CACHE_PREFS, Context.MODE_PRIVATE)
+            .getInt(CACHE_KEY_APP_ORIENTATION_POLICY, AppOrientationPolicy.AUTO.value)
+        return AppOrientationPolicy.fromValue(raw)
     }
 
     fun getPortraitLetterboxAmbientHaze(context: Context): Flow<Boolean> =
@@ -7814,11 +7980,32 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     fun getHorizontalAdaptationEnabled(context: Context): Flow<Boolean> = context.settingsDataStore.data
         .map { preferences ->
             preferences[KEY_HORIZONTAL_ADAPTATION] ?: isLargeScreenOrFoldableConfiguration(context)
-        }.distinctUntilChanged()
+        }
+        .distinctUntilChanged()
+        .onEach { enabled ->
+            val prefs = context.getSharedPreferences(HORIZONTAL_ADAPTATION_CACHE_PREFS, Context.MODE_PRIVATE)
+            if (!prefs.contains(CACHE_KEY_HORIZONTAL_ADAPTATION) ||
+                prefs.getBoolean(CACHE_KEY_HORIZONTAL_ADAPTATION, !enabled) != enabled
+            ) {
+                prefs.edit().putBoolean(CACHE_KEY_HORIZONTAL_ADAPTATION, enabled).apply()
+            }
+        }
 
     suspend fun setHorizontalAdaptationEnabled(context: Context, enabled: Boolean) {
         context.settingsDataStore.edit { preferences ->
             preferences[KEY_HORIZONTAL_ADAPTATION] = enabled
+        }
+        context.getSharedPreferences(HORIZONTAL_ADAPTATION_CACHE_PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(CACHE_KEY_HORIZONTAL_ADAPTATION, enabled).apply()
+    }
+
+    fun isHorizontalAdaptationEnabledSync(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(HORIZONTAL_ADAPTATION_CACHE_PREFS, Context.MODE_PRIVATE)
+        val fallback = isLargeScreenOrFoldableConfiguration(context)
+        return if (prefs.contains(CACHE_KEY_HORIZONTAL_ADAPTATION)) {
+            prefs.getBoolean(CACHE_KEY_HORIZONTAL_ADAPTATION, fallback)
+        } else {
+            fallback
         }
     }
 

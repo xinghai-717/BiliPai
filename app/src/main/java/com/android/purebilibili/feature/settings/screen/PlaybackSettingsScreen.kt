@@ -2890,6 +2890,7 @@ internal enum class PlaybackFullscreenGroup(private vararg val settingIds: Strin
         ContentDisplaySetting.REMEMBER_PLAYER_ADJUSTMENTS,
         ContentDisplaySetting.ROTATION_SENSITIVITY,
         ContentDisplaySetting.PLAYER_CONTROLS_TIMEOUT,
+        ContentDisplaySetting.DANMAKU_REFRESH,
     ),
     LAYOUT(
         "playback.tablet_comment_panel_width_preset",
@@ -3576,12 +3577,12 @@ SettingsItemAnchor("playback.portrait_player_collapse_mode") {
             .collectAsStateWithLifecycle(initialValue = isLargeScreenDevice)
         val landscapeBackShowsComments by remember(context) { SettingsManager.getLandscapeBackShowsComments(context) }
             .collectAsStateWithLifecycle(initialValue = false)
-        val autoRotateSubtitle = if (isLargeScreenDevice) {
+        val autoRotateSubtitle = if (isLargeScreenDevice || horizontalAdaptationEnabled) {
             stringResource(R.string.pb_auto_rotate_playback)
         } else {
             stringResource(R.string.pb_auto_rotate_fullscreen)
         }
-        val horizontalAdaptationSubtitle = if (isLargeScreenDevice) {
+        val horizontalAdaptationSubtitle = if (horizontalAdaptationEnabled) {
             stringResource(R.string.pb_horz_adapt_on)
         } else {
             stringResource(R.string.pb_horz_adapt_off)
@@ -3681,6 +3682,8 @@ SettingsItemAnchor("playback.portrait_player_collapse_mode") {
         AppPreferenceDivider()
         com.android.purebilibili.feature.settings.PlayerControlsTimeoutPreference()
         AppPreferenceDivider()
+        com.android.purebilibili.feature.settings.PlayerDanmakuRefreshPreference()
+        AppPreferenceDivider()
         SettingsItemAnchor("playback.player_control_visibility.show_follow_button") {
             AppSwitchPreference(
                 icon = rememberSettingsSemanticIcon(SettingsIconRole.FOLLOW_BUTTON),
@@ -3734,7 +3737,7 @@ SettingsItemAnchor("playback.portrait_player_collapse_mode") {
         val baseFullscreenModeDesc = localizedFullscreenModeDescription(fullscreenMode)
         val fullscreenModeSubtitle = when {
             !autoRotateEnabled -> baseFullscreenModeDesc
-            isLargeScreenDevice ->
+            isLargeScreenDevice || horizontalAdaptationEnabled ->
                 stringResource(R.string.pb_fs_mode_manual, baseFullscreenModeDesc)
             else ->
                 stringResource(R.string.pb_fs_mode_auto, baseFullscreenModeDesc)

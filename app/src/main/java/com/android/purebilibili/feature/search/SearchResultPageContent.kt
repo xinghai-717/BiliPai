@@ -53,6 +53,7 @@ import com.android.purebilibili.core.ui.skeleton.ContentVideoGridSkeletonFixedCo
 import com.android.purebilibili.feature.home.resolveHomeCoverRequestSpec
 import com.android.purebilibili.feature.home.components.cards.ElegantVideoCard  //  使用首页卡片
 import com.android.purebilibili.feature.home.resolveHomeFeedCardLayout
+import com.android.purebilibili.feature.home.useHorizontalSingleColumnCard
 import com.android.purebilibili.core.store.HomeDurationStyle
 import com.android.purebilibili.core.store.HomeFeedCardStyle
 import com.android.purebilibili.core.store.HomeSettings
@@ -266,6 +267,10 @@ internal fun SearchResultPageContent(
                     .fillMaxSize()
                 ContentVideoGridSkeletonFixedColumns(
                     columns = videoGridColumns,
+                    horizontalCards = useHorizontalSingleColumnCard(
+                        videoGridColumns,
+                        homeSettings.singleColumnCardStyle,
+                    ),
                     coverAspectRatio = cardLayout.coverAspectRatio,
                     contentPadding = resultPadding.copy(horizontal = cardLayout.outerPaddingDp.dp),
                     spacing = cardLayout.itemSpacingDp.dp,
@@ -490,6 +495,7 @@ internal fun SearchResultPageContent(
                     compactVideoStatsOnCover,
                     homeDurationStyle,
                     showOnlineCount,
+                    homeSettings.singleColumnCardStyle,
                 ) {
                     com.android.purebilibili.feature.home.components.cards.VideoCardStyleConfig(
                         animationEnabled = false, // The stable item wrapper owns column-switch motion.
@@ -508,12 +514,23 @@ internal fun SearchResultPageContent(
                         coverAspectRatio = searchGridCardLayout.coverAspectRatio,
                         compactMetadata = searchGridCardLayout.compactMetadata,
                         titleMinLines = 1,
+                        compactCornerFooter = true,
                         bottomAlignedMetadata = !showFullCardContent && effectiveSearchGridColumns > 1,
                         showOnlineCount = showOnlineCount,
-                        singleColumn = effectiveSearchGridColumns == 1,
-                        cardWidthDp = searchCardWidthDp.takeIf { nativeMiuixGrid },
+                        singleColumn = useHorizontalSingleColumnCard(
+                            effectiveSearchGridColumns,
+                            homeSettings.singleColumnCardStyle,
+                        ),
+                        cardWidthDp = searchCardWidthDp,
+                        cardCornerRadiusDp = searchGridCardLayout.cardCornerOverrideDp,
                     )
                 }
+                val pinchHudBackdropSource = com.android.purebilibili.core.ui.blur.rememberChromeBackdropSource(
+                    isolateContentDrawing = true,
+                    recordingEnabled = isPinchPillVisible &&
+                        com.android.purebilibili.feature.home.components.refreshOverlayGlassEnabled() &&
+                        com.android.purebilibili.core.ui.blur.LocalChromeBackdropRecordingAllowed.current,
+                )
                 val videoGridModifier = Modifier
                     .then(
                         if (effectiveSearchGridColumns == 1) {
@@ -523,6 +540,7 @@ internal fun SearchResultPageContent(
                         }
                     )
                     .fillMaxSize()
+                    .then(pinchHudBackdropSource.modifier)
                     .homeFeedPinchZoom(
                         enabled = !singleColumn && homeSettings.gridColumnPinchEnabled,
                         currentColumns = effectiveSearchGridColumns,
@@ -543,21 +561,6 @@ internal fun SearchResultPageContent(
                         }
                     )
                     .then(if (searchHazeEnabled) Modifier.hazeSourceCompat(state = hazeState) else Modifier)
-            val searchVideoKeys = remember(pageResultState.searchResults, targetSearchType) {
-                pageResultState.searchResults.mapIndexed { index, video ->
-                    resolveSearchResultLazyItemKey(targetSearchType, index, video.bvid, video.id)
-                }
-            }
-            val alignedSearchRows = remember(showFullCardContent, searchVideoKeys, effectiveSearchGridColumns) {
-                if (showFullCardContent || effectiveSearchGridColumns == 1) emptyList() else {
-                    com.android.purebilibili.feature.home.resolveHomeFeedAlignedRows(
-                        searchVideoKeys.size, effectiveSearchGridColumns,
-                    ).map { row ->
-                        val rowKey = row.joinToString(prefix = "search_video_row_", separator = "_") { searchVideoKeys[it] }
-                        rowKey to row
-                    }
-                }
-            }
             LazyVerticalStaggeredGrid(
                 columns = StaggeredGridCells.Fixed(effectiveSearchGridColumns),
                 state = activePageGridState,
@@ -566,6 +569,17 @@ internal fun SearchResultPageContent(
                 verticalItemSpacing = searchGridCardLayout.verticalItemSpacingDp.dp,
                 modifier = videoGridModifier
     ) {
+            val searchVideoKeys = pageResultState.searchResults.mapIndexed { index, video ->
+                resolveSearchResultLazyItemKey(targetSearchType, index, video.bvid, video.id)
+            }
+            val alignedSearchRows = if (showFullCardContent || effectiveSearchGridColumns == 1) emptyList() else {
+                com.android.purebilibili.feature.home.resolveHomeFeedAlignedRows(
+                    searchVideoKeys.size, effectiveSearchGridColumns,
+                ).map { row ->
+                    val rowKey = row.joinToString(prefix = "search_video_row_", separator = "_") { searchVideoKeys[it] }
+                    rowKey to row
+                }
+            }
             if (targetSearchType == SearchType.ALL) {
                 pageResultState.correctionTip?.let { tip ->
                     item(key = "all_correction_tip", contentType = "search_correction", span = StaggeredGridItemSpan.FullLine) {
@@ -876,6 +890,7 @@ internal fun SearchResultPageContent(
                 GridPinchColumnHudPill(
                     visible = isPinchPillVisible,
                     columns = effectiveSearchGridColumns,
+                    backdrop = pinchHudBackdropSource.takeIf { it.isReady }?.backdrop,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(SearchResultPadding(resultChromePadding, extraTop = 16.dp))

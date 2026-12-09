@@ -922,6 +922,14 @@
     <string name="appearance_settings_icon_glyphs_original_desc">Use the active theme\'s native icon shapes everywhere.</string>
     <string name="appearance_single_choice_title">Single-choice menu style</string>
     <string name="appearance_single_choice_summary">Open beside the setting or in a centered dialog.</string>
+    <string name="appearance_hide_global_status_bar_title">Hide system status bar</string>
+    <string name="appearance_hide_global_status_bar_summary">Hide the top system status bar across the app; swipe down from the top edge to reveal temporarily.</string>
+    <string name="appearance_app_orientation_policy_title">App orientation policy</string>
+    <string name="appearance_orientation_follow_system">Follow system</string>
+    <string name="appearance_orientation_lock_landscape">Lock landscape</string>
+    <string name="appearance_orientation_desc_auto">General screens follow the system; player screens use horizontal adaptation and auto-rotate rules.</string>
+    <string name="appearance_orientation_desc_follow_system">Always follow system orientation and auto-rotation without forcing portrait locks or sensor overrides.</string>
+    <string name="appearance_orientation_desc_lock_landscape">Lock the whole app to landscape (including two-pane detail screens) even when system auto-rotate is off.</string>
 <string name="appearance_md3_color_source_wallpaper_summary">Follow the system color scheme, or choose a style and specification for wallpaper-derived colors.</string>
     <string name="appearance_md3_color_source_fallback_summary">Wallpaper colors require Android 12 or later. A preset is used as a fallback, or you can choose a custom color.</string>
     <string name="appearance_custom_theme_color_title">Custom theme color</string>
@@ -1033,6 +1041,12 @@
     <string name="home_settings_display_mode_grid_desc">Arrange videos in columns based on screen width.</string>
     <string name="home_settings_display_mode_single">Single-column list</string>
     <string name="home_settings_display_mode_single_desc">Show one video per row.</string>
+    <string name="home_settings_single_column_style_title">Single-column style</string>
+    <string name="home_settings_single_column_style_horizontal">Side by side</string>
+    <string name="home_settings_single_column_style_horizontal_desc">At one column, the cover sits on the left and the title on the right.</string>
+    <string name="home_settings_single_column_style_large_cover">Large cover</string>
+    <string name="home_settings_single_column_style_large_cover_desc">At one column, the cover spans the row and the title sits below it.</string>
+    <string name="home_settings_single_column_style_summary">At one column, choose a side-by-side row or a full-width cover. Home, Search, Categories, History, Favorites, and collections follow this. Story cards stay as they are.</string>
     <string name="home_settings_grid_columns_title">Wide landscape columns</string>
     <string name="home_settings_grid_wide_portrait_title">Wide portrait columns</string>
     <string name="home_settings_grid_wide_portrait_summary">Used for portrait tablet and unfolded windows, independently of landscape. Narrow split windows use the narrow setting.</string>

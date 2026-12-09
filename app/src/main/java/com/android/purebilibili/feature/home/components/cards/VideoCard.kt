@@ -312,6 +312,7 @@ private fun VideoCardOwnerMetadata(
     showUpAvatar: Boolean,
     upFollowerCount: Int?,
     upVideoCount: Int?,
+    compactCardWidth: Boolean,
     infoBadgeStyle: HomeVideoBadgeStyle,
     inlinePillColors: HomeGlassResolvedColors,
     metadataColors: HomeVideoCardMetadataColors,
@@ -340,41 +341,15 @@ private fun VideoCardOwnerMetadata(
         ) { com.android.purebilibili.core.util.LocalizedFormatUtils.formatStat(lfmtUpCtx, it) },
         nameLeadingContent = if (isFollowing || video.isFollowed || video.recommendationReason.isNotBlank()) {
             {
-                Row(
-                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    VideoRecommendationBadge(video.recommendationReason)
-                    if (isFollowing || video.isFollowed) {
-                        if (infoBadgeStyle == HomeVideoBadgeStyle.GLASS) {
-                            AppSurface(
-                                modifier = Modifier.wrapContentSize(),
-                                shape = AppShapes.container(ContainerLevel.Pill),
-                                color = inlinePillColors.containerColor,
-                                border = BorderStroke(
-                                    AppSpacingTokens.Micro * 0.4f,
-                                    inlinePillColors.borderColor,
-                                ),
-                            ) {
-                                AppText(
-                                    text = stringResource(R.string.w8h_followed),
-                                    style = contentTypography.coverBadge,
-                                    color = AppContentColors.accent(),
-                                    modifier = Modifier.padding(
-                                        horizontal = AppSpacingTokens.ExtraSmall + AppSpacingTokens.Micro,
-                                        vertical = AppSpacingTokens.Micro,
-                                    ),
-                                )
-                            }
-                        } else {
-                            AppText(
-                                text = stringResource(R.string.w8h_followed),
-                                style = contentTypography.coverBadge,
-                                color = AppContentColors.accent(),
-                            )
-                        }
-                    }
-                }
+                VideoOwnerInlineBadges(
+                    recommendationReason = video.recommendationReason,
+                    followed = isFollowing || video.isFollowed,
+                    textStyle = contentTypography.coverBadge,
+                    compactCardWidth = compactCardWidth,
+                    useGlassFollowedPill = infoBadgeStyle == HomeVideoBadgeStyle.GLASS,
+                    glassContainerColor = inlinePillColors.containerColor,
+                    glassBorderColor = inlinePillColors.borderColor,
+                )
             }
         } else {
             null
@@ -591,6 +566,7 @@ internal data class VideoCardStyleConfig(
     val isQuickReturningFromVideoDetail: Boolean = false,
     val scrollLiteModeEnabled: Boolean = false,
     val showPublishTime: Boolean = false,
+    val replaceOwnerWithPublishTime: Boolean = false,
     val isDataSaverActive: Boolean = false,
     val preferLowQualityCover: Boolean = false,
     val coverRequestSpec: HomeCoverRequestSpec? = null,
@@ -617,6 +593,7 @@ internal data class VideoCardStyleConfig(
     val dismissMenuText: String = com.android.purebilibili.feature.home.w11HomeStr(R.string.w11_not_interested, "不感兴趣"),
     val singleColumn: Boolean = false,
     val cardWidthDp: Float? = null,
+    val cardCornerRadiusDp: Int? = null,
 )
 
 /**
@@ -764,6 +741,7 @@ internal fun ElegantVideoCard(
     val isQuickReturningFromVideoDetail = styleConfig.isQuickReturningFromVideoDetail
     val scrollLiteModeEnabled = styleConfig.scrollLiteModeEnabled
     val showPublishTime = styleConfig.showPublishTime
+    val replaceOwnerWithPublishTime = styleConfig.replaceOwnerWithPublishTime
     val isDataSaverActive = styleConfig.isDataSaverActive
     val preferLowQualityCover = styleConfig.preferLowQualityCover
     val coverRequestSpec = styleConfig.coverRequestSpec
@@ -790,6 +768,7 @@ internal fun ElegantVideoCard(
     val dismissMenuText = styleConfig.dismissMenuText
     val singleColumn = styleConfig.singleColumn
     val cardWidthDp = styleConfig.cardWidthDp
+    val cardCornerRadiusDp = styleConfig.cardCornerRadiusDp
     val lfmtContext = androidx.compose.ui.platform.LocalContext.current
     val globalWallpaperSource = LocalGlobalWallpaperBackdropSource.current
     val globalCardWallpaperVisible = isGlobalWallpaperVisibleForHomeCard()
@@ -972,9 +951,11 @@ internal fun ElegantVideoCard(
             showUpBadge = showUpBadge ?: com.android.purebilibili.core.ui.LocalUpBadgeVisibility.current.showBadges,
             durationStyle = homeDurationStyle,
             showPublishTime = showPublishTime,
+            replaceOwnerWithPublishTime = replaceOwnerWithPublishTime,
             useLowQualityCover = isDataSaverActive && preferLowQualityCover,
             modifier = modifier,
             highlightedTitle = highlightedTitle,
+            cardCornerRadiusDp = cardCornerRadiusDp,
             onClick = { onClick(video.bvid, video.cid) },
             onLongClick = if (isLongPressEnabled) onLongClick?.let { callback -> { callback(video) } } else null,
             trailingContent = if (actions.isEmpty()) null else ({
@@ -992,7 +973,7 @@ internal fun ElegantVideoCard(
         PlaybackProgressManager.getInstance(context)
     }
 
-    val cardCornerRadius = AppShapes.containerCornerDp(ContainerLevel.Card)
+    val cardCornerRadius = cardCornerRadiusDp?.dp ?: AppShapes.containerCornerDp(ContainerLevel.Card)
     val durationBadgeStyle = remember { resolveVideoCardDurationBadgeVisualStyle() }
     // 统计文案组合规则已下沉 core-data（resolveVideoCardStatsTexts），与 TV 卡片共用同一实现。
     val cardTexts = remember(video.duration, video.stat.view, video.stat.reply, video.stat.danmaku, video.progress) {
@@ -1344,7 +1325,12 @@ internal fun ElegantVideoCard(
         showOnlineCount = showOnlineCount,
         isVisibleInWindow = cardVisibleInWindow,
     )
-    val publishTimeRowText = rememberVideoCardPublishTimeText(video, showPublishTime, cardVisibleInWindow)
+    val publishTimeSourceText = rememberVideoCardPublishTimeText(
+        video,
+        showPublishTime || replaceOwnerWithPublishTime,
+        cardVisibleInWindow,
+    )
+    val publishTimeRowText = if (replaceOwnerWithPublishTime) "" else publishTimeSourceText
     val emphasizePublishTime = false
 
     //  获取屏幕尺寸用于计算归一化坐标
@@ -1520,7 +1506,7 @@ internal fun ElegantVideoCard(
                         currentCoverPlate().compositeOver(infoBaseContainerColor)
                     } else null,
                     title = video.title,
-                    ownerName = video.owner.name,
+                    ownerName = if (replaceOwnerWithPublishTime) publishTimeSourceText else video.owner.name,
                     ownerFaceUrl = video.owner.face,
                     recommendationReason = video.recommendationReason,
                     viewText = if (video.stat.view > 0) {
@@ -1620,7 +1606,11 @@ internal fun ElegantVideoCard(
     val coordinateEnterWithTransition = remember(animationEnabled, transitionEnabled) {
         animationEnabled && transitionEnabled
     }
-    val adaptiveHoverShape = AppShapes.container(ContainerLevel.Card)
+    val adaptiveHoverShape = if (cardCornerRadiusDp != null) {
+        AppShapes.customContainer(cardCornerRadius)
+    } else {
+        AppShapes.container(ContainerLevel.Card)
+    }
     Box(
         propagateMinConstraints = true,
         modifier = modifier
@@ -1732,7 +1722,7 @@ internal fun ElegantVideoCard(
         }
         val requestCoverUrl = pinnedSharedReturnCover?.first ?: coverUrl
         val requestCoverCacheKey = pinnedSharedReturnCover?.second ?: coverCacheKey
-        val cardShellShape = AppShapes.container(ContainerLevel.Card)
+        val cardShellShape = adaptiveHoverShape
         // sharedBounds 与卡片底色拆开：
         // - 外层 Box 量尺寸 + 画 surface（只在源布局层，不进 overlay）
         // - 内层 Column 挂 sharedBounds（封面/标题等，无 solid fill）
@@ -1970,8 +1960,9 @@ internal fun ElegantVideoCard(
                         onRecorded = captureState?.let { { it.onCoverRecorded() } },
                     ),
             ) {
-            val videoStatusLabels = remember(video.statusLabels, sponsorStatusLabel) {
-                if (sponsorStatusLabel == null) video.statusLabels else video.statusLabels + sponsorStatusLabel
+            val videoStatusLabels = remember(video.statusLabels, sponsorStatusLabel, premiumBadgeLabel) {
+                (if (sponsorStatusLabel == null) video.statusLabels else video.statusLabels + sponsorStatusLabel)
+                    .ifEmpty { listOfNotNull(premiumBadgeLabel) }
             }
             VideoStatusBadges(
                 labels = videoStatusLabels,
@@ -2374,7 +2365,8 @@ internal fun ElegantVideoCard(
         val footerDuration = durationText
             .takeIf { showDurationOutside && !scrollLitePolicy.showCompactStatsOnCover }
             .orEmpty()
-        val reservePublishTimeLine = compactCornerFooter && showPublishTime && video.canFetchVideoCardPublishTime()
+        val reservePublishTimeLine = compactCornerFooter && showPublishTime &&
+            !replaceOwnerWithPublishTime && video.canFetchVideoCardPublishTime()
         val hasCompactFooter = compactCornerFooter &&
             (reservePublishTimeLine || publishTimeRowText.isNotBlank() || footerDuration.isNotBlank())
         val cornerActionClearance = if (hasTrailingCardAction) {
@@ -2514,11 +2506,18 @@ internal fun ElegantVideoCard(
         if (bottomAlignedMetadata) Spacer(modifier = Modifier.weight(1f))
         Spacer(modifier = Modifier.height(if (compactMetadata) AppSpacingTokens.ExtraSmall else AppSpacingTokens.ExtraSmall + AppSpacingTokens.Micro))
 
+        val showSecondaryStatsRow = scrollLitePolicy.showSecondaryStatsRow &&
+            !com.android.purebilibili.core.ui.LocalAppThemeConfig.current.focusViewingHideStatsEnabled
+        val compactStatsRowClearance = if (compactCornerFooter && !hasCompactFooter && showSecondaryStatsRow) {
+            cornerActionClearance
+        } else AppSpacingTokens.None
+        val compactOwnerRowClearance = if (compactCornerFooter && !hasCompactFooter && !showSecondaryStatsRow) {
+            cornerActionClearance
+        } else AppSpacingTokens.None
+
         Column(
             modifier = when {
-                compactCornerFooter -> Modifier
-                    .fillMaxWidth()
-                    .padding(end = if (hasCompactFooter) AppSpacingTokens.None else cornerActionClearance)
+                compactCornerFooter -> Modifier.fillMaxWidth()
                 nativeMiuix -> Modifier.fillMaxWidth()
                 else -> resolveVideoCardMetadataModifier(trailingActionCount)
             },
@@ -2529,24 +2528,36 @@ internal fun ElegantVideoCard(
         )
 
         val resolvedUpBadgeVisibility = com.android.purebilibili.core.ui.LocalUpBadgeVisibility.current
-        VideoCardOwnerMetadata(
+        if (replaceOwnerWithPublishTime) {
+            AppText(
+                text = publishTimeSourceText.ifBlank { " " },
+                color = metadataColors.upNameColor,
+                style = contentTypography.author,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = resolveVideoCardMetadataRowModifier().padding(end = compactOwnerRowClearance),
+            )
+        } else VideoCardOwnerMetadata(
             video = video,
             isFollowing = isFollowing,
             showUpBadge = showUpBadge ?: resolvedUpBadgeVisibility.showBadges,
             showUpAvatar = showUpAvatar ?: resolvedUpBadgeVisibility.showAvatars,
             upFollowerCount = upFollowerCount,
             upVideoCount = upVideoCount,
+            compactCardWidth = resolvedCardWidthDp < 210f,
             infoBadgeStyle = badgeStylePolicy.infoStyle,
             inlinePillColors = inlinePillColors,
             metadataColors = metadataColors,
             onUpClick = onUpClick,
-            modifier = resolveVideoCardMetadataRowModifier()
+            modifier = resolveVideoCardMetadataRowModifier().padding(end = compactOwnerRowClearance)
         )
 
-        if (scrollLitePolicy.showSecondaryStatsRow && !com.android.purebilibili.core.ui.LocalAppThemeConfig.current.focusViewingHideStatsEnabled) {
+        if (showSecondaryStatsRow) {
             Spacer(modifier = Modifier.height(AppSpacingTokens.ExtraSmall + AppSpacingTokens.Micro))
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = compactStatsRowClearance),
                 verticalArrangement = Arrangement.spacedBy(AppSpacingTokens.ExtraSmall)
             ) {
                 HorizontalVideoStatRow(

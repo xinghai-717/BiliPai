@@ -29,7 +29,7 @@ internal enum class SettingsIconRole(
     ABOUT_SUPPORT(R.drawable.ic_settings_help_about_24),
     APPEARANCE(R.drawable.ms_palette_24, R.drawable.ph_paint_brush_broad_24),
     ABOUT_CARD_SHAPE(R.drawable.ic_settings_about_card_shape_24),
-    ANIMATION(R.drawable.ms_animation_24, R.drawable.ph_film_strip_24),
+    ANIMATION(R.drawable.ic_settings_animation_haptics_24),
     PLAYBACK(R.drawable.ms_play_circle_24, R.drawable.ph_play_circle_24),
     BOTTOM_BAR(R.drawable.ms_widgets_24, R.drawable.ph_square_half_bottom_24),
     PERMISSION(R.drawable.ms_security_24, R.drawable.ph_shield_check_24),
@@ -220,6 +220,7 @@ internal enum class SettingsIconRole(
     LANDSCAPE_BACK_COMMENTS(R.drawable.ic_settings_landscape_back_comments_24),
     FULLSCREEN_GESTURE_REVERSE(R.drawable.ms_swipe_vertical_24, R.drawable.ph_arrows_vertical_24),
     IMMERSIVE_STATUS_BAR(R.drawable.ms_fullscreen_24, R.drawable.ph_corners_out_24),
+    HIDE_GLOBAL_STATUS_BAR(R.drawable.ic_settings_hide_status_bar_24),
     AUTO_ENTER_FULLSCREEN(R.drawable.ms_open_in_full_24, R.drawable.ph_arrows_out_24),
     AUTO_EXIT_FULLSCREEN(R.drawable.ms_fullscreen_exit_24, R.drawable.ph_corners_in_24),
     FULLSCREEN_LOCK(R.drawable.ms_screen_lock_rotation_24, R.drawable.ph_lock_key_24),
@@ -369,6 +370,7 @@ internal enum class SettingsIconRole(
     WIDE_GRID_COLUMNS(R.drawable.ic_settings_grid_wide_24),
     PINCH_GRID_COLUMNS(R.drawable.ic_settings_pinch_grid_24),
     CARD_COVER_RATIO(R.drawable.ms_aspect_ratio_24, R.drawable.ph_rectangle_dashed_24),
+    SINGLE_COLUMN_CARD_STYLE(R.drawable.ic_settings_single_column_cover_24),
     VIDEO_TAG_SIZE(R.drawable.ms_format_size_24, R.drawable.ph_tag_chevron_24),
     WALLPAPER_SCOPE(R.drawable.ic_settings_wallpaper_scope_24),
     LIQUID_CONTROLS_THEME_COLOR(R.drawable.ic_settings_liquid_control_color_24),
@@ -404,6 +406,7 @@ internal enum class SettingsIconRole(
     MODAL_SHEET_DEPTH(R.drawable.ms_dialogs_24, R.drawable.ph_app_window_24),
     INTERACTIVE_IME_SCROLL(R.drawable.ms_keyboard_24, R.drawable.ph_keyboard_24),
     SEEK_PREVIEW_PENDULUM(R.drawable.ic_settings_progress_relative_drag_24),
+    APP_ORIENTATION_POLICY(R.drawable.ms_screen_rotation_24, R.drawable.ph_device_rotate_24),
 }
 
 internal fun resolveHapticSceneIconRole(scene: AppHapticScene): SettingsIconRole = when (scene) {

@@ -634,7 +634,9 @@ fun DynamicScreen(
     }
 
     val density = LocalDensity.current
-    val statusBarHeight = WindowInsets.statusBars.getTop(density).let { with(density) { it.toDp() } }
+    val statusBarHeight = WindowInsets.statusBars
+        .union(WindowInsets.displayCutout.only(WindowInsetsSides.Top))
+        .getTop(density).let { with(density) { it.toDp() } }
     val appNavigationSettings by remember(context) { SettingsManager.getAppNavigationSettings(context) }
         .collectAsStateWithLifecycle(initialValue = SettingsManager.getInitialAppNavigationSettings())
     val shouldAutoCollapseBottomBar = shouldAutoCollapseDynamicBottomBar(
@@ -2036,6 +2038,7 @@ internal fun DynamicList(
         verticalItemSpacing = resolveDynamicTimelineVerticalSpacing(),
         modifier = Modifier.fillMaxSize()
     ) {
+        val dynamicGridKeys = filteredItems.map { "dynamic_${dynamicFeedItemKey(it)}" }
         if (isSelectedUserTabActive) {
             item(
                 key = "dynamic_selected_user_header",

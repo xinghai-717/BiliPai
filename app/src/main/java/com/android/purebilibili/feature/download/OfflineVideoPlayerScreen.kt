@@ -57,11 +57,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -89,6 +92,8 @@ import com.android.purebilibili.core.ui.components.AppTextButton
 import com.android.purebilibili.core.ui.components.AppIconButton
 import com.android.purebilibili.core.ui.components.AppLiquidAwareSearchField
 import com.android.purebilibili.core.ui.components.AppSurface
+import com.android.purebilibili.core.ui.components.appGlassMenuSource
+import com.android.purebilibili.core.ui.components.rememberAppGlassMenuSource
 import com.android.purebilibili.core.ui.AppSpacingTokens
 import com.android.purebilibili.core.ui.LocalSystemReduceMotion
 import com.android.purebilibili.core.ui.LocalAppThemeConfig
@@ -107,6 +112,9 @@ import com.android.purebilibili.feature.video.danmaku.configureAsPassiveDanmakuO
 import com.android.purebilibili.feature.video.danmaku.rememberDanmakuManager
 import com.android.purebilibili.feature.video.danmaku.rememberPlayerDanmakuTargetFrameRateHz
 import com.android.purebilibili.feature.video.danmaku.shouldUseIndependentDanmakuSurface
+import com.android.purebilibili.feature.video.ui.components.PlayerNativeMenuTheme
+import com.android.purebilibili.feature.video.ui.components.SpeedSelectionMenuDialog
+import com.android.purebilibili.feature.video.ui.components.SpeedSelectionMenuPlacement
 import com.android.purebilibili.feature.video.ui.components.TwoFingerSpeedFeedbackOverlay
 import com.android.purebilibili.feature.video.ui.components.VideoAspectRatio
 import com.android.purebilibili.feature.video.ui.components.cancelPlayerViewViewportRefresh
@@ -630,6 +638,8 @@ fun OfflineVideoPlayerScreen(
     var showSubtitleSheet by remember(currentTaskId) { mutableStateOf(false) }
     var showEpisodeSheet by remember(currentTaskId) { mutableStateOf(false) }
     var showSpeedSheet by remember(currentTaskId) { mutableStateOf(false) }
+    var speedMenuAnchor by remember { mutableStateOf<IntRect?>(null) }
+    val speedMenuSource = rememberAppGlassMenuSource()
     var isRefreshingSubtitle by remember(currentTaskId) { mutableStateOf(false) }
     var bottomControlsHeightPx by remember { mutableIntStateOf(0) }
     var observedPlaybackSpeed by remember(player) {
@@ -713,6 +723,9 @@ fun OfflineVideoPlayerScreen(
         )
     } ?: displayContext.isInMultiWindowMode
 
+    val hideGlobalStatusBar = com.android.purebilibili.core.ui.LocalHideGlobalStatusBar.current
+    val appOrientationPolicy = com.android.purebilibili.core.util.LocalAppOrientationPolicy.current
+
     fun applyWindowMode(fullscreen: Boolean, mode: FullscreenMode) {
         val act = getActivity() ?: return
         val requestedOrientation = when (
@@ -722,6 +735,7 @@ fun OfflineVideoPlayerScreen(
                 fullscreenMode = mode,
                 isVerticalVideo = isVerticalVideo,
                 isInMultiWindowMode = isOfflineActivityInMultiWindowMode,
+                appOrientationPolicy = appOrientationPolicy,
             )
         ) {
             OfflineRequestedOrientationMode.Unspecified ->
@@ -751,7 +765,10 @@ fun OfflineVideoPlayerScreen(
             windowInsetsController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         } else {
             val windowInsetsController = WindowCompat.getInsetsController(act.window, act.window.decorView)
-            windowInsetsController.show(WindowInsetsCompat.Type.systemBars())
+            com.android.purebilibili.core.ui.showSystemBarsRespectingGlobalPolicy(
+                insetsController = windowInsetsController,
+                hideGlobalStatusBar = hideGlobalStatusBar,
+            )
         }
     }
 
@@ -1074,7 +1091,9 @@ fun OfflineVideoPlayerScreen(
         ) {
             manualPortraitHoldActive = false
             activity?.applyPlayerRequestedOrientation(
-                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED,
+                requestedOrientation = com.android.purebilibili.core.util.resolveAppBaseRequestedOrientation(
+                    appOrientationPolicy
+                ),
                 displayContext = displayContext,
             )
         }
@@ -1087,12 +1106,14 @@ fun OfflineVideoPlayerScreen(
         fullscreenMode,
         isVerticalVideo,
         isOfflineActivityInMultiWindowMode,
+        appOrientationPolicy,
     ) {
         fullscreenMode?.let { applyWindowMode(isFullscreen, it) }
     }
     val offlineFullscreenMode = fullscreenMode ?: FullscreenMode.AUTO
     val isOfflineOrientationDriven =
-        com.android.purebilibili.core.util.shouldUsePhonePlayerOrientation(displayContext) &&
+        appOrientationPolicy != com.android.purebilibili.core.store.AppOrientationPolicy.LOCK_LANDSCAPE &&
+            com.android.purebilibili.core.util.shouldUsePhonePlayerOrientation(displayContext) &&
             !displayContext.usesInWindowFullscreen &&
             offlineFullscreenMode != FullscreenMode.NONE &&
             offlineFullscreenMode != FullscreenMode.VERTICAL &&
@@ -1101,7 +1122,10 @@ fun OfflineVideoPlayerScreen(
         activity = activity,
         displayContext = displayContext,
         enabled = fullscreenMode != null && !isScreenLocked,
-        autoRotateEnabled = autoRotateEnabled,
+        autoRotateEnabled = com.android.purebilibili.core.util.resolveEffectiveAutoRotateSensorEnabled(
+            autoRotateEnabled = autoRotateEnabled,
+            appOrientationPolicy = appOrientationPolicy,
+        ),
         systemAutoRotateEnabled = systemAutoRotateEnabled,
         isOrientationDrivenFullscreen = isOfflineOrientationDriven,
         fullscreenMode = offlineFullscreenMode,
@@ -1120,12 +1144,20 @@ fun OfflineVideoPlayerScreen(
         },
         onSensorExitToPortrait = { isFullscreen = false },
     )
-    DisposableEffect(activity) {
+    val hideGlobalStatusBarOnDispose = com.android.purebilibili.core.ui.LocalHideGlobalStatusBar.current
+    val latestAppOrientationPolicy by rememberUpdatedState(appOrientationPolicy)
+    DisposableEffect(activity, hideGlobalStatusBarOnDispose) {
         onDispose {
-            activity?.applyPlayerRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
+            activity?.applyPlayerRequestedOrientation(
+                com.android.purebilibili.core.util.resolveAppBaseRequestedOrientation(
+                    latestAppOrientationPolicy
+                )
+            )
             activity?.let { act ->
-                WindowCompat.getInsetsController(act.window, act.window.decorView)
-                    .show(WindowInsetsCompat.Type.systemBars())
+                com.android.purebilibili.core.ui.showSystemBarsRespectingGlobalPolicy(
+                    insetsController = WindowCompat.getInsetsController(act.window, act.window.decorView),
+                    hideGlobalStatusBar = hideGlobalStatusBarOnDispose,
+                )
             }
         }
     }
@@ -1747,6 +1779,7 @@ fun OfflineVideoPlayerScreen(
                 val danmakuTargetFrameRateHz = rememberPlayerDanmakuTargetFrameRateHz(
                     player = player,
                     isPlaying = isPlaying && danmakuOverlayVisible && !task.isAudioOnly,
+                    videoSurfaceView = playerView?.videoSurfaceView,
                 )
                 key(danmakuManager, useIndependentDanmakuSurface) {
                     val lastTargetFrameRateRef = remember { floatArrayOf(0f) }
@@ -2299,7 +2332,21 @@ fun OfflineVideoPlayerScreen(
                                 Color.White.copy(alpha = 0.15f)
                             },
                             shape = AppShapes.container(ContainerLevel.Chip),
-                            modifier = Modifier.height(40.dp),
+                            modifier = Modifier
+                                .height(40.dp)
+                                .onGloballyPositioned { coordinates ->
+                                    val bounds = coordinates.boundsInWindow()
+                                    speedMenuAnchor = IntRect(
+                                        bounds.left.roundToInt(),
+                                        bounds.top.roundToInt(),
+                                        bounds.right.roundToInt(),
+                                        bounds.bottom.roundToInt(),
+                                    )
+                                }
+                                .appGlassMenuSource(
+                                    speedMenuSource,
+                                    onOpen = { showSpeedSheet = true },
+                                ),
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
@@ -2557,17 +2604,31 @@ fun OfflineVideoPlayerScreen(
         )
     }
 
-    if (showSpeedSheet) {
-        OfflineSpeedPickerSheet(
-            options = playbackSpeedOptions,
-            currentSpeed = observedPlaybackSpeed,
-            onSelectSpeed = { speed ->
-                applyExplicitPlaybackSpeed(speed)
-                rememberExplicitPlaybackSpeed(speed)
-                showSpeedSheet = false
-            },
-            onDismiss = { showSpeedSheet = false },
-        )
+    val anchoredGlassMenus = com.android.purebilibili.core.ui.components.appGlassMenuAvailable()
+    CompositionLocalProvider(
+        com.android.purebilibili.core.ui.components.LocalAppGlassMenuSource provides speedMenuSource,
+    ) {
+        if (showSpeedSheet) {
+            PlayerNativeMenuTheme {
+                SpeedSelectionMenuDialog(
+                    currentSpeed = observedPlaybackSpeed,
+                    onSpeedSelected = { speed ->
+                        applyExplicitPlaybackSpeed(speed)
+                        rememberExplicitPlaybackSpeed(speed)
+                        showSpeedSheet = false
+                    },
+                    onDismiss = { showSpeedSheet = false },
+                    anchorBounds = speedMenuAnchor.takeIf { anchoredGlassMenus },
+                    placement = if (anchoredGlassMenus) {
+                        SpeedSelectionMenuPlacement.ANCHOR_END
+                    } else if (isFullscreen) {
+                        SpeedSelectionMenuPlacement.RIGHT_SIDE
+                    } else {
+                        SpeedSelectionMenuPlacement.CENTER
+                    },
+                )
+            }
+        }
     }
 }
 
@@ -2769,50 +2830,6 @@ private fun OfflineEpisodePickerSheet(
                 }
             },
         )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun OfflineSpeedPickerSheet(
-    options: List<Float>,
-    currentSpeed: Float,
-    onSelectSpeed: (Float) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    AppModalBottomSheet(
-        onDismissRequest = onDismiss,
-        useWindowPredictiveBack = true,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            AppText(
-                text = stringResource(R.string.w13_playback_speed_title),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = AppContentColors.primaryText(),
-            )
-            options.forEach { speed ->
-                val selected = abs(speed - currentSpeed) < 0.01f
-                AppSingleChoiceRow(
-                    selected = selected,
-                    onClick = { onSelectSpeed(speed) },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    AppText(
-                        text = formatLongPressSpeedLabel(speed),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (selected) AppContentColors.accent() else AppContentColors.primaryText(),
-                    )
-                }
-            }
-        }
     }
 }
 

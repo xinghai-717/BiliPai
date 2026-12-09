@@ -74,6 +74,7 @@ import com.android.purebilibili.core.store.DEFAULT_BACK_TO_TOP_BUTTON_ENABLED
 import com.android.purebilibili.core.store.HomeDurationStyle
 import com.android.purebilibili.core.store.HomeFeedCardWidthPreset
 import com.android.purebilibili.core.store.HomeFeedCardStyle
+import com.android.purebilibili.core.store.SingleColumnCardStyle
 import com.android.purebilibili.core.store.HomeWallpaperEffectMode
 import com.android.purebilibili.core.store.CommonListHeaderCollapseMode
 import com.android.purebilibili.core.store.HomeWallpaperEffectScope
@@ -537,6 +538,23 @@ fun AppearanceSettingsContent(
     }
     val showProfileEditButton by remember(context) { SettingsManager.getShowProfileEditButton(context) }
         .collectAsStateWithLifecycle(initialValue = false)
+    val hideGlobalStatusBar by remember(context) { SettingsManager.getHideGlobalStatusBar(context) }
+        .collectAsStateWithLifecycle(initialValue = false)
+    val appOrientationPolicy by remember(context) { SettingsManager.getAppOrientationPolicy(context) }
+        .collectAsStateWithLifecycle(initialValue = SettingsManager.getAppOrientationPolicySync(context))
+    val appOrientationPolicyOptions = remember {
+        com.android.purebilibili.core.store.AppOrientationPolicy.entries.map { policy ->
+            AppSegmentOption(policy, policy.label)
+        }
+    }
+    val sleepReminderConfig = if (contentMode == AppearanceSettingsContentMode.HOME) {
+        remember(context) { SettingsManager.getSleepReminderConfig(context) }
+            .collectAsStateWithLifecycle(initialValue = com.android.purebilibili.feature.home.SleepReminderConfig()).value
+    } else {
+        com.android.purebilibili.feature.home.SleepReminderConfig()
+    }
+    var showSleepReminderDialog by remember { mutableStateOf(false) }
+    var showSleepReminderPreview by remember { mutableStateOf(false) }
     val effectiveLiquidGlassEnabled = resolveHomeChromeLiquidGlassEnabled(
         userEnabled = homeConfiguration.otherGlassEnabled,
         sdkInt = Build.VERSION.SDK_INT,
@@ -782,6 +800,39 @@ fun AppearanceSettingsContent(
                                             context = context,
                                             presentation = presentation,
                                         )
+                                    }
+                                },
+                            )
+                        }
+
+                        AppPreferenceDivider()
+
+                        SettingsItemAnchor("appearance.app_orientation_policy") {
+                            SettingsSingleChoicePreference(
+                                icon = rememberSettingsSemanticIcon(SettingsIconRole.APP_ORIENTATION_POLICY),
+                                title = stringResource(R.string.appearance_app_orientation_policy_title),
+                                subtitle = appOrientationPolicy.description,
+                                options = appOrientationPolicyOptions,
+                                selectedValue = appOrientationPolicy,
+                                onSelectionChange = { policy ->
+                                    scope.launch {
+                                        SettingsManager.setAppOrientationPolicy(context, policy)
+                                    }
+                                },
+                            )
+                        }
+
+                        AppPreferenceDivider()
+
+                        SettingsItemAnchor("appearance.hide_global_status_bar") {
+                            AppSwitchPreference(
+                                icon = rememberSettingsSemanticIcon(SettingsIconRole.HIDE_GLOBAL_STATUS_BAR),
+                                title = stringResource(R.string.appearance_hide_global_status_bar_title),
+                                subtitle = stringResource(R.string.appearance_hide_global_status_bar_summary),
+                                checked = hideGlobalStatusBar,
+                                onCheckedChange = { enabled ->
+                                    scope.launch {
+                                        SettingsManager.setHideGlobalStatusBar(context, enabled)
                                     }
                                 },
                             )
@@ -1808,6 +1859,34 @@ fun AppearanceSettingsContent(
                     )
 
                     AppPreferenceDivider(modifier = Modifier.padding(start = 16.dp))
+                    SettingsItemAnchor("appearance.single_column_card_style") {
+                        val singleColumnCardStyle = homeConfiguration.singleColumnCardStyle
+                        SettingsSingleChoicePreference(
+                            icon = rememberSettingsSemanticIcon(SettingsIconRole.SINGLE_COLUMN_CARD_STYLE),
+                            title = context.getString(R.string.home_settings_single_column_style_title),
+                            subtitle = context.getString(when (singleColumnCardStyle) {
+                                SingleColumnCardStyle.HORIZONTAL -> R.string.home_settings_single_column_style_horizontal_desc
+                                SingleColumnCardStyle.LARGE_COVER -> R.string.home_settings_single_column_style_large_cover_desc
+                            }),
+                            options = SingleColumnCardStyle.entries.map { style ->
+                                AppSegmentOption(style, context.getString(when (style) {
+                                    SingleColumnCardStyle.HORIZONTAL -> R.string.home_settings_single_column_style_horizontal
+                                    SingleColumnCardStyle.LARGE_COVER -> R.string.home_settings_single_column_style_large_cover
+                                }))
+                            },
+                            selectedValue = singleColumnCardStyle,
+                            optionLeading = { value ->
+                                SettingsOptionPreviewThumb(SettingsOptionPreview.Feed(
+                                    columns = 1,
+                                    horizontalCards = value == SingleColumnCardStyle.HORIZONTAL,
+                                ))
+                            },
+                            onSelectionChange = { style ->
+                                scope.launch { SettingsManager.setSingleColumnCardStyle(context, style) }
+                            },
+                        )
+                    }
+                    AppPreferenceDivider(modifier = Modifier.padding(start = 16.dp))
                     SettingsItemAnchor(com.android.purebilibili.feature.settings.GRID_CUSTOMIZATION_SETTING_ID) {
                         AppSwitchPreference(
                             icon = rememberSettingsSemanticIcon(SettingsIconRole.GRID_COLUMNS),
@@ -2601,6 +2680,44 @@ fun AppearanceSettingsContent(
                                 iconTint = AppContentColors.secondaryText()
                             )
                         }
+
+                        AppPreferenceDivider(modifier = Modifier.padding(start = 16.dp))
+                        SettingsItemAnchor("appearance.sleep_reminder") {
+                            val effectiveMinutes = if (sleepReminderConfig.bedtimeMinutesOfDay >= 0) {
+                                sleepReminderConfig.bedtimeMinutesOfDay
+                            } else {
+                                22 * 60 + 30
+                            }
+                            val formattedTime = com.android.purebilibili.feature.home.formatSleepReminderTime(effectiveMinutes)
+                            val todayNightKey = remember(sleepReminderConfig.dismissedNightKey) {
+                                com.android.purebilibili.feature.home.resolveSleepReminderNightKey(java.time.LocalDateTime.now())
+                            }
+                            val isDismissedTonight = sleepReminderConfig.enabled &&
+                                sleepReminderConfig.dismissedNightKey == todayNightKey
+                            val subtitleText = if (!sleepReminderConfig.enabled) {
+                                context.getString(R.string.w8h_sleep_reminder_settings_off)
+                            } else {
+                                val base = context.getString(R.string.w8h_sleep_reminder_settings_on_fmt, formattedTime)
+                                if (isDismissedTonight) {
+                                    base + context.getString(R.string.w8h_sleep_reminder_settings_dismissed_suffix)
+                                } else {
+                                    base
+                                }
+                            }
+                            AppPreference(
+                                icon = rememberSettingsVector(R.drawable.ph_moon_stars_24, R.drawable.ms_dark_mode_24),
+                                title = settingItemTitle("appearance.sleep_reminder"),
+                                subtitle = subtitleText,
+                                value = if (sleepReminderConfig.enabled) {
+                                    formattedTime
+                                } else {
+                                    context.getString(R.string.w15_off)
+                                },
+                                showChevron = true,
+                                onClick = { showSleepReminderDialog = true },
+                                iconTint = AppContentColors.secondaryText(),
+                            )
+                        }
                     }
                 }
             }
@@ -2615,6 +2732,48 @@ fun AppearanceSettingsContent(
         }
 
     }
+    }
+
+    if (showSleepReminderDialog) {
+        val isDarkTheme = com.android.purebilibili.core.ui.isAppInDarkTheme()
+        com.android.purebilibili.feature.home.HomeSleepReminderDialog(
+            config = sleepReminderConfig,
+            onDismissRequest = { showSleepReminderDialog = false },
+            onSave = { enabled, bedtimeMinutes ->
+                scope.launch {
+                    SettingsManager.setSleepReminderEnabled(context, enabled)
+                    SettingsManager.setSleepReminderBedtimeMinutes(context, bedtimeMinutes)
+                    if (enabled) {
+                        SettingsManager.dismissSleepReminderForNight(context, "")
+                    }
+                    showSleepReminderDialog = false
+                }
+            },
+            onDismissTonight = {},
+            showDismissTonightButton = false,
+            onPreviewBanner = {
+                showSleepReminderDialog = false
+                showSleepReminderPreview = true
+            },
+            onSwitchToDarkMode = if (!isDarkTheme) {
+                {
+                    scope.launch {
+                        SettingsManager.setThemeMode(context, AppThemeMode.DARK)
+                        AppStatusPillBus.showOrToast(
+                            context,
+                            context.getString(R.string.w8h_sleep_reminder_switched_dark_toast),
+                        )
+                    }
+                }
+            } else null,
+        )
+    }
+
+    if (showSleepReminderPreview) {
+        com.android.purebilibili.feature.home.HomeSleepReminderBannerPreviewDialog(
+            config = sleepReminderConfig,
+            onDismissRequest = { showSleepReminderPreview = false },
+        )
     }
 
     if (showMd3ColorPickerDialog) {

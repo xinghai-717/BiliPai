@@ -49,6 +49,8 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.content.res.AppCompatResources
 import com.android.purebilibili.core.performance.bindPerformanceCapture
 import com.android.purebilibili.core.performance.PerformanceCapture
+import com.android.purebilibili.core.util.applyPlayerRequestedOrientation
+import com.android.purebilibili.core.util.resolveAppDisplayContext
 import androidx.lifecycle.lifecycleScope
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -1008,6 +1010,7 @@ class MainActivity : AppCompatActivity() {
     //  小窗管理器
     private lateinit var miniPlayerManager: MiniPlayerManager
     private var hasCompletedInitialResume = false
+    private var pausedSinceLaunch = false
     private var preferredDisplayModeIdSnapshot: Int? = null
     private var splashFlyoutEnabledAtCreate = false
     private var splashExitCallbackTriggered = false
@@ -1199,6 +1202,15 @@ class MainActivity : AppCompatActivity() {
         refreshSystemThemeSnapshot(reason = "create")
         
         refreshWindowMetrics()
+        if (
+            SettingsManager.getAppOrientationPolicySync(this) ==
+            com.android.purebilibili.core.store.AppOrientationPolicy.LOCK_LANDSCAPE
+        ) {
+            applyPlayerRequestedOrientation(
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
+                displayContext = resolveAppDisplayContext(),
+            )
+        }
 
         if (splashFlyoutEnabled) {
             Logger.d(TAG, "🚀 Splash flyout exit listener registered")
@@ -1431,6 +1443,8 @@ class MainActivity : AppCompatActivity() {
             var pendingCrashSnapshotPath by remember { mutableStateOf<String?>(null) }
             LaunchedEffect(context) {
                 pendingCrashSnapshotPath = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    com.android.purebilibili.core.performance.Android17Diagnostics
+                        .suppressAppUpdateCrashPrompt(context)
                     Logger.getPendingCrashSnapshotPath(context)
                 }
             }
@@ -1558,10 +1572,18 @@ class MainActivity : AppCompatActivity() {
                     android.graphics.Color.TRANSPARENT
                 )
             }
-            LaunchedEffect(useDarkTheme) {
+            val hideGlobalStatusBar by SettingsManager.getHideGlobalStatusBar(this@MainActivity)
+                .collectAsState(initial = remember { SettingsManager.getHideGlobalStatusBarSync(this@MainActivity) })
+            val appOrientationPolicy by SettingsManager.getAppOrientationPolicy(this@MainActivity)
+                .collectAsState(initial = remember { SettingsManager.getAppOrientationPolicySync(this@MainActivity) })
+            LaunchedEffect(useDarkTheme, hideGlobalStatusBar) {
                 enableEdgeToEdge(
                     statusBarStyle = edgeToEdgeSystemBarStyle,
                     navigationBarStyle = edgeToEdgeSystemBarStyle
+                )
+                com.android.purebilibili.core.ui.applyGlobalStatusBarPolicy(
+                    insetsController = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView),
+                    hideGlobalStatusBar = hideGlobalStatusBar,
                 )
             }
 
@@ -1662,6 +1684,8 @@ class MainActivity : AppCompatActivity() {
                             com.android.purebilibili.core.ui.resolveGlobalPhosphorDrawableResolver(appThemeSettings.settingsIconGlyphs),
                         com.android.purebilibili.core.ui.LocalAdaptiveScaffoldHazeFactory provides
                             { userEnabled -> com.android.purebilibili.core.ui.blur.rememberAppScaffoldHazeHandle(userEnabled) },
+                        com.android.purebilibili.core.ui.LocalHideGlobalStatusBar provides hideGlobalStatusBar,
+                        com.android.purebilibili.core.util.LocalAppOrientationPolicy provides appOrientationPolicy,
                         com.android.purebilibili.feature.video.ui.overlay.LocalPlayerControlsTimeoutSeconds provides playerControlsTimeout,
                         com.android.purebilibili.core.ui.components.LocalContentImageDarkTheme provides useDarkTheme,
                         com.android.purebilibili.core.ui.components.LocalContentImageSettings provides contentImages,
@@ -2904,6 +2928,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (pausedSinceLaunch) {
+            pausedSinceLaunch = false
+            com.android.purebilibili.core.performance.Android17Diagnostics.discardAppUpdateInstallMarker(this)
+        }
         if (startupRecoveryRedirected) return
         preferredDisplayModeIdSnapshot?.let(::applyPreferredDisplayMode)
         refreshAndroid17HandoffAvailability()
@@ -2939,6 +2967,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        pausedSinceLaunch = true
         com.android.purebilibili.core.input.gamepad.GamepadControlEngine.detachActivity(this)
         if (!startupRecoveryRedirected) {
             StartupRecovery.onMainPaused(this)
