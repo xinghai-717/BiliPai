@@ -70,8 +70,14 @@ jobs:
       - name: ⬇️ Checkout Repository
         uses: actions/checkout@v4
         with:
-          # 自动推导 fork 版本号要读已有 tag（v*-bilipai.*），浅克隆里拿不到。
-          fetch-tags: true
+          # 用提交号 checkout：tag 推送时若把 tag 名当 ref，checkout 会同时尝试
+          # <sha>:refs/tags/<tag> 与 refs/tags/<tag>:refs/tags/<tag>，git 直接报
+          # "Cannot fetch both ..." 而失败。tag 单独在下一步拉。
+          ref: ${{ github.sha }}
+
+      - name: 🏷️ Fetch tags
+        # 自动推导 fork 版本号要读已有 tag（v*-bilipai.*），浅克隆里拿不到。
+        run: git fetch --tags --force --prune origin "+refs/tags/*:refs/tags/*"
       
       - name: Set Build Type
         id: set_build_type

@@ -55,8 +55,14 @@ jobs:
       - name: ⬇️ Checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag_name != '' && inputs.tag_name || github.ref }}
+          # 固定用触发提交 checkout：tag 推送时把 tag 名当 ref 会让 checkout
+          # 同时拉 <sha>:refs/tags/<tag> 与 refs/tags/<tag>:refs/tags/<tag>，
+          # git 报 "Cannot fetch both ..." 失败。tag 名从 inputs/github.ref 里取即可。
+          ref: ${{ github.sha }}
           fetch-depth: 0
+
+      - name: 🏷️ Fetch tags
+        run: git fetch --tags --force --prune origin "+refs/tags/*:refs/tags/*"
 
       - name: Resolve version
         id: version
