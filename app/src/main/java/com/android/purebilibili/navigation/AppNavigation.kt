@@ -1001,24 +1001,29 @@ fun AppNavigation(
             com.android.purebilibili.core.store.HomeWallpaperEffectMode.OFF &&
             globalHomeWallpaperUri.isNotBlank()
         val sharedStaticWallpaper = globalWallpaperEnabled && wallpaperIsStatic
-        val globalWallpaperSource = if (sharedStaticWallpaper) {
-            key(
-                globalHomeWallpaperUri,
-                effectiveHomeSettings.homeWallpaperEffectMode,
-                wallpaperTransform,
-                backgroundColor,
-                wallpaperViewport.value.width,
-                wallpaperViewport.value.height,
-            ) {
-                // LayerBackdrop retains its recorded source between page switches. Recreate
-                // that source when the app viewport changes (rotation / fold / window resize)
-                // so destinations never replay a layer recorded at the previous orientation.
-                com.android.purebilibili.core.ui.blur.rememberChromeBackdropSource(
-                    recordingEnabled = com.android.purebilibili.core.ui.blur.LocalChromeBackdropRecordingAllowed.current &&
-                        navigationWindowVisible,
-                )
-            }
-        } else null
+        // 采样源恒创建：0.12.5-bilipai.1 在启动首帧的尺寸变化重组里壁纸源为空却被直接解引用，
+        // release 包抛 NullPointerException（ChromeBackdropSource.getModifier on null）。
+        // 关闭采样时用 recordingEnabled 停掉录制，不再把「源是否存在」表达成一个可空对象。
+        val globalWallpaperBackdropSource = key(
+            sharedStaticWallpaper,
+            globalHomeWallpaperUri,
+            effectiveHomeSettings.homeWallpaperEffectMode,
+            wallpaperTransform,
+            backgroundColor,
+            wallpaperViewport.value.width,
+            wallpaperViewport.value.height,
+        ) {
+            // LayerBackdrop retains its recorded source between page switches. Recreate
+            // that source when the app viewport changes (rotation / fold / window resize)
+            // so destinations never replay a layer recorded at the previous orientation.
+            com.android.purebilibili.core.ui.blur.rememberChromeBackdropSource(
+                recordingEnabled = sharedStaticWallpaper &&
+                    com.android.purebilibili.core.ui.blur.LocalChromeBackdropRecordingAllowed.current &&
+                    navigationWindowVisible,
+            )
+        }
+        val globalWallpaperSource: com.android.purebilibili.core.ui.blur.ChromeBackdropSource? =
+            globalWallpaperBackdropSource.takeIf { sharedStaticWallpaper }
         val renderRootWallpaper = shouldRenderRootHomeWallpaperMedia(
             globalWallpaperEnabled = globalWallpaperEnabled,
             isStaticWallpaper = wallpaperIsStatic,
@@ -3792,7 +3797,7 @@ fun AppNavigation(
                             !officialVideoChildActive && !customAboutCoversWallpaper && !opaqueVideoChildCoversWallpaper,
                         modifier = Modifier
                             .onSizeChanged { wallpaperViewport.value = it }
-                            .then(globalWallpaperSource?.modifier ?: Modifier),
+                            .then(if (sharedStaticWallpaper) globalWallpaperBackdropSource.modifier else Modifier),
                     )
                 fun bottomPagerNavKeyForItem(item: BottomNavItem): BiliPaiNavKey {
                     return when (item) {
