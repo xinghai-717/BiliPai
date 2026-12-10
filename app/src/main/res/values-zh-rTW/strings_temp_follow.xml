@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tf_sheet_hint">長按關注可選「臨時關注」或「正常關注」</string>
+    <string name="tf_sheet_unknown_up">這位 UP 主</string>
+    <string name="tf_action_temp_add">臨時關注</string>
+    <string name="tf_action_temp_add_desc">只在本機記錄，不進關注列表；推薦流會優先推薦 TA 的影片</string>
+    <string name="tf_action_temp_remove">取消臨時關注</string>
+    <string name="tf_action_temp_remove_desc">不再優先推薦 TA 的影片</string>
+    <string name="tf_action_normal_add">正常關注</string>
+    <string name="tf_action_normal_add_desc">呼叫 B 站介面，把 TA 加入你的關注列表</string>
+    <string name="tf_action_normal_remove">取消關注</string>
+    <string name="tf_action_normal_remove_desc">從關注列表移除，需要二次確認</string>
+    <string name="tf_action_cancel">取消</string>
+    <string name="tf_toast_temp_added">已加入臨時關注：%1$s</string>
+    <string name="tf_toast_temp_removed">已取消臨時關注：%1$s</string>
+    <string name="tf_badge_temp">臨時關注</string>
+</resources>

@@ -408,6 +408,9 @@ class PureApplication : Application(), SingletonImageLoader.Factory, ComponentCa
                     .getAllBlockedUps().map { users -> users.map { it.mid }.toSet() },
             )
         }
+        AppScope.ioScope.launch {
+            com.android.purebilibili.core.store.TempFollowStore.collect(this@PureApplication)
+        }
         val commentChecks = com.android.purebilibili.core.coroutines.AccountScopedRequests(AppScope.mainScope)
         commentChecks.observe {}
         com.android.purebilibili.data.repository.CommentRepository.onCommentPosted =

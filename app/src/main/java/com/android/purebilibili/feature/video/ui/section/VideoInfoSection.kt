@@ -6,6 +6,9 @@ import androidx.compose.ui.res.stringResource
 import com.android.purebilibili.R
 import com.android.purebilibili.core.ui.components.rememberContentImageDimFilter
 import com.android.purebilibili.core.ui.components.rememberFollowActionWithConfirmation
+import com.android.purebilibili.core.ui.components.rememberFollowPressActions
+import com.android.purebilibili.core.ui.components.appActionWithFeedback
+import com.android.purebilibili.core.ui.components.appCombinedClickable
 import com.android.purebilibili.core.ui.AppContentColors
 
 import coil3.request.crossfade
@@ -1246,7 +1249,10 @@ private fun VideoInfoChip(
 /**
  * UP Owner Info Section (Bilibili official style: blue UP tag)
  */
-@OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+@OptIn(
+    androidx.compose.animation.ExperimentalSharedTransitionApi::class,
+    androidx.compose.foundation.ExperimentalFoundationApi::class,
+)
 @Composable
 fun UpInfoSection(
     info: ViewInfo,
@@ -1533,26 +1539,46 @@ fun UpInfoSection(
             }
             // 状态未确认仍显示完整文案；非玻璃 Miuix 使用原生禁用配色，其余材质保留既有占位策略。
             // 关系状态回填继续沿用原有文案过渡。
+            val followPress = rememberFollowPressActions(
+                targetKey = info.owner.mid,
+                mid = info.owner.mid,
+                userName = info.owner.name,
+                isFollowing = isFollowing,
+                onFollowClick = onFollowClick,
+                face = info.owner.face,
+            )
             AppSurface(
-                onClick = rememberFollowActionWithConfirmation(
-                    targetKey = info.owner.mid,
-                    userName = info.owner.name,
-                    isFollowing = isFollowing,
-                    onFollowClick = onFollowClick,
-                ),
-                enabled = followStatusKnown,
                 color = nativeFollowColors?.container ?: if (isFollowing) followAccent.copy(alpha = 0.14f) else when (followVisualPolicy.detailButtonTone) {
                     FollowButtonTone.PRIMARY -> AppContentColors.accent()
                     FollowButtonTone.PRIMARY_CONTAINER -> MaterialTheme.colorScheme.primaryContainer
                 },
                 shape = VideoDetailShapes.action(),
-                modifier = followActionModifier.followActionAnchor()
+                modifier = followActionModifier
+                    .clip(VideoDetailShapes.action())
+                    .appCombinedClickable(
+                        enabled = followStatusKnown,
+                        onClick = appActionWithFeedback(followPress.onClick),
+                        onLongClick = if (followStatusKnown) followPress.onLongClick else null,
+                    )
+                    .followActionAnchor()
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
                     modifier = Modifier.padding(horizontal = if (isCompact) 8.dp else 12.dp),
                 ) {
+                    if (followPress.isTempFollowed && !isFollowing) {
+                        AppIcon(
+                            imageVector = Icons.Outlined.Star,
+                            contentDescription = stringResource(R.string.tf_badge_temp),
+                            tint = nativeFollowColors?.content ?: when (followVisualPolicy.detailTextTone) {
+                                FollowTextTone.ON_PRIMARY -> AppContentColors.onAccent()
+                                FollowTextTone.ON_PRIMARY_CONTAINER -> MaterialTheme.colorScheme.onPrimaryContainer
+                            },
+                            modifier = Modifier.size(12.dp),
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                    }
                     Crossfade(
                         targetState = if (isFollowing) "\u5df2\u5173\u6ce8" else "\u5173\u6ce8",
                         animationSpec = tween(durationMillis = 180),

@@ -1,6 +1,7 @@
 package com.android.purebilibili.feature.home
 
 import com.android.purebilibili.core.plugin.PluginManager
+import com.android.purebilibili.core.store.TempFollowStore
 import com.android.purebilibili.core.util.appendDistinctByKey
 import com.android.purebilibili.core.util.prependDistinctByKey
 import com.android.purebilibili.data.model.response.VideoItem
@@ -184,9 +185,20 @@ internal suspend fun prepareHomeFeedVideos(
     } else {
         ruleFiltered
     }
+    // 临时关注：只在本机生效的提权，放在所有过滤之后做稳定重排，不改变过滤结果。
+    val tempFollowMids = if (appContext != null && feedKind == FeedKind.HOME_RECOMMEND) {
+        TempFollowStore.mids(appContext)
+    } else {
+        emptySet()
+    }
+    val orderedVideos = TempFollowStore.boostByTempFollow(
+        items = filteredVideos,
+        tempMids = tempFollowMids,
+        midOf = { video -> video.owner.mid },
+    )
     return PreparedHomeFeedVideos(
         validVideoCount = validVideos.size,
-        filteredVideos = filteredVideos,
+        filteredVideos = orderedVideos,
     )
 }
 

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tf_sheet_hint">长按关注可选「临时关注」或「正常关注」</string>
+    <string name="tf_sheet_unknown_up">这位 UP 主</string>
+    <string name="tf_action_temp_add">临时关注</string>
+    <string name="tf_action_temp_add_desc">只在本机记录，不进关注列表；推荐流会优先推荐 TA 的视频</string>
+    <string name="tf_action_temp_remove">取消临时关注</string>
+    <string name="tf_action_temp_remove_desc">不再优先推荐 TA 的视频</string>
+    <string name="tf_action_normal_add">正常关注</string>
+    <string name="tf_action_normal_add_desc">调用 B 站接口，把 TA 加入你的关注列表</string>
+    <string name="tf_action_normal_remove">取消关注</string>
+    <string name="tf_action_normal_remove_desc">从关注列表移除，需要二次确认</string>
+    <string name="tf_action_cancel">取消</string>
+    <string name="tf_toast_temp_added">已加入临时关注：%1$s</string>
+    <string name="tf_toast_temp_removed">已取消临时关注：%1$s</string>
+    <string name="tf_badge_temp">临时关注</string>
+</resources>

@@ -20,6 +20,7 @@ import androidx.compose.material.icons.outlined.PersonRemove
 import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.WorkspacePremium
 import androidx.compose.material.icons.outlined.Stars
+import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.History
@@ -34,7 +35,7 @@ import com.android.purebilibili.feature.following.FanManagementState
 import com.android.purebilibili.feature.following.FanManagementViewModel
 import com.android.purebilibili.feature.following.RemoveFanConfirmDialog
 
-import com.android.purebilibili.core.ui.components.rememberFollowActionWithConfirmation
+import com.android.purebilibili.core.ui.components.rememberFollowPressActions
 import com.android.purebilibili.core.ui.components.VideoStatusBadges
 import com.android.purebilibili.core.ui.AppContentColors
 
@@ -4247,19 +4248,24 @@ private fun SpaceHeader(
                         }
                     }
 
+                    val followActions = rememberFollowPressActions(
+                        targetKey = userInfo.mid,
+                        mid = userInfo.mid,
+                        userName = userInfo.name,
+                        isFollowing = userInfo.isFollowed && !isOwner,
+                        onFollowClick = {
+                            onFollowClick()
+                        },
+                        face = userInfo.face,
+                    )
                     SpaceHeaderRelationActions(
                         followLabel = followLabel,
                         isFollowed = userInfo.isFollowed,
                         followButtonColors = followButtonColors,
                         onMessageClick = onMessageClick,
-                        onFollowClick = rememberFollowActionWithConfirmation(
-                            targetKey = userInfo.mid,
-                            userName = userInfo.name,
-                            isFollowing = userInfo.isFollowed && !isOwner,
-                            onFollowClick = {
-                                onFollowClick()
-                            },
-                        ),
+                        onFollowClick = followActions.onClick,
+                        onFollowLongClick = followActions.onLongClick,
+                        isTempFollowed = followActions.isTempFollowed,
                         modifier = Modifier.fillMaxWidth(),
                         isOwner = isOwner,
                     )
@@ -6393,6 +6399,7 @@ private fun SpaceBadgeChip(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SpaceHeaderRelationActions(
     followLabel: String,
@@ -6401,6 +6408,8 @@ private fun SpaceHeaderRelationActions(
     onMessageClick: () -> Unit,
     onFollowClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onFollowLongClick: (() -> Unit)? = null,
+    isTempFollowed: Boolean = false,
     isOwner: Boolean = false,
 ) {
     Row(
@@ -6436,7 +6445,6 @@ private fun SpaceHeaderRelationActions(
         }
 
         AppSurface(
-            onClick = onFollowClick,
             shape = RoundedCornerShape(18.dp),
             color = followButtonColors.backgroundColor,
             border = if (isFollowed && !isOwner) {
@@ -6448,6 +6456,11 @@ private fun SpaceHeaderRelationActions(
             modifier = Modifier
                 .weight(1f)
                 .height(36.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .appCombinedClickable(
+                    onClick = appActionWithFeedback(onFollowClick),
+                    onLongClick = if (isOwner) null else onFollowLongClick,
+                )
                 .then(if (isOwner) Modifier else Modifier.followActionAnchor())
         ) {
             Row(
@@ -6465,6 +6478,14 @@ private fun SpaceHeaderRelationActions(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
+                } else if (isTempFollowed && !isOwner) {
+                    AppIcon(
+                        imageVector = Icons.Outlined.Star,
+                        contentDescription = stringResource(R.string.tf_badge_temp),
+                        tint = followButtonColors.textColor,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
                 }
                 AppText(
                     text = followLabel,

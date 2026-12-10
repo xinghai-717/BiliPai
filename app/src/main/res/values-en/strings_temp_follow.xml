@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tf_sheet_hint">Long press follow to choose Temporary follow or Normal follow</string>
+    <string name="tf_sheet_unknown_up">This UP</string>
+    <string name="tf_action_temp_add">Temporary follow</string>
+    <string name="tf_action_temp_add_desc">Kept on this device only, not in your following list; the recommend feed shows their videos first</string>
+    <string name="tf_action_temp_remove">Stop temporary follow</string>
+    <string name="tf_action_temp_remove_desc">Their videos are no longer prioritized</string>
+    <string name="tf_action_normal_add">Follow</string>
+    <string name="tf_action_normal_add_desc">Calls the Bilibili API and adds them to your following list</string>
+    <string name="tf_action_normal_remove">Unfollow</string>
+    <string name="tf_action_normal_remove_desc">Removes them from your following list, asks for confirmation</string>
+    <string name="tf_action_cancel">Cancel</string>
+    <string name="tf_toast_temp_added">Added to temporary follow: %1$s</string>
+    <string name="tf_toast_temp_removed">Removed from temporary follow: %1$s</string>
+    <string name="tf_badge_temp">Temporary follow</string>
+</resources>
