@@ -126,6 +126,40 @@ internal suspend fun <T> filterVideoTagMatches(
         ?.filterVideoTags(items, bvid, asVideoItem) ?: items
 }
 
+/** 按 UP 主找规则：有 mid 优先按 mid 精确匹配，没有 mid 时按昵称匹配。 */
+internal fun findUpTagRule(rules: List<UpTagRule>, mid: Long, upName: String): UpTagRule? {
+    if (rules.isEmpty()) return null
+    if (mid > 0L) {
+        rules.firstOrNull { it.mid == mid }?.let { return it }
+    }
+    val name = upName.trim()
+    if (name.isEmpty()) return null
+    return rules.firstOrNull { it.mid <= 0L && it.upName.trim().equals(name, ignoreCase = true) }
+}
+
+/**
+ * 该条目是否保留。
+ * - 标签没拿到（失败或超时）：保留，宁放勿杀。
+ * - 白名单：命中任一标签才保留；标签为空时按严格模式决定（默认保留）。
+ * - 黑名单：命中任一标签即丢弃。
+ */
+internal fun resolveUpTagKeepDecision(
+    rule: UpTagRule,
+    lookup: VideoTagLookup?,
+    strictWhitelist: Boolean,
+): Boolean {
+    if (lookup == null || lookup.failed) return true
+    val keywords = rule.tags.map(String::trim).filter(String::isNotEmpty)
+    if (keywords.isEmpty()) return true
+    val matched = lookup.tags.any { tag ->
+        keywords.any { keyword -> tag.contains(keyword, ignoreCase = true) }
+    }
+    return when (rule.mode) {
+        UpTagRuleMode.BLACKLIST -> !matched
+        UpTagRuleMode.WHITELIST -> matched || (lookup.tags.isEmpty() && !strictWhitelist)
+    }
+}
+
 /**
  * 🚫 去广告增强插件 v2.0
  *
@@ -140,7 +174,7 @@ class AdFilterPlugin : BuiltinPlugin, FeedPlugin<VideoItem> {
 
     override val id = BuiltinPluginIds.AD_FILTER
     override val name: String get() = localizedString(R.string.w15_ad_plugin_name, "去广告增强")
-    override val description: String get() = localizedString(R.string.w15_ad_plugin_desc, "过滤广告、拉黑UP主、屏蔽标题与视频标签关键词")
+    override val description: String get() = localizedString(R.string.w15_ad_plugin_desc, "过滤广告、拉黑UP主、屏蔽标题与视频标签，支持按 UP 主配置标签白/黑名单")
     override val version = "2.0.1"
     override val author: String get() = localizedString(R.string.w15_author_bilipai, "BiliPai项目组")
     override val icon: ImageVector = Icons.Outlined.Close
@@ -170,15 +204,63 @@ class AdFilterPlugin : BuiltinPlugin, FeedPlugin<VideoItem> {
         onFailure = { bvid, error -> Logger.w(TAG, "视频 $bvid 标签加载失败，保留条目: ${error.message}") },
     )
 
-    internal fun hasVideoTagRules(): Boolean = config.blockedTagKeywords.isNotEmpty()
+    internal fun hasVideoTagRules(): Boolean =
+        config.blockedTagKeywords.isNotEmpty() || config.upTagRules.isNotEmpty()
 
+    /**
+     * 一次拉标签，再同时判断「全局标签屏蔽词」和「按 UP 主白/黑名单」。
+     * 只对命中规则的条目发起请求；标签拿不到（失败/超时）的条目一律保留，避免误杀。
+     */
     internal suspend fun <T> filterVideoTags(
         items: List<T>,
         bvid: (T) -> String,
         asVideoItem: (T) -> VideoItem,
-    ): List<T> = videoTagFilter.filter(items, config.blockedTagKeywords, bvid) { item, keyword ->
-        filteredCount.incrementAndGet()
-        recordFilteredItem(asVideoItem(item), AdFilterReasonType.TAG_KEYWORD, keyword)
+    ): List<T> {
+        if (items.isEmpty()) return items
+        reloadConfigAsync()
+        val globalKeywords = config.blockedTagKeywords
+        val rules = config.upTagRules
+        if (globalKeywords.isEmpty() && rules.isEmpty()) return items
+        val strictWhitelist = config.strictUpTagWhitelist
+        val lookups = videoTagFilter.lookup(
+            items = items,
+            bvid = bvid,
+            needsLookup = { item ->
+                val video = asVideoItem(item)
+                globalKeywords.isNotEmpty() || findUpTagRule(rules, video.owner.mid, video.owner.name) != null
+            },
+        )
+        return items.filter { item ->
+            val video = asVideoItem(item)
+            val lookup = lookups[bvid(item)]
+            val globalHit = if (globalKeywords.isNotEmpty() && lookup != null && !lookup.failed) {
+                globalKeywords.firstOrNull { keyword ->
+                    lookup.tags.any { tag -> tag.contains(keyword, ignoreCase = true) }
+                }
+            } else {
+                null
+            }
+            if (globalHit != null) {
+                filteredCount.incrementAndGet()
+                recordFilteredItem(video, AdFilterReasonType.TAG_KEYWORD, globalHit)
+                return@filter false
+            }
+            val rule = findUpTagRule(rules, video.owner.mid, video.owner.name)
+            if (rule != null && !resolveUpTagKeepDecision(rule, lookup, strictWhitelist)) {
+                filteredCount.incrementAndGet()
+                recordFilteredItem(
+                    item = video,
+                    reasonType = if (rule.mode == UpTagRuleMode.WHITELIST) {
+                        AdFilterReasonType.UP_TAG_WHITELIST
+                    } else {
+                        AdFilterReasonType.UP_TAG_BLACKLIST
+                    },
+                    matchedText = rule.tags.joinToString("、").ifBlank { rule.displayName },
+                )
+                return@filter false
+            }
+            true
+        }
     }
 
     //  配置版本号，用于检测是否需要重载
@@ -339,6 +421,8 @@ class AdFilterPlugin : BuiltinPlugin, FeedPlugin<VideoItem> {
             AdFilterReasonType.CLICKBAIT -> ContentFilterReason.CLICKBAIT
             AdFilterReasonType.CUSTOM_KEYWORD -> ContentFilterReason.AD_TITLE
             AdFilterReasonType.TAG_KEYWORD -> ContentFilterReason.TAG
+            AdFilterReasonType.UP_TAG_WHITELIST -> ContentFilterReason.TAG
+            AdFilterReasonType.UP_TAG_BLACKLIST -> ContentFilterReason.TAG
             AdFilterReasonType.LOW_VIEW -> ContentFilterReason.PLAY_COUNT
         }
         recordFilteredVideo(item, reason)
@@ -460,15 +544,22 @@ class AdFilterPlugin : BuiltinPlugin, FeedPlugin<VideoItem> {
         var filterLowQuality by remember { mutableStateOf(config.filterLowQuality) }
         var blockedUpNames by remember { mutableStateOf(config.blockedUpNames) }
         var blockedTagKeywords by remember { mutableStateOf(config.blockedTagKeywords) }
+        var upTagRules by remember { mutableStateOf(config.upTagRules) }
+        var strictUpTagWhitelist by remember { mutableStateOf(config.strictUpTagWhitelist) }
         var upListExpanded by remember { mutableStateOf(false) }
         var tagKeywordListExpanded by remember { mutableStateOf(false) }
+        var upTagRuleListExpanded by remember { mutableStateOf(false) }
         var insightRecords by remember { mutableStateOf<List<AdFilterRecord>>(emptyList()) }
         var cachedUpProfiles by remember { mutableStateOf<List<AdFilterUpProfile>>(emptyList()) }
 
         // 输入对话框状态
         var showAddUpDialog by remember { mutableStateOf(false) }
         var showAddTagKeywordDialog by remember { mutableStateOf(false) }
+        var showAddUpTagRuleDialog by remember { mutableStateOf(false) }
         var inputText by remember { mutableStateOf("") }
+        var upTagTargetInput by remember { mutableStateOf("") }
+        var upTagTagsInput by remember { mutableStateOf("") }
+        var upTagWhitelistMode by remember { mutableStateOf(false) }
         fun persistConfig(updatedConfig: AdFilterConfig) {
             config = updatedConfig
             scope.launch { PluginStore.setConfigJson(context, id, Json.encodeToString(updatedConfig)) }
@@ -482,6 +573,8 @@ class AdFilterPlugin : BuiltinPlugin, FeedPlugin<VideoItem> {
             filterLowQuality = config.filterLowQuality
             blockedUpNames = config.blockedUpNames
             blockedTagKeywords = config.blockedTagKeywords
+            upTagRules = config.upTagRules
+            strictUpTagWhitelist = config.strictUpTagWhitelist
             insightRecords = AdFilterInsightStore.readRecords(context)
             cachedUpProfiles = AdFilterInsightStore.readUpProfiles(context)
             cachedUpProfiles = refreshMissingAdFilterUpProfiles(
@@ -600,6 +693,37 @@ class AdFilterPlugin : BuiltinPlugin, FeedPlugin<VideoItem> {
                 style = MaterialTheme.typography.bodySmall,
                 color = AppContentColors.secondaryText(),
             )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            AdFilterUpTagRuleSection(
+                rules = upTagRules,
+                emptyText = stringResource(R.string.w15_ad_no_up_tag_rules),
+                addButtonText = stringResource(R.string.w15_ad_add_up_tag_rule),
+                expanded = upTagRuleListExpanded,
+                onExpandedChange = { upTagRuleListExpanded = it },
+                onAddClick = { showAddUpTagRuleDialog = true },
+                onRemove = { rule ->
+                    upTagRules = upTagRules - rule
+                    persistConfig(config.copy(upTagRules = upTagRules))
+                },
+            )
+            AppText(
+                text = stringResource(R.string.w15_ad_up_tag_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = AppContentColors.secondaryText(),
+            )
+            AppSwitchPreference(
+                icon = Icons.Outlined.Check,
+                title = stringResource(R.string.w15_ad_up_tag_strict),
+                subtitle = stringResource(R.string.w15_ad_up_tag_strict_sub),
+                checked = strictUpTagWhitelist,
+                onCheckedChange = { newValue ->
+                    strictUpTagWhitelist = newValue
+                    persistConfig(config.copy(strictUpTagWhitelist = newValue))
+                },
+                iconTint = AppContentColors.secondaryText()
+            )
         }
 
         // ========== 对话框 ==========
@@ -683,8 +807,95 @@ class AdFilterPlugin : BuiltinPlugin, FeedPlugin<VideoItem> {
                 }
             )
         }
+
+        // 按 UP 主标签规则：一次配一个 UP 主 + 一组标签 + 白/黑名单模式。
+        if (showAddUpTagRuleDialog) {
+            fun dismissUpTagRuleDialog() {
+                showAddUpTagRuleDialog = false
+                upTagTargetInput = ""
+                upTagTagsInput = ""
+                upTagWhitelistMode = false
+            }
+            val parsedTags = parseUpTagKeywords(upTagTagsInput)
+            AppAlertDialog(
+                onDismissRequest = ::dismissUpTagRuleDialog,
+                title = { AppText(stringResource(R.string.w15_ad_add_up_tag_rule)) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        AppOutlinedTextField(
+                            value = upTagTargetInput,
+                            onValueChange = { upTagTargetInput = it },
+                            label = { AppText(stringResource(R.string.w15_ad_up_tag_target_label)) },
+                            placeholder = { AppText(stringResource(R.string.w15_ad_up_tag_target_hint)) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        AppOutlinedTextField(
+                            value = upTagTagsInput,
+                            onValueChange = { upTagTagsInput = it },
+                            label = { AppText(stringResource(R.string.w15_ad_up_tag_tags_label)) },
+                            placeholder = { AppText(stringResource(R.string.w15_ad_up_tag_tags_hint)) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        AppText(
+                            text = stringResource(R.string.w15_ad_up_tag_mode_title),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AppContentColors.secondaryText()
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AppFilterChip(
+                                selected = !upTagWhitelistMode,
+                                onClick = { upTagWhitelistMode = false },
+                                label = { AppText(stringResource(R.string.w15_ad_up_tag_mode_blacklist)) }
+                            )
+                            AppFilterChip(
+                                selected = upTagWhitelistMode,
+                                onClick = { upTagWhitelistMode = true },
+                                label = { AppText(stringResource(R.string.w15_ad_up_tag_mode_whitelist)) }
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    AppTextButton(
+                        onClick = {
+                            val target = upTagTargetInput.trim()
+                            if (target.isNotEmpty() && parsedTags.isNotEmpty()) {
+                                val mid = target.toLongOrNull()?.takeIf { it > 0L } ?: 0L
+                                val upName = if (mid > 0L) "" else target
+                                val newRule = UpTagRule(
+                                    mid = mid,
+                                    upName = upName,
+                                    mode = if (upTagWhitelistMode) UpTagRuleMode.WHITELIST else UpTagRuleMode.BLACKLIST,
+                                    tags = parsedTags,
+                                )
+                                val existingIndex = upTagRules.indexOfFirst { it.mid == newRule.mid && it.displayName == newRule.displayName }
+                                upTagRules = if (existingIndex >= 0) {
+                                    upTagRules.toMutableList().apply { set(existingIndex, newRule) }
+                                } else {
+                                    upTagRules + newRule
+                                }
+                                persistConfig(config.copy(upTagRules = upTagRules))
+                            }
+                            dismissUpTagRuleDialog()
+                        }
+                    ) { AppText(stringResource(R.string.w15_add)) }
+                },
+                dismissButton = {
+                    AppTextButton(onClick = ::dismissUpTagRuleDialog) { AppText(stringResource(R.string.w15_cancel)) }
+                }
+            )
+        }
     }
 }
+
+/** 标签输入按逗号、顿号、空白拆开，去重并保持顺序。 */
+internal fun parseUpTagKeywords(text: String): List<String> =
+    text.split(',', '，', '、', ' ', '\n', '\t')
+        .map(String::trim)
+        .filter(String::isNotEmpty)
+        .distinctBy { it.lowercase() }
 
 private suspend fun refreshMissingAdFilterUpProfiles(
     context: Context,
@@ -1282,6 +1493,205 @@ private fun AdFilterCustomListSection(
 }
 
 /**
+ * 按 UP 主标签规则的列表区块：标题 + 数量 + 预览，展开后逐条显示「UP 主 · 模式：标签」。
+ */
+@Composable
+private fun AdFilterUpTagRuleSection(
+    rules: List<UpTagRule>,
+    emptyText: String,
+    addButtonText: String,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    onAddClick: () -> Unit,
+    onRemove: (UpTagRule) -> Unit,
+) {
+    val summary = remember(rules, emptyText) {
+        val preview = if (rules.isEmpty()) {
+            emptyText
+        } else {
+            rules.take(AD_FILTER_CUSTOM_LIST_PREVIEW_LIMIT).joinToString("、") { rule ->
+                localizedString(
+                    R.string.w15_ad_up_tag_rule_summary_fmt,
+                    "${rule.displayName} · ${rule.mode.label()}：${rule.tags.joinToString("/")}",
+                    rule.displayName,
+                    rule.mode.label(),
+                    rule.tags.joinToString("/"),
+                )
+            }
+        }
+        val hiddenCount = (rules.size - AD_FILTER_CUSTOM_LIST_PREVIEW_LIMIT).coerceAtLeast(0)
+        AdFilterCustomListSummary(
+            countText = localizedString(R.string.w15_ad_count_items_fmt, "${rules.size} 个", rules.size),
+            previewText = preview,
+            hiddenCountText = if (hiddenCount > 0) {
+                localizedString(R.string.w15_ad_hidden_more_fmt, "还有 $hiddenCount 个，展开查看全部", hiddenCount)
+            } else {
+                null
+            }
+        )
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(AppShapes.container(ContainerLevel.Field))
+                .clickable { onExpandedChange(!expanded) }
+                .padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AppText(
+                text = stringResource(R.string.w15_ad_up_tag_rules),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = AppContentColors.accent(),
+                modifier = Modifier.weight(1f)
+            )
+            AppSurface(
+                shape = AppShapes.container(ContainerLevel.Pill),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.68f)
+            ) {
+                AppText(
+                    text = summary.countText,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = AppContentColors.secondaryText(),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+            AppIcon(
+                imageVector = if (expanded) {
+                    Icons.Outlined.KeyboardArrowUp
+                } else {
+                    Icons.Outlined.KeyboardArrowDown
+                },
+                contentDescription = stringResource(
+                    if (expanded) R.string.w15_collapse_title_fmt else R.string.w15_expand_title_fmt,
+                    stringResource(R.string.w15_ad_up_tag_rules)
+                ),
+                tint = AppContentColors.secondaryText().copy(alpha = 0.68f),
+                modifier = Modifier
+                    .padding(start = 6.dp)
+                    .size(18.dp)
+            )
+        }
+
+        AppText(
+            text = summary.previewText,
+            style = MaterialTheme.typography.bodySmall,
+            color = AppContentColors.secondaryText(),
+            modifier = Modifier.padding(bottom = if (summary.hiddenCountText == null) 0.dp else 2.dp)
+        )
+
+        if (!expanded) {
+            summary.hiddenCountText?.let { hiddenCountText ->
+                AppText(
+                    text = hiddenCountText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AppContentColors.accent().copy(alpha = 0.72f)
+                )
+            }
+        }
+
+        if (expanded && rules.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                rules.forEach { rule ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        AdFilterListItemAvatar(
+                            icon = Icons.Outlined.Person,
+                            tint = AppContentColors.accent(),
+                            faceUrl = "",
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            AppText(
+                                text = rule.displayName,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = AppContentColors.primaryText(),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            AppText(
+                                text = localizedString(
+                                    R.string.w15_ad_up_tag_rule_detail_fmt,
+                                    "${rule.mode.label()}：${rule.tags.joinToString("、")}",
+                                    rule.mode.label(),
+                                    rule.tags.joinToString("、"),
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AppContentColors.secondaryText(),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        AppIconButton(
+                            onClick = { onRemove(rule) },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            AppIcon(
+                                Icons.Outlined.Close,
+                                contentDescription = localizedString(
+                                    R.string.w15_remove_item_fmt,
+                                    "移除 ${rule.displayName}",
+                                    rule.displayName
+                                ),
+                                tint = AppContentColors.secondaryText(),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        AppOutlinedButton(
+            onClick = onAddClick,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            AppIcon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            AppText(addButtonText)
+        }
+    }
+}
+
+private fun UpTagRuleMode.label(): String = localizedString(
+    if (this == UpTagRuleMode.WHITELIST) {
+        R.string.w15_ad_up_tag_mode_whitelist
+    } else {
+        R.string.w15_ad_up_tag_mode_blacklist
+    },
+    if (this == UpTagRuleMode.WHITELIST) "白名单" else "黑名单"
+)
+
+@Serializable
+enum class UpTagRuleMode {
+    WHITELIST,
+    BLACKLIST,
+}
+
+/**
+ * 单个 UP 主的标签规则。
+ * [mid] 为 0 表示按昵称匹配（用户只输了昵称、没解析到 UID 的情况）。
+ */
+@Serializable
+data class UpTagRule(
+    val mid: Long = 0L,
+    val upName: String = "",
+    val mode: UpTagRuleMode = UpTagRuleMode.BLACKLIST,
+    val tags: List<String> = emptyList(),
+) {
+    val displayName: String get() = upName.ifBlank { "UID:$mid" }
+}
+
+/**
  * 去广告配置 v2.0
  */
 @Serializable
@@ -1299,6 +1709,11 @@ data class AdFilterConfig(
     // 自定义关键词
     val blockedKeywords: List<String> = emptyList(),  // 标题屏蔽词
     val blockedTagKeywords: List<String> = emptyList(),
+
+    // 按 UP 主的标签白/黑名单
+    val upTagRules: List<UpTagRule> = emptyList(),
+    // 严格模式：白名单下连“成功拉到标签但标签为空”的视频也隐藏
+    val strictUpTagWhitelist: Boolean = false,
 )
 
 private fun formatAdFilterEventTime(timestampMs: Long): String {

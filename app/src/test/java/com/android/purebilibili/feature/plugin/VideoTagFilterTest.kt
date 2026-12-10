@@ -137,4 +137,36 @@ class VideoTagFilterTest {
         assertEquals(listOf(videos[1]), filter.filter(videos, listOf("剧透"), Video::bvid))
         assertEquals(50L, testScheduler.currentTime)
     }
+
+    @Test
+    fun lookupOnlyFetchesRequestedItemsAndMarksFailures() = runTest {
+        var calls = 0
+        val filter = VideoTagFilter(loadTags = { id ->
+            calls++
+            if (id == "broken") throw IllegalStateException("network") else listOf("原神")
+        })
+        val videos = listOf(Video("wanted", "标题"), Video("skipped", "标题"), Video("broken", "标题"))
+        val lookups = filter.lookup(videos, Video::bvid) { it.bvid != "skipped" }
+        assertEquals(2, calls)
+        assertEquals(listOf("原神"), lookups["wanted"]?.tags)
+        assertEquals(false, lookups["wanted"]?.failed)
+        assertEquals(true, lookups["broken"]?.failed)
+        assertEquals(null, lookups["skipped"])
+    }
+
+    @Test
+    fun failedLookupIsNotCachedAndEmptySuccessIsCached() = runTest {
+        var calls = 0
+        var failing = true
+        val filter = VideoTagFilter(loadTags = {
+            calls++
+            if (failing) throw IllegalStateException("network") else emptyList()
+        })
+        val videos = listOf(Video("a", "标题"))
+        assertEquals(true, filter.lookup(videos, Video::bvid)["a"]?.failed)
+        failing = false
+        assertEquals(false, filter.lookup(videos, Video::bvid)["a"]?.failed)
+        filter.lookup(videos, Video::bvid)
+        assertEquals(2, calls)
+    }
 }

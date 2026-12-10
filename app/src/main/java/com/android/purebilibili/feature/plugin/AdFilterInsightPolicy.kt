@@ -27,6 +27,8 @@ internal enum class AdFilterReasonType {
     CLICKBAIT,
     CUSTOM_KEYWORD,
     TAG_KEYWORD,
+    UP_TAG_WHITELIST,
+    UP_TAG_BLACKLIST,
     LOW_VIEW
 }
 
@@ -119,7 +121,12 @@ internal fun resolveAdFilterInsightSummary(
             .filter { it.reasonType == AdFilterReasonType.LOW_VIEW }
             .take(safeLimit),
         customKeywordRecords = sortedRecords
-            .filter { it.reasonType == AdFilterReasonType.CUSTOM_KEYWORD || it.reasonType == AdFilterReasonType.TAG_KEYWORD }
+            .filter {
+                it.reasonType == AdFilterReasonType.CUSTOM_KEYWORD ||
+                    it.reasonType == AdFilterReasonType.TAG_KEYWORD ||
+                    it.reasonType == AdFilterReasonType.UP_TAG_WHITELIST ||
+                    it.reasonType == AdFilterReasonType.UP_TAG_BLACKLIST
+            }
             .take(safeLimit),
         upProfiles = upProfiles,
         blockedUpProfiles = resolveAdFilterBlockedUpProfiles(
@@ -199,6 +206,8 @@ internal fun resolveAdFilterReasonLabel(reasonType: AdFilterReasonType): String 
         AdFilterReasonType.CLICKBAIT -> localizedString(R.string.w15_ad_reason_clickbait, "标题党")
         AdFilterReasonType.CUSTOM_KEYWORD -> localizedString(R.string.w15_ad_reason_keyword, "关键词")
         AdFilterReasonType.TAG_KEYWORD -> localizedString(R.string.w15_ad_reason_tag, "视频标签")
+        AdFilterReasonType.UP_TAG_WHITELIST -> localizedString(R.string.w15_ad_reason_up_tag_whitelist, "UP 标签白名单")
+        AdFilterReasonType.UP_TAG_BLACKLIST -> localizedString(R.string.w15_ad_reason_up_tag_blacklist, "UP 标签黑名单")
         AdFilterReasonType.LOW_VIEW -> localizedString(R.string.w15_ad_reason_low_view, "低播放量")
     }
 }
