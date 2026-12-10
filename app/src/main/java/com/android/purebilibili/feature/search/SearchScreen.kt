@@ -752,6 +752,10 @@ fun SearchScreen(
     }.collectAsStateWithLifecycle(initialValue = true)
     val displayedSearchHint = state.defaultSearchHint.takeIf { searchHintEnabled }.orEmpty()
     val suggestedSearchKeyword = state.defaultSearchKeyword.takeIf { searchHintEnabled }.orEmpty()
+    // 「紧凑型搜索联想框」：关闭（默认）时保持全宽联想页。
+    val compactSuggestionStyleEnabled by remember(context) {
+        com.android.purebilibili.core.store.SearchSuggestionCompactStyleStore.isEnabled(context)
+    }.collectAsStateWithLifecycle(initialValue = false)
     val scope = rememberCoroutineScope()
     val savedSearchFilterTabOrder by remember(context) { SettingsManager.getSearchFilterTabOrder(context) }
         .collectAsStateWithLifecycle(
@@ -1978,12 +1982,23 @@ fun SearchScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(top = contentTopPadding),
-                // 联想页始终全宽覆盖；开启液态玻璃时保留液态玻璃背景材质。
+                // 两种联想样式均遵循当前液态玻璃设置。
                 glassEnabled = effectiveLiquidGlassEnabled,
                 backdrop = searchChromeBackdrop,
                 tuning = com.android.purebilibili.feature.home.components.LocalLiquidGlassRenderConfig.current.tuning,
                 darkTheme = com.android.purebilibili.core.ui.isAppInDarkTheme(),
                 onDismiss = { viewModel.dismissSuggestions() },
+                // 开启「紧凑型搜索联想框」后回到锚定输入框下方、宽度约等于输入框的圆角下拉框。
+                compactStyleEnabled = compactSuggestionStyleEnabled,
+                // 仅开关开启时才读取输入框坐标，避免关闭态为滚动中的位置变化重复重组。
+                anchorBounds = if (compactSuggestionStyleEnabled) searchInputBounds else null,
+                glassDropdownModifier = Modifier
+                    .fillMaxWidth()
+                    .imePadding()
+                    .padding(top = contentTopPadding + 6.dp)
+                    .padding(horizontal = searchLayoutPolicy.resultHorizontalPaddingDp.dp)
+                    .align(Alignment.TopCenter)
+                    .responsiveContentWidth(),
             )
         }
     }

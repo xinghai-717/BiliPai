@@ -1444,6 +1444,9 @@ internal fun SearchLandingPreferencesSection() {
     val searchSuggestionsEnabled by remember(context) {
         SettingsManager.getSearchSuggestionsEnabled(context)
     }.collectAsStateWithLifecycle(initialValue = true)
+    val searchSuggestionCompactStyleEnabled by remember(context) {
+        com.android.purebilibili.core.store.SearchSuggestionCompactStyleStore.isEnabled(context)
+    }.collectAsStateWithLifecycle(initialValue = false)
     val showHotControl by SettingsManager.getSearchLandingSectionVisible(context, 0).collectAsStateWithLifecycle(initialValue = true)
     val showHistoryControl by SettingsManager.getSearchLandingSectionVisible(context, 1).collectAsStateWithLifecycle(initialValue = true)
     val showDiscoverControl by SettingsManager.getSearchLandingSectionVisible(context, 2).collectAsStateWithLifecycle(initialValue = true)
@@ -1486,6 +1489,24 @@ internal fun SearchLandingPreferencesSection() {
             },
             iconTint = AppContentColors.secondaryText(),
         )
+        SettingsAdaptiveDivider()
+        SettingsItemAnchor("navigation.search_suggestion_compact_style_enabled") {
+            SettingSwitchItem(
+                icon = rememberSettingsSemanticIcon(SettingsIconRole.LIST_ITEM_STYLE),
+                title = stringResource(R.string.settings_search_suggestion_compact_style_title),
+                subtitle = stringResource(R.string.settings_search_suggestion_compact_style_summary),
+                checked = searchSuggestionCompactStyleEnabled,
+                onCheckedChange = { enabled ->
+                    scope.launch {
+                        com.android.purebilibili.core.store.SearchSuggestionCompactStyleStore.setEnabled(
+                            context = context,
+                            enabled = enabled,
+                        )
+                    }
+                },
+                iconTint = AppContentColors.secondaryText(),
+            )
+        }
         SettingsAdaptiveDivider()
         SettingsItemAnchor("privacy.search_suggestions_enabled") {
             SettingSwitchItem(
