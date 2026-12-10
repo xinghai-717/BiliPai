@@ -172,10 +172,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          BASE_NAME="$(grep -m1 'versionName = ' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')"
+          # 必须锚定行首的声明行：文件里的说明性注释也含 "versionName = "/"versionCode = "，
+          # 未锚定时 -m1 会命中注释，把版本名解析成 "// versionName = <上游版本>-bilipai.<N>"。
+          BASE_NAME="$(grep -m1 -E '^[[:space:]]*versionName = ' app/build.gradle.kts | grep -oE '"[^"]+"' | tail -n 1 | tr -d '"')"
+          if [ -z "${BASE_NAME}" ]; then
+            echo "::error::未能从 app/build.gradle.kts 解析 versionName（检查声明行是否仍是 versionName = ...）"
+            exit 1
+          fi
           # 仓库里存的是上游基线；即使将来被改成 fork 版本，也剥掉后缀还原。
           VERSION="${BASE_NAME%%-bilipai.*}"
-          UPSTREAM_BUILD="$(grep -m1 'versionCode = ' app/build.gradle.kts | sed -E 's/^[^0-9]*([0-9]+).*/\1/')"
+          UPSTREAM_BUILD="$(grep -m1 -E '^[[:space:]]*versionCode = ' app/build.gradle.kts | grep -oE '[0-9]+' | tail -n 1)"
+          if [ -z "${UPSTREAM_BUILD}" ]; then
+            echo "::error::未能从 app/build.gradle.kts 解析 versionCode"
+            exit 1
+          fi
           # 防御：若基线已被写成 ×100 的 fork 码，先还原成上游 build。
           if [ "${UPSTREAM_BUILD}" -gt 9999 ]; then
             UPSTREAM_BUILD=$(( UPSTREAM_BUILD / 100 ))
