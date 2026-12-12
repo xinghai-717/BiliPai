@@ -2,6 +2,7 @@ package com.android.purebilibili.lint;
 
 import com.android.tools.lint.checks.infrastructure.LintDetectorTest;
 import com.android.tools.lint.checks.infrastructure.TestFile;
+import com.android.tools.lint.checks.infrastructure.TestMode;
 import com.android.tools.lint.detector.api.Detector;
 import com.android.tools.lint.detector.api.Issue;
 import java.util.List;
@@ -55,6 +56,9 @@ public final class OversizedComposableDetectorTest extends LintDetectorTest {
                 + "}\n";
         lint().files(COMPOSABLE_STUB, kotlin("src/main/java/sample/HugeScreen.kt", source))
                 .allowMissingSdk()
+                // 检测器按注解短名识别 @Composable；IMPORT_ALIAS 模式会把注解改写成别名，
+                // 那不是本规则要覆盖的场景。
+                .skipTestModes(TestMode.IMPORT_ALIAS)
                 .run()
                 .expectErrorCount(1);
     }

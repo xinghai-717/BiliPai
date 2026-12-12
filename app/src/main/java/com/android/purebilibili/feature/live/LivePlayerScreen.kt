@@ -2101,23 +2101,6 @@ private fun LiveRoomAudioTimerAndNearbyEffects(
         successState?.qualityList?.map { it.qn }.orEmpty()
     }
 
-    if (showVolumeDialog) {
-        var volume by remember(exoPlayer) { mutableFloatStateOf(exoPlayer.volume) }
-        AppAlertDialog(
-            onDismissRequest = { showVolumeDialog = false },
-            title = { AppText(stringResource(R.string.sm_live_volume_title, (volume * 100).roundToInt())) },
-            text = {
-                AppSlider(value = volume, onValueChange = {
-                    volume = it
-                    exoPlayer.volume = it
-                    // 与点播共用同一份应用内音量偏好，不动系统媒体音量。
-                    com.android.purebilibili.core.player.PlayerVolumeController.setVolume(context, it)
-                }, valueRange = 0f..1f)
-            },
-            confirmButton = { AppTextButton(onClick = { showVolumeDialog = false }) { AppText(stringResource(R.string.common_done)) } },
-        )
-    }
-
     DisposableEffect(
         exoPlayer,
         bilibiliRoomId,
@@ -3238,6 +3221,7 @@ private fun LivePlaybackDialogs(
     }
 
     if (showVolumeDialog) {
+        val liveVolumeContext = LocalContext.current
         var volume by remember(exoPlayer) { mutableFloatStateOf(exoPlayer.volume) }
         AppAlertDialog(
             onDismissRequest = { showVolumeDialog = false },
@@ -3246,6 +3230,8 @@ private fun LivePlaybackDialogs(
                 AppSlider(value = volume, onValueChange = {
                     volume = it
                     exoPlayer.volume = it
+                    // 与点播共用同一份应用内音量偏好，不动系统媒体音量。
+                    com.android.purebilibili.core.player.PlayerVolumeController.setVolume(liveVolumeContext, it)
                 }, valueRange = 0f..1f)
             },
             confirmButton = { AppTextButton(onClick = { showVolumeDialog = false }) { AppText(stringResource(R.string.common_done)) } },

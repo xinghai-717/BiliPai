@@ -347,12 +347,9 @@ internal fun Modifier.twoPanePlayerKeyboardFallback(
                 true
             }
             PlayerKeyAction.ToggleMute -> {
-                val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                audioManager?.adjustStreamVolume(
-                    AudioManager.STREAM_MUSIC,
-                    AudioManager.ADJUST_TOGGLE_MUTE,
-                    AudioManager.FLAG_SHOW_UI,
-                )
+                // 本 fork 的音量走应用内偏好（PlayerVolumeController），不碰系统媒体流；
+                // 静音键也必须走同一份偏好，否则调 ADJUST_TOGGLE_MUTE 对播放器没有任何效果。
+                PlayerVolumeController.toggleMute(context)
                 true
             }
             PlayerKeyAction.ToggleFullscreen -> {
