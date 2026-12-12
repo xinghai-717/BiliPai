@@ -49,14 +49,31 @@ internal fun resolveProcessExitReasonLabel(reason: Int): String = when (reason) 
     else -> localizedString(R.string.w18_exit_reason_unknown_fmt, "未知原因($reason)", reason)
 }
 
+/**
+ * 只把真正的异常退出算作崩溃：Java/Native 崩溃、ANR、初始化失败。
+ *
+ * 低内存回收（[ApplicationExitInfo.REASON_LOW_MEMORY]）和系统 SIGKILL 是系统为了腾内存杀进程，
+ * 用户「进首页就被杀后台」的场景会落在这里；把它当崩溃、下次启动弹「检测到上次闪退日志」是误报，
+ * 因此不再计入。
+ */
 internal fun isAbnormalProcessExitReason(reason: Int): Boolean = reason in setOf(
     ApplicationExitInfo.REASON_CRASH,
     ApplicationExitInfo.REASON_CRASH_NATIVE,
     ApplicationExitInfo.REASON_ANR,
-    ApplicationExitInfo.REASON_LOW_MEMORY,
-    ApplicationExitInfo.REASON_SIGNALED,
     ApplicationExitInfo.REASON_INITIALIZATION_FAILURE,
 )
+
+/** SIGKILL 的 signal 编号；ApplicationExitInfo 用 status 承载终止信号。 */
+internal const val SIGKILL_EXIT_STATUS = 9
+
+/**
+ * 结合终止信号判断退出是否异常：SIGKILL 是系统杀进程（杀后台、省电、低内存），不算崩溃；
+ * 其它信号（SIGSEGV/SIGABRT/SIGBUS…）意味着进程自己挂了，仍然算崩溃。
+ */
+internal fun isAbnormalProcessExit(reason: Int, status: Int): Boolean {
+    if (isAbnormalProcessExitReason(reason)) return true
+    return reason == ApplicationExitInfo.REASON_SIGNALED && status != SIGKILL_EXIT_STATUS
+}
 
 internal const val APP_UPDATE_EXIT_WINDOW_MILLIS = 30 * 60_000L
 
@@ -124,6 +141,7 @@ internal data class ProcessExitCandidate(
     val processName: String?,
     val timestamp: Long,
     val reason: Int,
+    val status: Int = 0,
 )
 
 /** A normal latest exit must not fall back to an older crash or another process. */
@@ -135,7 +153,7 @@ internal fun selectLatestAbnormalMainProcessExitIndex(
         .filter { exits[it].processName == mainProcessName }
         .maxByOrNull { exits[it].timestamp }
         ?: return null
-    return latestIndex.takeIf { isAbnormalProcessExitReason(exits[it].reason) }
+    return latestIndex.takeIf { isAbnormalProcessExit(exits[it].reason, exits[it].status) }
 }
 
 /**
@@ -427,7 +445,7 @@ internal object Android17Diagnostics {
             // only synthesize one when the process died before that handler could run.
             if (Logger.hasPendingCrashSnapshot(appContext)) return
             val latestIndex = selectLatestAbnormalMainProcessExitIndex(
-                exits = exits.map { ProcessExitCandidate(it.processName, it.timestamp, it.reason) },
+                exits = exits.map { ProcessExitCandidate(it.processName, it.timestamp, it.reason, it.status) },
                 mainProcessName = mainProcessName,
             ) ?: return
             val exitInfo = exits[latestIndex]

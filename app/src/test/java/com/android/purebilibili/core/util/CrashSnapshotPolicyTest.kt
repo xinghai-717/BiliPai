@@ -1,6 +1,7 @@
 package com.android.purebilibili.core.util
 
 import android.app.ApplicationExitInfo
+import com.android.purebilibili.core.performance.isAbnormalProcessExit
 import com.android.purebilibili.core.performance.isAbnormalProcessExitReason
 import com.android.purebilibili.core.performance.isAppUpdateProcessReplacement
 import com.android.purebilibili.core.performance.ProcessExitCandidate
@@ -16,10 +17,21 @@ class CrashSnapshotPolicyTest {
     fun `snapshot policy covers process exits unavailable to uncaught handler`() {
         assertTrue(isAbnormalProcessExitReason(ApplicationExitInfo.REASON_CRASH_NATIVE))
         assertTrue(isAbnormalProcessExitReason(ApplicationExitInfo.REASON_ANR))
-        assertTrue(isAbnormalProcessExitReason(ApplicationExitInfo.REASON_LOW_MEMORY))
-        assertTrue(isAbnormalProcessExitReason(ApplicationExitInfo.REASON_SIGNALED))
+        assertFalse(isAbnormalProcessExitReason(ApplicationExitInfo.REASON_LOW_MEMORY))
+        assertFalse(isAbnormalProcessExitReason(ApplicationExitInfo.REASON_SIGNALED))
         assertFalse(isAbnormalProcessExitReason(ApplicationExitInfo.REASON_USER_REQUESTED))
         assertFalse(isAbnormalProcessExitReason(ApplicationExitInfo.REASON_USER_STOPPED))
+    }
+
+    @Test
+    fun `background kill is not treated as a crash`() {
+        // 杀后台（SIGKILL）与低内存回收都来自系统腾内存，不该在下次启动弹闪退提示。
+        assertFalse(isAbnormalProcessExit(ApplicationExitInfo.REASON_SIGNALED, 9))
+        assertFalse(isAbnormalProcessExit(ApplicationExitInfo.REASON_LOW_MEMORY, 0))
+        // 其它信号仍代表进程自己挂了。
+        assertTrue(isAbnormalProcessExit(ApplicationExitInfo.REASON_SIGNALED, 11))
+        assertTrue(isAbnormalProcessExit(ApplicationExitInfo.REASON_SIGNALED, 6))
+        assertTrue(isAbnormalProcessExit(ApplicationExitInfo.REASON_CRASH, 0))
     }
 
     @Test
@@ -31,11 +43,19 @@ class CrashSnapshotPolicyTest {
     }
 
     @Test
+    fun `background kill as latest exit does not resurrect an older crash`() {
+        assertNull(selectLatestAbnormalMainProcessExitIndex(listOf(
+            ProcessExitCandidate("app", 100L, ApplicationExitInfo.REASON_CRASH),
+            ProcessExitCandidate("app", 300L, ApplicationExitInfo.REASON_SIGNALED, 9),
+        ), "app"))
+    }
+
+    @Test
     fun `latest main process exit is selected regardless of ordering or child crashes`() {
         assertEquals(2, selectLatestAbnormalMainProcessExitIndex(listOf(
             ProcessExitCandidate("app", 100L, ApplicationExitInfo.REASON_CRASH),
             ProcessExitCandidate("app:worker", 300L, ApplicationExitInfo.REASON_CRASH_NATIVE),
-            ProcessExitCandidate("app", 200L, ApplicationExitInfo.REASON_SIGNALED),
+            ProcessExitCandidate("app", 200L, ApplicationExitInfo.REASON_SIGNALED, 11),
         ), "app"))
         assertNull(selectLatestAbnormalMainProcessExitIndex(listOf(
             ProcessExitCandidate("app:worker", 300L, ApplicationExitInfo.REASON_CRASH_NATIVE),
