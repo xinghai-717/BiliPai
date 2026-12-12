@@ -251,7 +251,7 @@ internal data class SponsorBlockAboutItemModel(
 internal fun resolveSponsorBlockAboutItemModel(): SponsorBlockAboutItemModel {
     return SponsorBlockAboutItemModel(
         title = localizedString(R.string.w15_sb_about, "关于空降助手"),
-        subtitle = "BilibiliSponsorBlock",
+        subtitle = "BiliFlashDrop",
         value = null
     )
 }
@@ -353,15 +353,13 @@ class SponsorBlockPlugin : BuiltinPlugin, PlayerPluginApi {
         var communityContributionEnabled by remember { mutableStateOf(config.communityContributionEnabled) }
         var skipToastEnabled by remember { mutableStateOf(config.skipToastEnabled) }
         var feedBadgeEnabled by remember { mutableStateOf(config.feedBadgeEnabled) }
-        var serverStatus by remember { mutableStateOf<SponsorBlockRepository.ServerStatus?>(null) }
-        var serverChecking by remember { mutableStateOf(false) }
-        var serverCheckRequest by remember { mutableIntStateOf(0) }
-        var lastNotifiedServerCheckRequest by remember { mutableIntStateOf(0) }
+        var savedServer by remember { mutableStateOf(config.serverBaseUrl) }
+        var serverStatus by remember { mutableStateOf<SponsorBlockServerCheck?>(null) }
+        var checkingServer by remember { mutableStateOf<String?>(null) }
         var settingsLoaded by remember { mutableStateOf(false) }
         var showCategoryColorList by remember { mutableStateOf(false) }
         var communityUserInfo by remember { mutableStateOf<SponsorBlockRepository.CommunityUserInfo?>(null) }
         var showServerDialog by remember { mutableStateOf(false) }
-        var serverDraft by remember { mutableStateOf(config.serverBaseUrl) }
         var showDurationDialog by remember { mutableStateOf(false) }
         var durationDraft by remember { mutableStateOf(config.minimumSegmentDurationSeconds.toString()) }
         var showCommunityUserDialog by remember { mutableStateOf(false) }
@@ -451,7 +449,7 @@ class SponsorBlockPlugin : BuiltinPlugin, PlayerPluginApi {
             skipToastEnabled = config.skipToastEnabled
             feedBadgeEnabled = config.feedBadgeEnabled
             userIdDraft = config.userId
-            serverDraft = config.serverBaseUrl
+            savedServer = config.serverBaseUrl
             durationDraft = config.minimumSegmentDurationSeconds.toString()
             settingsLoaded = true
             insightRecords = SponsorBlockInsightStore.readRecords(context)
@@ -459,25 +457,18 @@ class SponsorBlockPlugin : BuiltinPlugin, PlayerPluginApi {
             scheduleSponsorBlockDailySummary(context, config.dailySummaryNotificationEnabled)
         }
 
-        LaunchedEffect(settingsLoaded, dataSourceMode, config.serverBaseUrl, serverCheckRequest) {
-            val requestId = serverCheckRequest
-            serverStatus = null
-            if (settingsLoaded && dataSourceMode != SponsorBlockDataSourceMode.LOCAL_ONLY) {
-                serverChecking = true
+        val serverToCheck = savedServer
+        LaunchedEffect(settingsLoaded, dataSourceMode, serverToCheck) {
+            if (settingsLoaded && dataSourceMode != SponsorBlockDataSourceMode.LOCAL_ONLY &&
+                serverStatus?.url != serverToCheck
+            ) {
+                checkingServer = serverToCheck
                 try {
-                    val status = SponsorBlockRepository.checkServerStatus(config.serverBaseUrl)
-                    serverStatus = status
-                    if (requestId > 0 && requestId != lastNotifiedServerCheckRequest) {
-                        lastNotifiedServerCheckRequest = requestId
-                        showNotificationToast(
-                            if (status.reachable) context.getString(R.string.w15_sb_server_saved_ok_fmt, status.message) else context.getString(R.string.w15_sb_server_saved_fail_fmt, status.message)
-                        )
-                    }
+                    val status = SponsorBlockRepository.checkServerStatus(serverToCheck)
+                    if (savedServer == serverToCheck) serverStatus = SponsorBlockServerCheck(serverToCheck, status)
                 } finally {
-                    serverChecking = false
+                    if (checkingServer == serverToCheck) checkingServer = null
                 }
-            } else {
-                serverChecking = false
             }
         }
 
@@ -506,15 +497,18 @@ class SponsorBlockPlugin : BuiltinPlugin, PlayerPluginApi {
                     },
                 )
                 if (dataSourceMode != SponsorBlockDataSourceMode.LOCAL_ONLY) {
+                    val status = serverStatus?.takeIf { it.url == savedServer }?.status
                     AppPreference(
                         icon = Icons.Outlined.Dns,
                         title = stringResource(R.string.w15_sb_community_server),
-                        subtitle = config.serverBaseUrl,
-                        value = serverStatus?.message ?: stringResource(R.string.w15_sb_checking_short),
-                        onClick = {
-                            serverDraft = config.serverBaseUrl
-                            showServerDialog = true
+                        subtitle = stringResource(sponsorBlockServerChoice(savedServer).labelRes),
+                        value = when {
+                            status == null -> stringResource(R.string.w15_sb_checking_short)
+                            !status.reachable && savedServer == SponsorBlockRepository.DEFAULT_BASE_URL ->
+                                stringResource(R.string.w15_sb_server_backup_available)
+                            else -> status.message
                         },
+                        onClick = { if (settingsLoaded) showServerDialog = true },
                         iconTint = if (neutralMiuix) preferenceIconColor else MaterialTheme.colorScheme.secondary,
                     )
                 }
@@ -780,7 +774,7 @@ class SponsorBlockPlugin : BuiltinPlugin, PlayerPluginApi {
                     title = aboutItem.title,
                     subtitle = aboutItem.subtitle,
                     value = aboutItem.value,
-                    onClick = { uriHandler.openUri("https://github.com/hanydd/BilibiliSponsorBlock") },
+                    onClick = { uriHandler.openUri("https://github.com/BilibiliSponsorBlock/plugin") },
                     iconTint = if (neutralMiuix) preferenceIconColor else MaterialTheme.colorScheme.secondary,
                 )
             }
@@ -1125,63 +1119,19 @@ class SponsorBlockPlugin : BuiltinPlugin, PlayerPluginApi {
         }
 
         if (showServerDialog) {
-            AppAlertDialog(
-                onDismissRequest = { showServerDialog = false },
-                title = { AppText(stringResource(R.string.w15_sb_community_server)) },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        AppText(stringResource(R.string.w15_sb_server_desc))
-                        AppTextField(
-                            value = serverDraft,
-                            onValueChange = { serverDraft = it },
-                            label = stringResource(R.string.w15_sb_api_addr),
-                            placeholder = "https://example.com/api",
-                            singleLine = true
-                        )
-                        if (serverChecking) {
-                            AppText(
-                                text = stringResource(R.string.w15_sb_checking_conn),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = AppContentColors.secondaryText(),
-                            )
-                        } else {
-                            serverStatus?.let { status ->
-                                AppText(
-                                    text = status.message,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (status.reachable) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.error
-                                    },
-                                )
-                            }
-                        }
+            SponsorBlockServerDialog(
+                savedServer = savedServer,
+                savedCheck = serverStatus,
+                checkingServer = checkingServer,
+                onDismiss = { showServerDialog = false },
+                onSave = { server, check ->
+                    if (check != null) serverStatus = check
+                    if (server != savedServer) {
+                        savedServer = server
+                        persistConfig(config.copy(serverBaseUrl = server))
                     }
+                    showServerDialog = false
                 },
-                confirmButton = {
-                    AppTextButton(
-                        enabled = !serverChecking,
-                        onClick = {
-                            val normalized = normalizeSponsorBlockServerUrl(serverDraft)
-                            if (normalized == null) {
-                                showNotificationToast(context.getString(R.string.w15_sb_enter_http_url))
-                            } else {
-                                val server = resolveSponsorBlockServerUrl(normalized)
-                                persistConfig(config.copy(serverBaseUrl = server))
-                                serverDraft = server
-                                serverCheckRequest++
-                            }
-                        },
-                    ) { AppText(stringResource(if (serverChecking) R.string.w15_sb_checking_short else R.string.w15_sb_save_and_check)) }
-                },
-                dismissButton = {
-                    AppTextButton(onClick = {
-                        persistConfig(config.copy(serverBaseUrl = SponsorBlockRepository.DEFAULT_BASE_URL))
-                        serverDraft = SponsorBlockRepository.DEFAULT_BASE_URL
-                        showServerDialog = false
-                    }) { AppText(stringResource(R.string.w15_restore_default)) }
-                }
             )
         }
 
@@ -1403,6 +1353,10 @@ private fun SponsorBlockCategorySettingsSection(
     val behaviorOptions = remember {
         SponsorBlockSegmentBehavior.entries.map { AppSegmentOption(it, it.label) }
     }
+    val aigcBehaviorOptions = remember {
+        listOf(SponsorBlockSegmentBehavior.MARKER_ONLY, SponsorBlockSegmentBehavior.DISABLED)
+            .map { AppSegmentOption(it, it.label) }
+    }
     settings.forEach { setting ->
         val hex = categoryColorHex[setting.category] ?: setting.defaultColorHex
         val dotColor = remember(hex, setting.defaultColorHex) {
@@ -1413,7 +1367,7 @@ private fun SponsorBlockCategorySettingsSection(
             title = setting.title,
             subtitle = setting.description,
             selectedValue = setting.behavior,
-            options = behaviorOptions,
+            options = if (setting.category in SponsorCategory.AIGC_CATEGORIES) aigcBehaviorOptions else behaviorOptions,
             leadingContent = {
                 Box(
                     modifier = Modifier
@@ -2129,6 +2083,13 @@ data class SponsorBlockConfig(
             .filter { behaviorFor(it) != SponsorBlockSegmentBehavior.DISABLED }
 
     fun behaviorFor(category: String): SponsorBlockSegmentBehavior {
+        if (category in SponsorCategory.AIGC_CATEGORIES) {
+            return if (categoryBehaviorRaw[category] == SponsorBlockSegmentBehavior.DISABLED.name) {
+                SponsorBlockSegmentBehavior.DISABLED
+            } else {
+                SponsorBlockSegmentBehavior.MARKER_ONLY
+            }
+        }
         val legacyFallback = if (autoSkip) SponsorBlockSegmentBehavior.AUTOMATIC else SponsorBlockSegmentBehavior.MANUAL
         return resolveSponsorBlockSegmentBehavior(category, categoryBehaviorRaw, legacyFallback)
     }
@@ -2167,8 +2128,12 @@ data class SponsorBlockConfig(
 
         fun default(): SponsorBlockConfig = SponsorBlockConfig(
             markerModeRaw = SponsorBlockMarkerMode.ALL_SKIPPABLE.name,
-            categoryBehaviorRaw = SponsorCategory.ALL_CATEGORIES.associateWith {
-                SponsorBlockSegmentBehavior.SKIP_ONCE.name
+            categoryBehaviorRaw = SponsorCategory.ALL_CATEGORIES.associateWith { category ->
+                if (category in SponsorCategory.AIGC_CATEGORIES) {
+                    SponsorBlockSegmentBehavior.MARKER_ONLY.name
+                } else {
+                    SponsorBlockSegmentBehavior.SKIP_ONCE.name
+                }
             },
         )
     }

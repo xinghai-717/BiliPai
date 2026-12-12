@@ -7,6 +7,7 @@ import android.view.SurfaceView
 import android.view.TextureView
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import com.android.purebilibili.core.ui.AppTopTabPresentation
@@ -16,6 +17,9 @@ import androidx.media3.ui.PlayerView
 import com.android.purebilibili.core.player.playbackWindowMinimumLifecycle
 import com.android.purebilibili.core.store.DanmakuSettingsScope
 import com.android.purebilibili.core.store.resolveDanmakuSettingsScope
+import com.android.purebilibili.core.util.AppDisplayContext
+import com.android.purebilibili.core.util.AppFoldableDisplayRole
+import com.android.purebilibili.core.util.shouldUsePhonePlayerOrientation
 import com.android.purebilibili.feature.video.playback.session.PlaybackSeekSessionState
 import com.android.purebilibili.feature.video.playback.session.shouldUsePlaybackSeekSessionPosition
 import kotlin.math.abs
@@ -924,70 +928,15 @@ internal fun resolveSwipeToFullscreenHintFraction(
     return (effectiveDistance / thresholdPx).coerceIn(0f, 1f)
 }
 
-internal fun shouldAllowPlaybackStateAutoFullscreen(
-    hasValidWindow: Boolean,
-): Boolean {
-    return hasValidWindow
-}
-
-internal fun shouldToggleAutoFullscreenForCurrentPlaybackSnapshot(
-    autoEnterFullscreenEnabled: Boolean,
-    autoExitFullscreenEnabled: Boolean,
-    allowPlaybackStateAutoFullscreen: Boolean,
+internal fun shouldEnterFullscreenOnPlaybackEvent(
+    playbackChanged: Boolean,
     playbackState: Int,
     playWhenReady: Boolean,
-    hasAutoEnteredFullscreen: Boolean,
+    enabled: Boolean,
     isFullscreen: Boolean,
-    willContinueToNextItem: Boolean = false,
-    autoExitFullscreenMode: com.android.purebilibili.core.store.AutoExitFullscreenMode =
-        if (autoExitFullscreenEnabled) {
-            com.android.purebilibili.core.store.AutoExitFullscreenMode.ALL_PARTS
-        } else {
-            com.android.purebilibili.core.store.AutoExitFullscreenMode.OFF
-        },
-): Boolean {
-    // 这里的快照会在全屏/内嵌播放器切换时重新采样。若播放器仍处于
-    // READY + playWhenReady，退出全屏后会把一次「重新组合」误认成一次
-    // 「开始播放」，从而马上再次进入全屏。自动全屏只能由 Player 的实际
-    // 状态事件处理，不能从当前快照补发。
-    return false
-}
-
-internal fun shouldToggleAutoFullscreenForPlaybackEvent(
-    autoEnterFullscreenEnabled: Boolean,
-    autoExitFullscreenEnabled: Boolean,
-    allowPlaybackStateAutoFullscreen: Boolean,
-    playbackState: Int,
-    playWhenReady: Boolean,
-    hasAutoEnteredFullscreen: Boolean,
-    isFullscreen: Boolean,
-    previousPlayWhenReady: Boolean = playWhenReady,
-    willContinueToNextItem: Boolean = false,
-    autoExitFullscreenMode: com.android.purebilibili.core.store.AutoExitFullscreenMode =
-        if (autoExitFullscreenEnabled) {
-            com.android.purebilibili.core.store.AutoExitFullscreenMode.ALL_PARTS
-        } else {
-            com.android.purebilibili.core.store.AutoExitFullscreenMode.OFF
-        },
-): Boolean {
-    if (!allowPlaybackStateAutoFullscreen) return false
-
-    val shouldEnterFullscreen =
-        autoEnterFullscreenEnabled &&
-            playbackState == Player.STATE_READY &&
-            playWhenReady &&
-            !hasAutoEnteredFullscreen &&
-            !isFullscreen &&
-            (!previousPlayWhenReady || playbackState == Player.STATE_READY)
-    if (shouldEnterFullscreen) return true
-
-    return shouldAutoExitFullscreenOnPlaybackEnded(
-        mode = autoExitFullscreenMode,
-        isFullscreen = isFullscreen,
-        playbackState = playbackState,
-        willContinueToNextItem = willContinueToNextItem,
-    )
-}
+    alreadyEntered: Boolean,
+): Boolean = playbackChanged && enabled && !isFullscreen && !alreadyEntered &&
+    playbackState == Player.STATE_READY && playWhenReady
 
 /**
  * 播放结束是否应退出全屏。
@@ -1007,23 +956,6 @@ internal fun shouldAutoExitFullscreenOnPlaybackEnded(
         com.android.purebilibili.core.store.AutoExitFullscreenMode.CURRENT_PART -> true
         com.android.purebilibili.core.store.AutoExitFullscreenMode.ALL_PARTS -> !willContinueToNextItem
     }
-}
-
-/**
- * 当前条目结束后是否还会自动切到下一段（分P / 合集 / 播放列表）。
- */
-internal fun resolveWillContinuePlaybackAfterCurrentItem(
-    pageCount: Int,
-    currentPageIndex: Int,
-    hasUgcSeasonNext: Boolean,
-    hasPlaylistNext: Boolean,
-    completionAdvancesToNext: Boolean,
-): Boolean {
-    if (!completionAdvancesToNext) return false
-    val hasNextPage = pageCount > 1 &&
-        currentPageIndex >= 0 &&
-        currentPageIndex < pageCount - 1
-    return hasNextPage || hasUgcSeasonNext || hasPlaylistNext
 }
 
 internal fun resolveGestureIndicatorLabel(mode: VideoGestureMode, context: android.content.Context? = null): String {
@@ -1709,9 +1641,10 @@ internal fun shouldKickPlaybackAfterSurfaceRecovery(
     playWhenReady: Boolean,
     isPlaying: Boolean,
     playbackState: Int,
-    hasPlaybackResumeIntent: Boolean = true
+    hasPlaybackResumeIntent: Boolean = true,
+    suppressionReason: Int = Player.PLAYBACK_SUPPRESSION_REASON_NONE,
 ): Boolean {
-    return hasPlaybackResumeIntent &&
+    return suppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE && hasPlaybackResumeIntent &&
         playWhenReady &&
         !isPlaying &&
         (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING)
@@ -1768,12 +1701,18 @@ internal fun shouldRebindInlineSurfaceAfterPortraitFullscreenExit(
 ): Boolean = wasPortraitFullscreen && !isPortraitFullscreen &&
     shouldBindInlinePlayerView && hasPlayerView
 
+/** 大屏横屏全屏直接使用新宿主尺寸；手机旋转和分屏继续等待原生布局。 */
+internal fun shouldUsePlacedLandscapeFullscreenViewport(
+    displayContext: AppDisplayContext,
+    isLandscape: Boolean,
+): Boolean = isLandscape && !displayContext.isInMultiWindowMode &&
+    (displayContext.foldableDisplayRole == AppFoldableDisplayRole.Standard ||
+        displayContext.foldableDisplayRole == AppFoldableDisplayRole.Inner) &&
+    !shouldUsePhonePlayerOrientation(displayContext)
+
 /**
- * 全屏与内联宿主切换后，是否需要为保留的 PlayerView 显式重绑 surface。
- * 宽屏非分栏（横屏未启用大屏分栏、宽屏竖屏）走窗口内全屏且内联与全屏宿主均通过
- * movableContentOf 原地迁移同一 AndroidView(PlayerView)：脱离旧宿主会触发
- * surfaceDestroyed / onSurfaceTextureDestroyed 清空 ExoPlayer 输出，重新挂载后
- * playerView.player 仍指向同一实例，AndroidView.update 直接赋值是 no-op。
+ * 内联与全屏宿主可能复用同一 PlayerView。旧宿主脱离时会清空视频输出，
+ * 新宿主即使绑定同一个 Player 实例，也需要显式恢复 Surface 输出。
  */
 internal fun shouldRebindInlineSurfaceAfterFullscreenToggle(
     wasFullscreen: Boolean,
@@ -1818,6 +1757,7 @@ internal fun rebindPlayerSurfaceIfNeeded(
     playerView: PlayerView,
     player: Player,
     sdkInt: Int = Build.VERSION.SDK_INT,
+    expectedViewport: IntSize = IntSize.Zero,
 ) {
     val videoSurface = playerView.videoSurfaceView
     // Android 9/native SurfaceView only: avoid clearing a live decoder output merely to
@@ -1856,6 +1796,8 @@ internal fun rebindPlayerSurfaceIfNeeded(
     com.android.purebilibili.feature.video.ui.components.schedulePlayerViewViewportRefresh(
         playerView = playerView,
         resizeMode = playerView.resizeMode,
+        expectedWidth = expectedViewport.width,
+        expectedHeight = expectedViewport.height,
         videoWidth = player.videoSize.width,
         videoHeight = player.videoSize.height,
         force = true,

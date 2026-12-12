@@ -8,7 +8,7 @@
 
 [简体中文](README.md) · [English](README_EN.md)
 
-<img src="https://img.shields.io/badge/Source-0.12.7%20%28657%29-007AFF?style=flat-square" alt="Source 0.12.7 (657)" />
+<img src="https://img.shields.io/badge/Source-0.13.1%20%28665%29-007AFF?style=flat-square" alt="Source 0.13.1 (665)" />
 <img src="https://img.shields.io/badge/Android-8.0%2B-34C759?style=flat-square" alt="Android 8.0+" />
 <img src="https://img.shields.io/badge/License-GPLv3-FF3B30?style=flat-square" alt="GPLv3" />
 
@@ -116,7 +116,7 @@ Share bugs and ideas through [Issues](https://github.com/jay3-yy/BiliPai/issues/
 - [DanmakuRenderEngine](https://github.com/bytedance/DanmakuRenderEngine) — danmaku rendering engine
 - [BiliBili-API-collect](https://github.com/SocialSisterYi/bilibili-API-collect) — BiliBili API reference
 - [大肥鱼消除计划](https://github.com/liyupi/dafeiyu-cleaner) — AI bot detection rules for comment sections
-- [BiliBiliSponsorBlock](https://github.com/hanydd/BilibiliSponsorBlock) — sponsor-skip data and API
+- [BiliFlashDrop](https://github.com/BilibiliSponsorBlock/plugin) — community sponsor-skip data and API, continuing the original [BiliBiliSponsorBlock](https://github.com/hanydd/BilibiliSponsorBlock) project
 - [Miuix](https://github.com/compose-miuix-ui/miuix) — UI component library
 - [Haze](https://github.com/chrisbanes/haze) — blur effects
 - [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) — overall app interaction reference
@@ -134,6 +134,6 @@ This is an unofficial client and is not affiliated with BiliBili. Content belong
 
 <div align="center">
 
-<sub>Source version 0.12.7 (657) · Updated 2026-12-09 · Made by [YangY](https://x.com/YangY_0x00)</sub>
+<sub>Source version 0.13.1 (665) · Updated 2026-12-12 · Made by [YangY](https://x.com/YangY_0x00)</sub>
 
 </div>

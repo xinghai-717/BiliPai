@@ -1,6 +1,7 @@
 package com.android.purebilibili.feature.video.screen
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
@@ -23,6 +24,42 @@ internal class InlinePlayerCollapseMotion(
     val progress: State<Float>,
     val viewportHeight: State<Dp>,
 )
+
+@Composable
+internal fun rememberPhoneInlinePlayerHeight(
+    collapseMotion: InlinePlayerCollapseMotion,
+    topInset: Dp,
+    theaterActive: Boolean,
+    expandForSharedReturn: Boolean,
+    windowHeightDp: Float,
+    targetExpandedHeight: Dp,
+    displayedExpandedHeight: State<Dp>,
+): State<Dp> {
+    val theaterStageHeight = if (theaterActive) {
+        animateDpAsState(
+            targetValue = resolvePhoneTheaterStageHeightDp(
+                baseInlineHeightDp = collapseMotion.viewportHeight.value.value,
+                screenHeightDp = windowHeightDp.toInt(),
+                isTheaterMode = !expandForSharedReturn && collapseMotion.progress.value == 0f,
+            ).dp,
+            label = "phoneTheaterStageHeight",
+        )
+    } else null
+    return remember(
+        collapseMotion, topInset, theaterStageHeight, expandForSharedReturn,
+        targetExpandedHeight, displayedExpandedHeight,
+    ) {
+        derivedStateOf {
+            val collapseProgress = collapseMotion.progress.value
+            if (theaterStageHeight != null && !expandForSharedReturn && collapseProgress == 0f) {
+                theaterStageHeight.value + topInset
+            } else {
+                val viewportAdjustment = displayedExpandedHeight.value - targetExpandedHeight
+                collapseMotion.viewportHeight.value + viewportAdjustment * (1f - collapseProgress) + topInset
+            }
+        }
+    }
+}
 
 private data class InlinePlayerCollapseTarget(
     val progress: Float,

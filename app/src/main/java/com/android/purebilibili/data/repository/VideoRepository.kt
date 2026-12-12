@@ -1910,10 +1910,6 @@ object VideoRepository {
             hasSessionCookie = hasPlaybackSessionCookie(),
             hasAccessToken = !playbackAccessToken().isNullOrEmpty()
         )
-        val auto1080pEnabled = NetworkModule.appContext?.let { context ->
-            runCatching { SettingsManager.getAuto1080p(context).first() }.getOrDefault(true)
-        } ?: true
-        
         val params = buildPlayUrlWbiBaseParams(
             bvid = bvid,
             cid = cid,
@@ -1921,7 +1917,7 @@ object VideoRepository {
             audioLang = audioLang,
             tryLook = shouldRequestPlayUrlTryLook(
                 isLoggedIn = isLoggedIn,
-                auto1080pEnabled = auto1080pEnabled
+                auto1080pEnabled = true
             )
         )
 

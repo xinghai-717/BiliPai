@@ -18,6 +18,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
@@ -49,6 +50,10 @@ data class LivePrefetchDanmaku(
     val medalName: String = "",
     val medalLevel: Int = 0,
     val medalColor: Int = 0,
+    val userLevel: Int = 0,
+    val userLevelKnown: Boolean = false,
+    val userRank: Int = 0,
+    val userRankKnown: Boolean = false,
     val rawMessage: JsonObject? = null,
     val emoticonUrl: String? = null,
     val replyToName: String = "",
@@ -56,7 +61,7 @@ data class LivePrefetchDanmaku(
     val dmType: Int = 0,
     val idStr: String = "",
     val reportTs: Long = 0,
-    val reportSign: String = ""
+    val reportSign: String = "",
 )
 
 data class LiveSuperChatSeed(
@@ -192,6 +197,9 @@ internal fun parseLiveDanmakuHistoryItems(rawJson: String): Result<List<LivePref
             val messageMedal = parseLiveMessageMedal(user?.obj("medal"))
             val checkInfo = obj.obj("check_info")
             val reply = obj.obj("reply")
+            val userLevelArray = obj.array("user_level")
+            val userLevel = (userLevelArray?.firstOrNull() as? JsonPrimitive)?.intOrNull?.takeIf { it >= 0 }
+            val userRank = (obj["rank"] as? JsonPrimitive)?.intOrNull
             add(
                 LivePrefetchDanmaku(
                     uid = user?.long("uid") ?: 0L,
@@ -204,6 +212,10 @@ internal fun parseLiveDanmakuHistoryItems(rawJson: String): Result<List<LivePref
                     medalName = messageMedal?.name.orEmpty(),
                     medalLevel = messageMedal?.level ?: 0,
                     medalColor = messageMedal?.backgroundColor ?: 0,
+                    userLevel = userLevel ?: 0,
+                    userLevelKnown = userLevel != null,
+                    userRank = userRank ?: 0,
+                    userRankKnown = userRank != null,
                     emoticonUrl = obj.obj("emoticon")
                         ?.string("url")
                         ?.takeIf { it.isNotBlank() },
@@ -212,7 +224,7 @@ internal fun parseLiveDanmakuHistoryItems(rawJson: String): Result<List<LivePref
                     dmType = obj.int("dm_type"),
                     idStr = obj.string("id_str"),
                     reportTs = checkInfo?.long("ts") ?: 0L,
-                    reportSign = checkInfo?.string("ct").orEmpty()
+                    reportSign = checkInfo?.string("ct").orEmpty(),
                 )
             )
         }
@@ -1326,8 +1338,10 @@ object LiveRepository {
         type: Int = 1
     ): Result<Boolean> = setLiveShieldUser(roomId, uid, type).map { true }
 
-    suspend fun getLiveShieldInfo(roomId: Long): Result<LiveShieldInfo> = withContext(Dispatchers.IO) {
+    suspend fun getLiveShieldInfo(roomId: Long, account: AccountSessionIdentity): Result<LiveShieldInfo> = withContext(Dispatchers.IO) {
         try {
+            val session = AccountCookieSession.main()
+            check(TokenManager.accountIdentity.value == account) { "Live account changed" }
             val realRoomId = resolveRealRoomId(roomId)
             val params = signWithWbi(
                 mapOf(
@@ -1336,7 +1350,8 @@ object LiveRepository {
                     "web_location" to "444.8"
                 )
             )
-            parseLiveShieldInfo(api.getLiveInfoByUser(params).string())
+            check(TokenManager.accountIdentity.value == account) { "Live account changed" }
+            parseLiveShieldInfo(api.getLiveInfoByUser(params, session).string())
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             Result.failure(e)
@@ -1447,18 +1462,28 @@ object LiveRepository {
 
     suspend fun setLiveSilentRule(
         type: String,
-        level: Int
-    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        level: Int,
+        account: AccountSessionIdentity,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
         try {
-            val csrf = com.android.purebilibili.core.store.TokenManager.csrfCache ?: ""
+            val session = AccountCookieSession.main()
+            if (TokenManager.accountIdentity.value != account) throw CancellationException("Live account changed")
+            val csrf = session.seed["bili_jct"].orEmpty()
             if (csrf.isBlank()) return@withContext Result.failure(Exception(localizedString(R.string.w11_please_login, "请先登录")))
             val resp = api.setLiveSilentRule(
                 type = type,
                 level = level,
                 csrf = csrf,
-                csrfToken = csrf
+                csrfToken = csrf,
+                accountSession = session,
             )
-            if (resp.code == 0) Result.success(true) else Result.failure(Exception(resp.message.ifBlank { localizedString(R.string.w12_live_block_rules_failed, "屏蔽规则设置失败") }))
+            if (resp.int("code", default = -1) == 0) {
+                Result.success(Unit)
+            } else {
+                Result.failure(Exception(resp.string("message").ifBlank {
+                    localizedString(R.string.w12_live_block_rules_failed, "屏蔽规则设置失败")
+                }))
+            }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             Result.failure(e)

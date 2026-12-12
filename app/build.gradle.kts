@@ -162,8 +162,8 @@ android {
         targetSdk = 37
         // 版本名按发行计划确定；versionCode 每次发布单调 +1
         // 规范：docs/wiki/VERSIONING.md · 更新日志：CHANGELOG.md
-        versionCode = bilipaiVersionCodeOverride ?: 657
-        versionName = bilipaiVersionNameOverride ?: "0.12.7"
+versionCode = bilipaiVersionCodeOverride ?: 665
+        versionName = bilipaiVersionNameOverride ?: "0.13.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -322,7 +322,7 @@ android {
                 "BiliPaiHardcodedMotion",
                 "BiliPaiHardcodedSurface",
             )
-            val performanceIssues = setOf("BiliPaiFrameBlurAllocation", "BiliPaiModelStability")
+            val performanceIssues = setOf("BiliPaiFrameBlurAllocation", "BiliPaiOversizedComposable", "BiliPaiModelStability")
             val selectedIssues = when (ciChecks) {
                 // CI 只跑一遍 lint：性能契约保持 error，硬编码类风格规则降级成 warning。
                 "all" -> performanceIssues + styleIssues

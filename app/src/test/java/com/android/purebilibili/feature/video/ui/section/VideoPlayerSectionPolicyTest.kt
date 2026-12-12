@@ -3,6 +3,8 @@ package com.android.purebilibili.feature.video.ui.section
 import androidx.lifecycle.Lifecycle
 import androidx.media3.common.Player
 import androidx.media3.common.PlaybackParameters
+import com.android.purebilibili.core.util.AppDisplayContext
+import com.android.purebilibili.core.util.AppFoldableDisplayRole
 import com.android.purebilibili.feature.video.playback.session.PlaybackSeekSessionState
 import com.android.purebilibili.feature.video.playback.session.startPlaybackSeekInteraction
 import com.android.purebilibili.feature.video.playback.session.syncPlaybackSeekSession
@@ -110,21 +112,6 @@ class VideoPlayerSectionPolicyTest {
         )
     }
 
-
-    @Test
-    fun autoFullscreen_snapshotDoesNotReenterAfterFullscreenPlayerIsRecreated() {
-        assertFalse(
-            shouldToggleAutoFullscreenForCurrentPlaybackSnapshot(
-                autoEnterFullscreenEnabled = true,
-                autoExitFullscreenEnabled = false,
-                allowPlaybackStateAutoFullscreen = true,
-                playbackState = Player.STATE_READY,
-                playWhenReady = true,
-                hasAutoEnteredFullscreen = false,
-                isFullscreen = false,
-            )
-        )
-    }
 
     @Test
     fun coverCorner_sharedReturnKeepsFrozenSourceCardCorner() {
@@ -821,6 +808,14 @@ class VideoPlayerSectionPolicyTest {
 
     @Test
     fun foregroundSurfaceRecovery_kicksPlaybackOnlyWhenRenderChainLooksStuck() {
+        assertFalse(
+            shouldKickPlaybackAfterSurfaceRecovery(
+                playWhenReady = true,
+                isPlaying = false,
+                playbackState = Player.STATE_READY,
+                suppressionReason = Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS,
+            )
+        )
         assertTrue(
             shouldKickPlaybackAfterSurfaceRecovery(
                 playWhenReady = true,
@@ -1205,83 +1200,17 @@ class VideoPlayerSectionPolicyTest {
     }
 
     @Test
-    fun playbackReadyAutoFullscreen_enabledForPhonesInOrientationDrivenMode() {
-        assertTrue(
-            shouldAllowPlaybackStateAutoFullscreen(
-                hasValidWindow = true
-            )
-        )
-    }
-
-    @Test
-    fun playbackReadyAutoFullscreen_allowsTabletsBecauseSettingIsExplicit() {
-        assertTrue(
-            shouldAllowPlaybackStateAutoFullscreen(
-                hasValidWindow = true
-            )
-        )
-    }
-
-    @Test
-    fun playbackStateAutoFullscreen_triggersWhenAttachedAfterPlaybackAlreadyStarted() {
-        // 快照路径刻意恒 false：退出全屏后的重组会把「重新组合」误认成「开始播放」，
-        // 自动全屏只能由 Player 的实际状态事件补发（见 shouldToggleAutoFullscreenForPlaybackEvent）。
-        assertFalse(
-            shouldToggleAutoFullscreenForCurrentPlaybackSnapshot(
-                autoEnterFullscreenEnabled = true,
-                autoExitFullscreenEnabled = true,
-                allowPlaybackStateAutoFullscreen = true,
-                playbackState = Player.STATE_READY,
-                playWhenReady = true,
-                hasAutoEnteredFullscreen = false,
-                isFullscreen = false
-            )
-        )
-
-        // 事件路径在挂载后采样时补发自动全屏（播放已开始、无 playWhenReady 跳变）
-        assertTrue(
-            shouldToggleAutoFullscreenForPlaybackEvent(
-                autoEnterFullscreenEnabled = true,
-                autoExitFullscreenEnabled = true,
-                allowPlaybackStateAutoFullscreen = true,
-                playbackState = Player.STATE_READY,
-                playWhenReady = true,
-                hasAutoEnteredFullscreen = false,
-                isFullscreen = false,
-                previousPlayWhenReady = true,
-            )
-        )
-    }
-
-    @Test
-    fun playbackSnapshot_doesNotAutoExitFullscreenFromStaleEndedStateDuringContinuousPlayback() {
-        assertFalse(
-            shouldToggleAutoFullscreenForCurrentPlaybackSnapshot(
-                autoEnterFullscreenEnabled = false,
-                autoExitFullscreenEnabled = true,
-                allowPlaybackStateAutoFullscreen = true,
-                playbackState = Player.STATE_ENDED,
-                playWhenReady = true,
-                hasAutoEnteredFullscreen = true,
-                isFullscreen = true,
-                willContinueToNextItem = false,
-            )
-        )
-    }
-
-    @Test
-    fun playbackStateAutoFullscreen_triggersWhenReadyStartsPlayingInline() {
-        assertTrue(
-            shouldToggleAutoFullscreenForPlaybackEvent(
-                autoEnterFullscreenEnabled = true,
-                autoExitFullscreenEnabled = true,
-                allowPlaybackStateAutoFullscreen = true,
-                playbackState = Player.STATE_READY,
-                playWhenReady = true,
-                hasAutoEnteredFullscreen = false,
-                isFullscreen = false
-            )
-        )
+    fun autoFullscreenRequiresANewPlaybackEventAndOnlyEntersOnce() {
+        fun enter(changed: Boolean = true, state: Int = Player.STATE_READY, play: Boolean = true,
+                  enabled: Boolean = true, fullscreen: Boolean = false, entered: Boolean = false) =
+            shouldEnterFullscreenOnPlaybackEvent(changed, state, play, enabled, fullscreen, entered)
+        assertTrue(enter())
+        assertFalse(enter(changed = false))
+        assertFalse(enter(state = Player.STATE_BUFFERING))
+        assertFalse(enter(play = false))
+        assertFalse(enter(enabled = false))
+        assertFalse(enter(fullscreen = true))
+        assertFalse(enter(entered = true))
     }
 
     @Test
@@ -1308,69 +1237,6 @@ class VideoPlayerSectionPolicyTest {
                 isFullscreen = true,
                 playbackState = Player.STATE_ENDED,
                 willContinueToNextItem = true,
-            )
-        )
-    }
-
-    @Test
-    fun willContinueAfterCurrentItem_detectsMultiPartAndSeason() {
-        assertTrue(
-            resolveWillContinuePlaybackAfterCurrentItem(
-                pageCount = 3,
-                currentPageIndex = 0,
-                hasUgcSeasonNext = false,
-                hasPlaylistNext = false,
-                completionAdvancesToNext = true,
-            )
-        )
-        assertFalse(
-            resolveWillContinuePlaybackAfterCurrentItem(
-                pageCount = 3,
-                currentPageIndex = 2,
-                hasUgcSeasonNext = false,
-                hasPlaylistNext = false,
-                completionAdvancesToNext = true,
-            )
-        )
-        assertTrue(
-            resolveWillContinuePlaybackAfterCurrentItem(
-                pageCount = 1,
-                currentPageIndex = 0,
-                hasUgcSeasonNext = true,
-                hasPlaylistNext = false,
-                completionAdvancesToNext = true,
-            )
-        )
-    }
-
-    @Test
-    fun playbackStateAutoFullscreen_triggersWhenPlayWhenReadyTurnsTrueAfterReady() {
-        assertTrue(
-            shouldToggleAutoFullscreenForPlaybackEvent(
-                autoEnterFullscreenEnabled = true,
-                autoExitFullscreenEnabled = true,
-                allowPlaybackStateAutoFullscreen = true,
-                playbackState = Player.STATE_READY,
-                playWhenReady = true,
-                hasAutoEnteredFullscreen = false,
-                isFullscreen = false,
-                previousPlayWhenReady = false
-            )
-        )
-    }
-
-    @Test
-    fun playbackStateAutoFullscreen_ignoresRepeatedPlayWhenReadyTrueEventsAfterEntering() {
-        assertFalse(
-            shouldToggleAutoFullscreenForPlaybackEvent(
-                autoEnterFullscreenEnabled = true,
-                autoExitFullscreenEnabled = true,
-                allowPlaybackStateAutoFullscreen = true,
-                playbackState = Player.STATE_READY,
-                playWhenReady = true,
-                hasAutoEnteredFullscreen = true,
-                isFullscreen = false,
-                previousPlayWhenReady = false
             )
         )
     }
@@ -2173,6 +2039,38 @@ class VideoPlayerSectionPolicyTest {
                 isPortraitFullscreen = false,
                 shouldBindInlinePlayerView = true,
                 hasPlayerView = false,
+            )
+        )
+    }
+
+    @Test
+    fun `landscape tablet fullscreen takes the placed viewport while phone and multiwindow use native layout`() {
+        val tablet = AppDisplayContext(
+            currentWindowWidthDp = 1164,
+            currentWindowHeightDp = 777,
+            maximumWindowWidthDp = 1163,
+            maximumWindowHeightDp = 776,
+            smallestScreenWidthDp = 776,
+        )
+        val phone = AppDisplayContext(
+            currentWindowWidthDp = 850,
+            currentWindowHeightDp = 400,
+            smallestScreenWidthDp = 400,
+        )
+
+        assertTrue(shouldUsePlacedLandscapeFullscreenViewport(tablet, isLandscape = true))
+        assertFalse(shouldUsePlacedLandscapeFullscreenViewport(tablet, isLandscape = false))
+        assertFalse(shouldUsePlacedLandscapeFullscreenViewport(phone, isLandscape = true))
+        assertFalse(
+            shouldUsePlacedLandscapeFullscreenViewport(
+                tablet.copy(isInMultiWindowMode = true),
+                isLandscape = true,
+            )
+        )
+        assertFalse(
+            shouldUsePlacedLandscapeFullscreenViewport(
+                tablet.copy(foldableDisplayRole = AppFoldableDisplayRole.Cover),
+                isLandscape = true,
             )
         )
     }

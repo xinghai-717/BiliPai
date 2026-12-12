@@ -101,7 +101,7 @@ internal fun Modifier.continuousPlayerViewportHeight(
     fullscreenHeight: Dp,
     enabled: Boolean,
     preferLayoutWidthInline: Boolean = false,
-    inlineVideoAspectRatio: Float = PHONE_DETAIL_VIDEO_ASPECT_RATIO,
+    inlineVideoAspectRatioProvider: () -> Float = { PHONE_DETAIL_VIDEO_ASPECT_RATIO },
     inlineTopInset: Dp = 0.dp,
     removedInlineTopInsetProvider: () -> Dp = { 0.dp },
 ): Modifier {
@@ -115,7 +115,7 @@ internal fun Modifier.continuousPlayerViewportHeight(
             preferLayoutWidthInline = preferLayoutWidthInline,
             callerInlineHeightPx = callerInlinePx,
             inlineTopInsetPx = insetPx,
-            videoAspectRatio = inlineVideoAspectRatio,
+            videoAspectRatio = inlineVideoAspectRatioProvider(),
         )
         val fraction = progressProvider().coerceIn(0f, 1f)
         val fullscreenPx = fullscreenHeight.toPx()
@@ -349,6 +349,7 @@ internal fun PortraitInlineVideoPlayerHost(
                 moreMenuSource = moreMenuSource,
                     resolveNextWatch = playbackActions.resolveNextWatch,
                     playNextWatch = playbackActions.playNextWatch,
+                    playbackEnds = playbackActions.playbackEnds,
                     onSavePostcardToNote = playbackActions.openVideoNoteWithPostcard,
                 onToggleFullscreen = onToggleFullscreen,
                 onQualityChange = { qid -> playbackActions.changeQuality(qid) },

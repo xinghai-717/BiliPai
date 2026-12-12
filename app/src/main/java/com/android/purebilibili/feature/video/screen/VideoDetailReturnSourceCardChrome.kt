@@ -1,5 +1,8 @@
 package com.android.purebilibili.feature.video.screen
 
+import com.android.purebilibili.core.ui.transition.MiuixVideoCardTransitionState
+import com.android.purebilibili.core.ui.transition.VideoCardTransitionBackgroundState
+import com.android.purebilibili.feature.video.viewmodel.VideoPlaybackUiState
 import com.android.purebilibili.core.ui.AppContentColors
 
 import androidx.compose.foundation.background
@@ -92,6 +95,10 @@ import com.android.purebilibili.core.theme.withDensityScale
 import com.android.purebilibili.data.model.response.ViewInfo
 import com.android.purebilibili.feature.home.resolveHomeCardInfoSurfaceAppearance
 import com.android.purebilibili.feature.home.components.cards.VideoCardCoverMetadataLayout
+import com.android.purebilibili.feature.home.components.cards.PersonalVideoCardCoverMetadata
+import com.android.purebilibili.feature.home.components.cards.VideoCardCoverDurationText
+import com.android.purebilibili.feature.home.components.cards.VideoCardCoverStatLabel
+import com.android.purebilibili.feature.home.components.cards.VideoCardCoverStatsRow
 import com.android.purebilibili.feature.home.components.cards.resolveVideoCardCoverOverlayBottomLayout
 import com.android.purebilibili.feature.home.components.cards.HorizontalVideoStatRow
 import com.android.purebilibili.feature.home.components.cards.resolveVideoCardCoverOverlayTextShadow
@@ -838,7 +845,19 @@ private fun BoxScope.LandingCoverChrome(
         }
     }
 
-    if (presentation.showStatsOnCover) {
+    if (presentation.usePersonalCoverMetadata) {
+        PersonalVideoCardCoverMetadata(
+            playText = model.viewText.takeIf { presentation.showStatsOnCover }.orEmpty(),
+            danmakuText = model.danmakuText.takeIf { presentation.showStatsOnCover }.orEmpty(),
+            textStyle = feedContentTypography().coverBadge.merge(overlayStyle),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(AppSpacingTokens.ExtraSmall),
+        ) {
+            VideoCardCoverDurationText(text = model.durationText)
+        }
+    } else if (presentation.showStatsOnCover) {
         VideoCardCoverMetadataLayout(
             durationAtEnd = presentation.showDurationOnCover,
             modifier = Modifier
@@ -850,17 +869,10 @@ private fun BoxScope.LandingCoverChrome(
                     bottom = coverOverlayBottomLayout.compactStatsBottomPaddingDp.dp,
                 ),
             stats = {
-                Row(
-                    modifier = Modifier,
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(
-                        AppSpacingTokens.ExtraSmall + AppSpacingTokens.Micro,
-                    ),
-                ) {
+                VideoCardCoverStatsRow {
                     LandingCoverStat(
                         icon = Icons.Outlined.PlayCircle,
                         text = model.viewText,
-                        modifier = Modifier.weight(1f, fill = false),
                         useGlass = presentation.useGlassStats,
                         textStyle = overlayStyle,
                     )
@@ -868,7 +880,6 @@ private fun BoxScope.LandingCoverChrome(
                         LandingCoverStat(
                             icon = Icons.Outlined.Subtitles,
                             text = model.danmakuText,
-                            modifier = Modifier.weight(1f, fill = false),
                             useGlass = presentation.useGlassStats,
                             textStyle = overlayStyle,
                         )
@@ -877,7 +888,6 @@ private fun BoxScope.LandingCoverChrome(
                         LandingCoverStat(
                             icon = videoOnlineCountIcon(),
                             text = presentation.onlineCountText,
-                            modifier = Modifier.weight(1f, fill = false),
                             useGlass = presentation.useGlassStats,
                             textStyle = overlayStyle,
                         )
@@ -897,10 +907,11 @@ private fun BoxScope.LandingCoverChrome(
                     AppText(
                         text = model.durationText,
                         color = MediaContrastPalette.Foreground,
-                        style = MaterialTheme.typography.labelSmall.merge(overlayStyle),
+                        fontSize = MaterialTheme.typography.labelSmall.fontSize,
+                        style = overlayStyle,
                         fontWeight = FontWeight.Medium,
-                        modifier = Modifier,
                         maxLines = 1,
+                        softWrap = false,
                     )
                 }
             },
@@ -928,7 +939,6 @@ private fun LandingCoverStat(
     text: String,
     useGlass: Boolean,
     textStyle: TextStyle,
-    modifier: Modifier = Modifier,
 ) {
     if (text.isBlank()) return
     val pillShape = AppShapes.container(ContainerLevel.Pill)
@@ -949,26 +959,11 @@ private fun LandingCoverStat(
         Modifier
     }
     Row(
-        modifier = modifier.then(pillDecoration),
+        modifier = pillDecoration,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(AppSpacingTokens.Micro),
     ) {
-        AppIcon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MediaContrastPalette.Foreground.copy(alpha = 0.92f),
-            modifier = Modifier.size(AppSpacingTokens.Small + AppSpacingTokens.Micro),
-        )
-        AppText(
-            text = text,
-            modifier = Modifier.weight(1f, fill = false),
-            color = MediaContrastPalette.Foreground.copy(alpha = 0.94f),
-            style = MaterialTheme.typography.labelSmall.merge(textStyle),
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
-        )
+        VideoCardCoverStatLabel(icon, text, textStyle, alpha = 0.94f)
     }
 }
 
@@ -1050,12 +1045,11 @@ private fun LandingInfoTexts(
         LandingOwnerMetadata(model, Modifier.fillMaxWidth())
     }
     if (model.infoPresentation.showStatsInInfo) {
-        if (model.infoPresentation.singleLineMetadata) {
+        if (model.infoPresentation.singleLineMetadata || model.coverPresentation.usePersonalCoverMetadata) {
             HorizontalVideoStatRow(
                 playText = model.viewText,
                 danmakuText = model.danmakuText,
                 modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
             )
         } else {
             VideoStatRow(
@@ -1174,5 +1168,127 @@ private fun LandingOwnerMetadata(
                 modifier = Modifier.weight(1f, fill = false),
             )
         }
+    }
+}
+
+@Composable
+internal fun VideoDetailPhoneReturnCoverChrome(
+    miuixVisualAssetsActive: Boolean,
+    miuixLandingState: MiuixVideoCardTransitionState,
+    videoCardDepthBackgroundState: VideoCardTransitionBackgroundState,
+    phoneReturnGeometry: VideoDetailPhoneReturnGeometry,
+    modifier: Modifier,
+) {
+    if (
+        miuixVisualAssetsActive &&
+        shouldDrawFlyingReconstructedSourceChrome(
+            phase = videoCardDepthBackgroundState.phaseProvider(),
+            isReturnGestureInProgress =
+                videoCardDepthBackgroundState
+                    .isReturnGestureInProgressProvider(),
+            isGestureRestoreInProgress =
+                videoCardDepthBackgroundState
+                    .isGestureRestoreInProgressProvider(),
+        )
+    ) {
+        VideoDetailReturnCoverChrome(
+            sourceChromeSnapshot = miuixLandingState.sourceChromeSnapshot,
+            sourceScale = phoneReturnGeometry.landingLayoutForMedia?.sourceScale ?: 1f,
+            inverseScaleXProvider = {
+                phoneReturnGeometry.returnMediaInverseScaleProvider().scaleX
+            },
+            inverseScaleYProvider = {
+                phoneReturnGeometry.returnMediaInverseScaleProvider().scaleY
+            },
+            modifier = modifier
+                .videoDetailReturnMediaLayout(
+                    landingLayout = phoneReturnGeometry.landingLayoutForMedia,
+                    // A complete capsule snapshot has its own stable aspect
+                    // ratio; never interpolate it from the player rectangle.
+                    handoffProgressProvider = {
+                        if (miuixLandingState.sourceChromeSnapshot?.isNowPlayingBar == true) {
+                            1f
+                        } else phoneReturnGeometry.returnMediaHandoffProgressProvider()
+                    },
+                    inverseScaleXProvider = {
+                        phoneReturnGeometry.returnMediaInverseScaleProvider().scaleX
+                    },
+                    inverseScaleYProvider = {
+                        if (miuixLandingState.sourceChromeSnapshot?.isNowPlayingBar == true) {
+                            phoneReturnGeometry.returnMediaInverseScaleProvider().scaleX
+                        } else phoneReturnGeometry.returnMediaInverseScaleProvider().scaleY
+                    },
+                    nativeSnapshotBoundsProvider =
+                        phoneReturnGeometry.nativeSnapshotTargetBoundsProvider,
+                )
+                .zIndex(1.5f)
+                .graphicsLayer {
+                    val liveHandoff = if (miuixLandingState.sourceChromeSnapshot?.isNowPlayingBar == true) {
+                        com.android.purebilibili.core.ui.transition
+                            .resolveNowPlayingBarLiveHandoff(miuixLandingState.progressProvider())
+                    } else 0f
+                    alpha = phoneReturnGeometry.flyingSourceChromeAlphaProvider() * (1f - liveHandoff)
+                },
+        )
+    }
+}
+
+@Composable
+internal fun BoxScope.VideoDetailPhoneReturnSourceCardChrome(
+    uiState: VideoPlaybackUiState,
+    miuixVisualAssetsActive: Boolean,
+    suppressPhoneDetailBodyForDirectPortrait: Boolean,
+    videoCardDepthBackgroundState: VideoCardTransitionBackgroundState,
+    returnMediaGeometry: VideoDetailReturnMediaGeometry,
+    isCommittedCardReturn: Boolean,
+    modifier: Modifier,
+) {
+    // Keep the flying source facade mounted through opening and return.
+    // Its draw-phase alpha hands pixels back to the list at the endpoint.
+    val miuixCardTransitionState = LocalMiuixVideoCardTransitionState.current
+    val sourceCardInfo = (uiState as? VideoPlaybackUiState.Success)?.info
+    if (
+        // Nested detail entries share the host CompositionLocals. Only the
+        // outgoing child owns this session; the retained parent must not draw
+        // the child's frozen cover/chrome over its related-video list.
+        miuixVisualAssetsActive &&
+        miuixCardTransitionState.enabled &&
+        !suppressPhoneDetailBodyForDirectPortrait &&
+        shouldDrawFlyingReconstructedSourceChrome(
+            phase = videoCardDepthBackgroundState.phaseProvider(),
+            isReturnGestureInProgress =
+                videoCardDepthBackgroundState
+                    .isReturnGestureInProgressProvider(),
+            isGestureRestoreInProgress =
+                videoCardDepthBackgroundState
+                    .isGestureRestoreInProgressProvider(),
+        ) &&
+        (sourceCardInfo != null ||
+            miuixCardTransitionState.sourceChromeSnapshot != null)
+    ) {
+        VideoDetailReturnSourceCardChrome(
+            info = sourceCardInfo,
+            horizontalMediaHandoffEnabled = true,
+            mediaFrameProvider = { returnMediaGeometry.frameProvider() },
+            sourceChromeSnapshot = miuixCardTransitionState.sourceChromeSnapshot,
+            detailContentLoading = uiState is VideoPlaybackUiState.Loading,
+            sourceLayout = miuixCardTransitionState.sourceLayout,
+            sourceBounds = miuixCardTransitionState.sourceBoundsProvider(),
+            sourceCoverBounds =
+                miuixCardTransitionState.sourceCoverBoundsProvider(),
+            sourceInfoBounds =
+                miuixCardTransitionState.sourceInfoBoundsProvider(),
+            morphDepthProgressProvider =
+                miuixCardTransitionState.progressProvider,
+            phaseProvider = videoCardDepthBackgroundState.phaseProvider,
+            isReturnGestureInProgressProvider = {
+                videoCardDepthBackgroundState
+                    .isReturnGestureInProgressProvider() ||
+                    videoCardDepthBackgroundState
+                        .isGestureRestoreInProgressProvider()
+            },
+            isCommittedCardReturn = isCommittedCardReturn,
+            modifier = modifier,
+        )
     }
 }

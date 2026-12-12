@@ -73,7 +73,6 @@ import com.android.purebilibili.feature.plugin.TodayWatchPlugin
 import com.android.purebilibili.feature.settings.share.SettingsShareService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -97,17 +96,14 @@ class PureApplication : Application(), SingletonImageLoader.Factory, ComponentCa
             private set
 
         private val STARTUP_PREWARM_PREFS_NAMES = arrayOf(
-            "theme_cache",
             "enhanced_diagnostic_log",
-            "app_icon_cache",
-            "splash_wallpaper",
             "user_agreement",
-            "data_saver",
             "player_settings_cache",
-            "auto_play_cache",
-            "privacy_mode",
-            "mini_player",
-            "feed_api",
+            "app_prefs",
+            "theme_cache",
+            "network_proxy_prefs",
+            "app_doh_prefs",
+            "github_mirror_prefs",
         )
     }
 
@@ -354,8 +350,9 @@ class PureApplication : Application(), SingletonImageLoader.Factory, ComponentCa
             return
         }
 
-        // 尽早在 IO 线程触发冷启必读 SP 文件的异步加载，让后续主线程读取命中内存缓存。
+        // 尽早在 IO 线程触发冷启及高频首帧必读 SP 文件的异步加载，让后续主线程读取命中内存缓存。
         AppScope.ioScope.launch {
+            SettingsManager.prewarmSyncCachePrefs(this@PureApplication)
             for (prefsName in STARTUP_PREWARM_PREFS_NAMES) {
                 getSharedPreferences(prefsName, Context.MODE_PRIVATE)
             }
@@ -518,36 +515,21 @@ class PureApplication : Application(), SingletonImageLoader.Factory, ComponentCa
         // 冷启动路径不阻塞主线程，迁移改为后台执行。
         // 首次运行的内置默认 profile 在同一协程内先于该迁移应用（串行），
         // 保证最终生效的是内置 profile 的取值,与旧的同步路径语义一致。
-        if (PureApplicationRuntimeConfig.shouldBlockStartupForHomeVisualDefaultsMigration()) {
-            runBlocking(Dispatchers.IO) {
-                SettingsShareService(this@PureApplication)
-                    .applyBundledDefaultIfNeeded()
-                SettingsManager.ensureHomeVisualDefaults(this@PureApplication)
-            }
-        } else {
-            AppScope.ioScope.launch {
-                SettingsShareService(this@PureApplication)
-                    .applyBundledDefaultIfNeeded()
-                SettingsManager.ensureHomeVisualDefaults(this@PureApplication)
-            }
+        AppScope.ioScope.launch {
+            SettingsShareService(this@PureApplication)
+                .applyBundledDefaultIfNeeded()
+            SettingsManager.ensureHomeVisualDefaults(this@PureApplication)
         }
         startupOrchestrator.runImmediate(::runStartupTask)
         startupOrchestrator.scheduleDeferred(::runStartupTask)
     }
 
     /**
-     * debug 包启用 StrictMode。
+     * debug 包启用 StrictMode，用于在开发期暴露主线程磁盘 I/O 与网络违规。
      *
-     * 此前全仓 **0 处 StrictMode 引用**，意味着主线程磁盘 I/O 在开发期永远不会自动
-     * 暴露，只能靠人肉 review 抓。这是「性能优化在盲打」的第三条证据——另两条是
-     * Baseline Profile 从未产出产物、Compose 指标被注释掉。
-     *
-     * 刻意用 [StrictMode.ThreadPolicy.Builder.penaltyLog] 而不是 `penaltyDeath()`：
-     * 现存违规的数量还未知（`SettingsManager` 的 `*Sync` 家族在 core/store 之外就有
-     * 76 个调用点），直接 death 会让 debug 包起不来，结果必然是有人把整段删掉。
-     * 等这批清干净后，再单独把 `detectDiskReads` 升级为 death 并配棘轮。
-     *
-     * 只在 debug 生效：release/smooth 包不受任何影响，这段在 R8 下会被整体裁掉。
+     * 使用 [StrictMode.ThreadPolicy.Builder.penaltyLog] 而非 `penaltyDeath()`：
+     * 主线程路径上仍存在部分同步偏好与直接 `SharedPreferences` 读取，待彻底迁移完成后再考虑升级为严格门禁。
+     * 只在 debug 生效：release/smooth 包不受任何影响。
      */
     private fun installStrictModeForDebugBuilds() {
         if (!BuildConfig.DEBUG) return
@@ -875,12 +857,14 @@ class PureApplication : Application(), SingletonImageLoader.Factory, ComponentCa
         }
 
         // 释放 OkHttp 空闲连接与 socket 缓冲；没有活跃的后台音频播放时才做。
-        // 清空连接池会让回前台的所有请求重新走 DNS/TCP/TLS，因此只跟随真实后台压力。
+        // 在主线程读取播放器播放态，Socket 关闭与连接池清理派发到 IO 线程执行。
         if (plan.releaseIdleNetworkConnections) {
             val miniPlayer = com.android.purebilibili.feature.video.player.MiniPlayerManager.getInstanceOrNull()
             val isAudioPlaying = miniPlayer?.let { it.isActive && it.player?.isPlaying == true } ?: false
             if (!isAudioPlaying) {
-                NetworkModule.evictIdleConnections()
+                AppScope.ioScope.launch {
+                    NetworkModule.evictIdleConnections()
+                }
             }
         }
     }
@@ -946,7 +930,13 @@ class PureApplication : Application(), SingletonImageLoader.Factory, ComponentCa
                     requestIdlePlaybackRelease = plan.requestIdlePlaybackRelease
                 )
         }
-        NetworkModule.evictIdleConnections()
+        val miniPlayer = com.android.purebilibili.feature.video.player.MiniPlayerManager.getInstanceOrNull()
+        val isAudioPlaying = miniPlayer?.let { it.isActive && it.player?.isPlaying == true } ?: false
+        if (!isAudioPlaying) {
+            AppScope.ioScope.launch {
+                NetworkModule.evictIdleConnections()
+            }
+        }
         Logger.d(PureApplicationRuntimeConfig.TAG, "🚨 onLowMemory, cleared all caches")
     }
 
@@ -1074,6 +1064,7 @@ class PureApplication : Application(), SingletonImageLoader.Factory, ComponentCa
                     Logger.d(PureApplicationRuntimeConfig.TAG, " Detected reinstall: target icon '$currentIcon' is disabled, resetting to '$DEFAULT_APP_ICON_KEY'")
 
                     SettingsManager.setAppIcon(this@PureApplication, DEFAULT_APP_ICON_KEY)
+                    SettingsManager.setAppIconDark(this@PureApplication, DEFAULT_APP_ICON_KEY)
 
                     com.android.purebilibili.core.store.syncAppLauncherIcon(
                         this@PureApplication,

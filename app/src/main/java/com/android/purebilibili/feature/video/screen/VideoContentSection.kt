@@ -224,6 +224,8 @@ internal fun resolveVideoContentTabBarStartPaddingDp(
     containerHorizontalPaddingDp: Int,
 ): Int = if (reusesLiquidGlassDock) 16 else containerHorizontalPaddingDp
 
+internal val phoneVideoDetailTabBarMinHeight = AppChromeSizeTokens.MinimumTouchTarget
+
 internal fun resolveVideoContentTabBarLiquidChromeSpec(
     androidNativeLiquidGlassEnabled: Boolean,
     hasBackdrop: Boolean,
@@ -565,6 +567,7 @@ internal class VideoContentPresentationState(
     val isPlayerCollapsed: Boolean,
     val onlineCount: String,
     val showOnlineCount: Boolean,
+    val showVideoDetailCommentCount: Boolean,
     val ownerFollowerCount: Int?,
     val ownerVideoCount: Int?,
     val showUpBadge: Boolean,
@@ -758,9 +761,16 @@ internal fun VideoContentSection(
     val immersiveVideoContentChromeEnabled = progressiveCommentHeaderEnabled ||
         solidProgressiveCommentHeaderEnabled
     val showFloatingCommentHeader = liquidGlassEnabled || immersiveVideoContentChromeEnabled
-    val showVideoDetailCommentCount by remember(context) {
-        SettingsManager.getShowVideoDetailCommentCount(context)
-    }.collectAsStateWithLifecycle(initialValue = true)
+    val showVideoDetailCommentCount = presentationState.showVideoDetailCommentCount
+    val introTabLabel = stringResource(R.string.w10v_intro)
+    val commentTabLabel = stringResource(R.string.w10v_comments)
+    val commentCountPattern = stringResource(R.string.w10v_comments_count_fmt, "8888")
+    val tabMeasurementLabels = remember(
+        showVideoDetailCommentCount, introTabLabel, commentTabLabel, commentCountPattern,
+    ) {
+        // Reserve the common plain/abbreviated count width before the live count is published.
+        listOf(introTabLabel, if (showVideoDetailCommentCount) commentCountPattern else commentTabLabel)
+    }
     val tabs = remember(replyCount, showVideoDetailCommentCount, context) {
         listOf(
             context.getString(R.string.w10v_intro),
@@ -1229,15 +1239,11 @@ internal fun VideoContentSection(
                 ) {
                     VideoContentTabBar(
                     tabs = tabs,
+                    minRowHeight = phoneVideoDetailTabBarMinHeight,
                     // 玻璃外壳对齐 UP 头像：MD3 为 16dp，Miuix 为 12dp；原生保留默认布局。
                     liquidGlassAlignShellStart = true,
                     liquidGlassTabsOffsetX = if (LocalAppUiStyle.current == AppUiStyle.MIUIX) (-4).dp else 0.dp,
-                    measurementLabels = listOf(
-                        stringResource(R.string.w10v_intro),
-                        if (showVideoDetailCommentCount) {
-                            stringResource(R.string.w10v_comments_count_fmt, com.android.purebilibili.core.util.LocalizedFormatUtils.formatStat(lfmtContext, info.stat.reply.coerceAtLeast(0).toLong()))
-                        } else stringResource(R.string.w10v_comments),
-                    ),
+                    measurementLabels = tabMeasurementLabels,
                     replyCount = replyCount,
                     selectedTabIndex = pagerState.currentPage,
                     onTabSelected = onTabSelected,
@@ -1553,6 +1559,13 @@ private fun VideoIntroTab(
         chunkRelatedVideosForHomeStyleGrid(visibleRelatedVideos)
     }
     val relatedVideoCardLayout = rememberRelatedVideoCardLayout()
+    val showRelatedCards = relatedContentReady && relatedRows.isNotEmpty()
+    val relatedCardReveal = androidx.compose.runtime.key(info.bvid) {
+        rememberVideoDetailLateContentReveal(
+            animateOnMount = false,
+            contentVisible = showRelatedCards,
+        )
+    }
     RelatedVideoList(
         cardLayout = relatedVideoCardLayout,
         state = listState,
@@ -1668,22 +1681,28 @@ private fun VideoIntroTab(
                         LocalVideoCardSharedElementSourceRoute.current, info.bvid,
                     )
             ) {
-                RelatedVideoGridRow(
-                    videos = row,
+                com.android.purebilibili.feature.video.ui.components.RelatedVideoRowHandoff(
                     cardLayout = relatedVideoCardLayout,
                     cardPresentation = cardPresentation,
-                    followingMids = followingMids,
-                    showUpBadge = showUpBadge,
-                    onVideoClick = { video ->
-                        val navOptions = buildVideoNavigationOptions(
-                            targetCid = video.cid,
-                            coverUrl = video.pic,
-                            fromRecommendation = true,
-                        )
-                        onRelatedVideoClick(video.bvid, navOptions)
-                    },
-                    onUpClick = onUpClick,
-                )
+                    reveal = relatedCardReveal,
+                ) {
+                    RelatedVideoGridRow(
+                        videos = row,
+                        cardLayout = relatedVideoCardLayout,
+                        cardPresentation = cardPresentation,
+                        followingMids = followingMids,
+                        showUpBadge = showUpBadge,
+                        onVideoClick = { video ->
+                            val navOptions = buildVideoNavigationOptions(
+                                targetCid = video.cid,
+                                coverUrl = video.pic,
+                                fromRecommendation = true,
+                            )
+                            onRelatedVideoClick(video.bvid, navOptions)
+                        },
+                        onUpClick = onUpClick,
+                    )
+                }
             }
         }
     }
@@ -2475,6 +2494,7 @@ internal fun VideoContentTabBar(
     liquidGlassTabsOffsetX: Dp = 0.dp,
     liquidGlassAlignShellStart: Boolean = false,
     liquidGlassAdaptIndicatorToLabel: Boolean = false,
+    minRowHeight: Dp = 0.dp,
 ) {
     val liquidGlassEnabledForTabBar = LocalAppThemeConfig.current.liquidGlassEnabled
     val configuration = LocalConfiguration.current
@@ -2503,6 +2523,7 @@ internal fun VideoContentTabBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = minRowHeight)
                 .then(
                     if (liquidChromeSpec.useTransparentTabRowBackground &&
                         (!isPlayerCollapsed || liquidGlassEnabledForTabBar)
@@ -2530,7 +2551,13 @@ internal fun VideoContentTabBar(
         ) {
             val tabOptions = remember(tabs, measurementLabels) {
                 tabs.mapIndexed { index, label ->
-                    AppSegmentOption(index, label, measurementLabel = measurementLabels?.getOrNull(index))
+                    val measurementLabel = measurementLabels?.getOrNull(index)
+                    AppSegmentOption(
+                        value = index,
+                        label = label,
+                        measurementLabel = measurementLabel,
+                        fixedMeasurementLabelWidth = measurementLabel != null,
+                    )
                 }
             }
             AppThemeAdaptiveTabRow(
@@ -2540,6 +2567,7 @@ internal fun VideoContentTabBar(
                 // Counts have a metadata reservation before comment loading starts. Data arrival
                 // updates text only, rather than starting a second width spring during entry.
                 liquidGlassAnimateLabelWidthChanges = false,
+                liquidGlassIndicatorMeasurementLabels = measurementLabels,
                 // Callers opt into content-sized glass indicators; native geometry is unchanged.
                 liquidGlassLabelHorizontalPadding = 10.dp,
                 liquidGlassAdaptIndicatorToLabel = liquidGlassAdaptIndicatorToLabel,

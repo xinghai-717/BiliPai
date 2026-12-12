@@ -14,6 +14,7 @@ fi
 DETECTOR_TESTS=(
   'com.android.purebilibili.lint.StyleDetectorTest'
   'com.android.purebilibili.lint.PerformanceDetectorTest'
+  'com.android.purebilibili.lint.OversizedComposableDetectorTest'
   'com.android.purebilibili.lint.ModelStabilityDetectorTest'
 )
 APP_CORRECTNESS_TESTS=(
@@ -48,7 +49,7 @@ add_filters() {
 }
 
 case "$MODE" in
-  all)
+all)
     GRADLE_TASKS+=(:ci-lint:test)
     add_filters "${DETECTOR_TESTS[@]}"
     GRADLE_TASKS+=(:app:testDebugUnitTest)
@@ -71,6 +72,7 @@ case "$MODE" in
     GRADLE_TASKS+=(:ci-lint:test)
     add_filters \
       'com.android.purebilibili.lint.PerformanceDetectorTest' \
+      'com.android.purebilibili.lint.OversizedComposableDetectorTest' \
       'com.android.purebilibili.lint.ModelStabilityDetectorTest'
     GRADLE_TASKS+=(:app:testDebugUnitTest)
     add_filters "${APP_PERFORMANCE_TESTS[@]}"

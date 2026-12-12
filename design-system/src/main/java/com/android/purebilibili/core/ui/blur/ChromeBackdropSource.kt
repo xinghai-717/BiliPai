@@ -25,6 +25,15 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 
 private val EmptyBackdropLayerSize = IntSize(1, 1)
 
+/**
+ * 跨模块实时低模糊预算守卫通道：由 `:app` 根部跟随 `LocalRuntimeVisualGuard` 注入，
+ * 供 `:design-system` 共享模糊/玻璃组件在高掉帧或温控降级时统一降档。
+ * 使用 State 容器避免降级/恢复切换触发整树重组。
+ */
+val LocalAppLowBlurBudgetForced = androidx.compose.runtime.staticCompositionLocalOf<State<Boolean>> {
+    mutableStateOf(false)
+}
+
 /** A source and its recording modifier; attach [modifier] to exactly one content container. */
 @Stable
 class ChromeBackdropSource internal constructor(
@@ -32,10 +41,10 @@ class ChromeBackdropSource internal constructor(
     private val recordingModifier: Modifier,
     private val pausedModifier: Modifier,
     private val recordingEnabled: State<Boolean>,
-    private val recorded: State<Boolean>,
+    private val recorded: State<State<Boolean>>,
 ) {
     val modifier: Modifier get() = if (recordingEnabled.value) recordingModifier else pausedModifier
-    val isReady: Boolean get() = recordingEnabled.value && recorded.value
+    val isReady: Boolean get() = recordingEnabled.value && recorded.value.value
 }
 
 /**
@@ -55,6 +64,7 @@ class ChromeBackdropSource internal constructor(
  * [rasterizeContent] 仅供已有视口边界的导航宿主在玻璃转场时显式启用：
  * 屏幕与背景消费者复用合成纹理，子层失效仍更新画面，不冻结视频或动画。
  * 离屏纹理按源尺寸裁切，不能用于需要越界绘制的图标或隐藏光学采样。
+ * [drawScreenContentDirectly] 让包含 AndroidView 的源直接绘制屏幕，背景采样单独录制。
  */
 @Composable
 fun rememberChromeBackdropSource(
@@ -64,12 +74,13 @@ fun rememberChromeBackdropSource(
     recordingEnabled: Boolean = LocalChromeBackdropRecordingAllowed.current,
     rasterizeContent: Boolean = false,
     backdropBackground: Color = Color.Unspecified,
+    drawScreenContentDirectly: Boolean = false,
 ): ChromeBackdropSource {
     val effectiveRecordingEnabled = recordingEnabled &&
         (!drawContentToScreen || !LocalFoldableChromeBackdropPaused.current)
-    val contentLayer = rememberGraphicsLayer()
+    val contentLayer = if (drawScreenContentDirectly && drawContentToScreen) null else rememberGraphicsLayer()
     SideEffect {
-        contentLayer.compositingStrategy = if (rasterizeContent && effectiveRecordingEnabled) {
+        contentLayer?.compositingStrategy = if (rasterizeContent && effectiveRecordingEnabled) {
             CompositingStrategy.Offscreen
         } else {
             CompositingStrategy.Auto
@@ -82,19 +93,28 @@ fun rememberChromeBackdropSource(
     val recordingEnabledState = rememberUpdatedState(effectiveRecordingEnabled)
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
-    val recorded = remember(contentLayer) { mutableStateOf(false) }
     val firstRecording = remember(contentLayer, effectiveRecordingEnabled) { CompletableDeferred<Unit>() }
+    // A retained source must wait for a new frame each time its recording resumes.
+    val recorded = remember(firstRecording) { mutableStateOf(false) }
+    val currentRecording = rememberUpdatedState<State<Boolean>>(recorded)
     LaunchedEffect(firstRecording) {
-        recorded.value = false
-        firstRecording.await()
-        recorded.value = true
+        if (effectiveRecordingEnabled) {
+            firstRecording.await()
+            recorded.value = true
+        }
     }
     val backdropBackgroundState = rememberUpdatedState(backdropBackground)
     val backdrop = rememberLayerBackdrop(onDraw = {
         // 仅采样底色：透明内容源下的玻璃不会把模糊后的半透明文字放大成色块，屏幕画面不受影响。
         val base = backdropBackgroundState.value
         if (base != Color.Unspecified) drawRect(base)
-        drawLayer(contentLayer)
+        if (contentLayer != null) {
+            drawLayer(contentLayer)
+        } else {
+            val background = recordingBackgroundState.value
+            if (background != Color.Unspecified) drawRect(background)
+            drawContent()
+        }
         // Publish once, after the source has actually recorded; never guess using a delay.
         firstRecording.complete(Unit)
     })
@@ -102,7 +122,7 @@ fun rememberChromeBackdropSource(
         if (!effectiveRecordingEnabled) {
             // Retained pages leave composition alive but stop publishing. Keep the stable
             // backdrop identity while releasing its full-viewport render targets.
-            contentLayer.record(density, layoutDirection, EmptyBackdropLayerSize) {}
+            contentLayer?.record(density, layoutDirection, EmptyBackdropLayerSize) {}
             backdrop.graphicsLayer.record(density, layoutDirection, EmptyBackdropLayerSize) {}
         }
     }
@@ -110,11 +130,10 @@ fun rememberChromeBackdropSource(
         ChromeBackdropSource(
             backdrop = ContinuousBackdrop(backdrop),
             recordingEnabled = recordingEnabledState,
-            recorded = recorded,
+            recorded = currentRecording,
             pausedModifier = if (drawContentToScreen) Modifier else Modifier.drawWithContent { },
-            recordingModifier = Modifier
-                .layerBackdrop(backdrop)
-                .drawWithContent {
+            recordingModifier = Modifier.layerBackdrop(backdrop).then(
+                if (contentLayer == null) Modifier else Modifier.drawWithContent {
                     contentLayer.record {
                         // An explicit animated background invalidates this recording even
                         // when the page updates only its own child graphics layers. Keep
@@ -126,7 +145,8 @@ fun rememberChromeBackdropSource(
                         this@drawWithContent.drawContent()
                     }
                     if (drawContentToScreen) drawLayer(contentLayer)
-                }
+                },
+            )
                 // 显式用于首页/导航的采样壳：背景色或外层录制失效时只引用内层指令。
                 // Auto 图层不强制离屏纹理；子内容自行失效仍刷新，不冻结图片或视频。
                 .then(if (isolateContentDrawing) Modifier.graphicsLayer() else Modifier),

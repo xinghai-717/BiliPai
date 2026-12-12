@@ -2,10 +2,12 @@
 
 package com.android.purebilibili.feature.video.ui.section
 
+import android.content.res.Configuration
 import android.view.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -14,9 +16,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.IntSize
 import androidx.media3.common.Player
 import androidx.media3.ui.PlayerView
+import com.android.purebilibili.core.util.LocalAppWindowAdaptiveInfo
 import com.android.purebilibili.core.util.Logger
 import com.android.purebilibili.feature.video.danmaku.DanmakuManager
 import com.android.purebilibili.feature.video.screen.LargeScreenFullscreenMorphDirection
@@ -26,6 +30,7 @@ import com.android.purebilibili.feature.video.ui.components.cancelPlayerViewView
 import com.android.purebilibili.feature.video.ui.components.schedulePlayerViewViewportRefresh
 import com.android.purebilibili.feature.video.viewmodel.VideoPlaybackUiState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 
 // Success 状态可能先于 ExoPlayer.setMediaItem 可见；暂停态切合集时等待输出绑定就绪，
@@ -34,6 +39,18 @@ private const val MEDIA_SWITCH_SURFACE_REBIND_ATTEMPTS = 40
 private const val MEDIA_SWITCH_SURFACE_REBIND_INTERVAL_MS = 50L
 private const val MEDIA_SWITCH_SURFACE_RETRY_ATTEMPTS = 2
 private const val MEDIA_SWITCH_SURFACE_RETRY_INTERVAL_MS = 750L
+
+@Composable
+internal fun rememberLandscapeFullscreenViewport(
+    enabled: Boolean,
+): MutableState<IntSize>? {
+    if (!enabled) return null
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val displayContext = LocalAppWindowAdaptiveInfo.current.displayContext
+    if (!shouldUsePlacedLandscapeFullscreenViewport(displayContext, isLandscape)) return null
+    // A new fullscreen host must publish its own placement before recovery uses its size.
+    return remember { mutableStateOf(IntSize.Zero) }
+}
 
 @Composable
 internal fun VideoPlayerOutputRebindEffects(
@@ -48,6 +65,7 @@ internal fun VideoPlayerOutputRebindEffects(
     isFullscreen: Boolean,
     isInPipMode: Boolean,
     isPortraitFullscreen: Boolean,
+    landscapeFullscreenViewport: State<IntSize>?,
 ) {
     val playerViewRef by playerViewState
     val anime4kInputSurface by anime4kInputSurfaceState
@@ -113,9 +131,10 @@ internal fun VideoPlayerOutputRebindEffects(
         }
     }
 
-    // 窗口内全屏（宽屏非分栏横/竖屏）通过 movableContentOf 原地迁移同一 PlayerView：
+    // 内联与全屏宿主通过 movableContentOf 原地迁移同一 PlayerView：
     // 脱离旧宿主会清空 ExoPlayer 输出，重新挂载后 playerView.player 仍为同一引用导致 update 跳过。
-    // 待新宿主完成当前帧布局与挂载后再显式重绑 surface，避免退出/切换全屏后黑屏有声。
+    // 待新宿主完成当前帧布局、挂载与全屏缩放落定后再显式重绑 surface，避免退出/切换全屏后黑屏或停在旧尺寸。
+    val fullscreenMotion = LocalLargeScreenInWindowFullscreenMotion.current
     var wasFullscreenForSurfaceRebind by remember { mutableStateOf(isFullscreen) }
     LaunchedEffect(
         isFullscreen,
@@ -123,6 +142,8 @@ internal fun VideoPlayerOutputRebindEffects(
         isInPipMode,
         playerViewRef,
         shouldBindInlinePlayerView,
+        landscapeFullscreenViewport,
+        fullscreenMotion,
     ) {
         val previousFullscreen = wasFullscreenForSurfaceRebind
         if (previousFullscreen == isFullscreen) return@LaunchedEffect
@@ -145,19 +166,28 @@ internal fun VideoPlayerOutputRebindEffects(
             wasFullscreenForSurfaceRebind = isFullscreen
             return@LaunchedEffect
         }
+        landscapeFullscreenViewport?.let { placement ->
+            snapshotFlow { placement.value }.first { it != IntSize.Zero }
+        }
+        fullscreenMotion?.let { motion ->
+            snapshotFlow { motion.direction }.first { it == LargeScreenFullscreenMorphDirection.None }
+        }
         withFrameNanos { }
         val activeView = playerViewState.value ?: return@LaunchedEffect
+        val expectedViewport = landscapeFullscreenViewport?.value ?: IntSize.Zero
         wasFullscreenForSurfaceRebind = isFullscreen
         if (shouldUseAnime4kPipeline) {
-            videoOutputRouter.rebindDirectSurfaceIfNeeded()
+            videoOutputRouter.rebindDirectSurfaceIfNeeded(expectedViewport)
         } else {
             rebindPlayerSurfaceIfNeeded(
                 playerView = activeView,
                 player = playerState.player,
+                expectedViewport = expectedViewport,
             )
         }
         val player = playerState.player
         if (shouldKickPlaybackAfterSurfaceRecovery(
+                suppressionReason = player.playbackSuppressionReason,
                 playWhenReady = player.playWhenReady,
                 isPlaying = player.isPlaying,
                 playbackState = player.playbackState,
@@ -168,7 +198,7 @@ internal fun VideoPlayerOutputRebindEffects(
         }
         Logger.d("VideoPlayerSection") {
             "🎬 Fullscreen transition surface rebind: $previousFullscreen -> $isFullscreen, " +
-                "surface=${activeView.videoSurfaceView?.javaClass?.simpleName}"
+                "surface=${activeView.videoSurfaceView?.javaClass?.simpleName}, viewport=$expectedViewport"
         }
     }
 
@@ -223,6 +253,7 @@ internal fun VideoPlayerOutputRebindEffects(
         videoOutputRouter.rebindDirectSurfaceIfNeeded()
         if (
             shouldKickPlaybackAfterSurfaceRecovery(
+                suppressionReason = player.playbackSuppressionReason,
                 playWhenReady = player.playWhenReady,
                 isPlaying = player.isPlaying,
                 playbackState = player.playbackState,
@@ -317,6 +348,7 @@ internal fun VideoPlayerForegroundRecoveryEffects(
             videoOutputRouter.rebindDirectSurfaceIfNeeded()
         }
         if (shouldKickPlaybackAfterSurfaceRecovery(
+                suppressionReason = player.playbackSuppressionReason,
                 playWhenReady = player.playWhenReady,
                 isPlaying = player.isPlaying,
                 playbackState = player.playbackState,
@@ -366,6 +398,7 @@ internal fun VideoPlayerForegroundRecoveryEffects(
             }
         }
         if (shouldKickPlaybackAfterSurfaceRecovery(
+                suppressionReason = player.playbackSuppressionReason,
                 playWhenReady = player.playWhenReady,
                 isPlaying = player.isPlaying,
                 playbackState = player.playbackState,
@@ -410,6 +443,7 @@ internal fun VideoPlayerForegroundRecoveryEffects(
             videoOutputRouter.rebindDirectSurfaceIfNeeded()
         }
         if (shouldKickPlaybackAfterSurfaceRecovery(
+                suppressionReason = player.playbackSuppressionReason,
                 playWhenReady = player.playWhenReady,
                 isPlaying = player.isPlaying,
                 playbackState = player.playbackState,
@@ -433,6 +467,7 @@ internal fun VideoPlayerViewportSyncEffect(
     videoWidth: Int,
     videoHeight: Int,
     measuredPlayerViewportSize: State<IntSize>,
+    landscapeFullscreenViewport: State<IntSize>?,
     isTransitionActive: Boolean,
 ) {
     DisposableEffect(playerViewRef) {
@@ -460,6 +495,7 @@ internal fun VideoPlayerViewportSyncEffect(
         videoWidth,
         videoHeight,
         measuredPlayerViewportSize,
+        landscapeFullscreenViewport,
         isTransitionActive,
         isLargeScreenFullscreenMorphActive,
         usesMeasuredFullscreenViewport,
@@ -468,21 +504,29 @@ internal fun VideoPlayerViewportSyncEffect(
             wasLargeScreenFullscreenMorphActive && !isLargeScreenFullscreenMorphActive
         wasLargeScreenFullscreenMorphActive = isLargeScreenFullscreenMorphActive
         val playerView = playerViewRef ?: return@LaunchedEffect
-        // Card morph changes the visual bounds, not the playback viewport.
+        // Card morph / in-window fullscreen morph changes the visual bounds, not the playback viewport.
         // Recover once the gesture/animation settles, including cancelled back.
-        if (isTransitionActive) {
+        if (isTransitionActive || isLargeScreenFullscreenMorphActive) {
             cancelPlayerViewViewportRefresh(playerView)
             return@LaunchedEffect
         }
         var forceRefresh = settledFromFullscreenMorph
-        // 窗口内全屏直接使用当前媒体视口重测，避免 PlayerView 沿用分栏尺寸。
+        // 横屏大屏使用全屏宿主的实际放置尺寸；折叠外屏保留缩放落定后的视口。
         // 手机旋转仍按 AndroidView 的原生布局补测，避免写回旋转前的 Compose 尺寸。
-        snapshotFlow { measuredPlayerViewportSize.value }.collect {
+        snapshotFlow { landscapeFullscreenViewport?.value ?: measuredPlayerViewportSize.value }.collect { measured ->
+            val expectedViewport = when {
+                landscapeFullscreenViewport != null -> {
+                    if (measured == IntSize.Zero) return@collect
+                    measured
+                }
+                usesMeasuredFullscreenViewport -> IntSize(viewportWidth, viewportHeight)
+                else -> IntSize.Zero
+            }
             schedulePlayerViewViewportRefresh(
                 playerView = playerView,
                 resizeMode = targetResizeMode,
-                expectedWidth = if (usesMeasuredFullscreenViewport) viewportWidth else 0,
-                expectedHeight = if (usesMeasuredFullscreenViewport) viewportHeight else 0,
+                expectedWidth = expectedViewport.width,
+                expectedHeight = expectedViewport.height,
                 videoWidth = videoWidth,
                 videoHeight = videoHeight,
                 force = forceRefresh,
