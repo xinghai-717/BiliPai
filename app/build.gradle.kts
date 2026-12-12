@@ -343,6 +343,16 @@ versionCode = bilipaiVersionCodeOverride ?: 665
     }
 }
 
+// 自定义 lint 规则的 ratchet 基线不是 AGP 声明的任务输入：只改基线文件时 lint 任务会被判定
+// UP-TO-DATE / FROM-CACHE，仍然按旧上限报错（改完基线 CI 依旧红的坑）。显式登记成输入。
+tasks.matching { it.name.startsWith("lint") }.configureEach {
+    inputs
+        .file(rootProject.layout.projectDirectory.file("scripts/oversized_composable_baseline.properties"))
+        .withPropertyName("oversizedComposableBaseline")
+        .withPathSensitivity(org.gradle.api.tasks.PathSensitivity.RELATIVE)
+        .optional()
+}
+
 // 本地 Release 让 Lint 分析先完成，再开始 R8 压缩，避免两个任务同时占用 Gradle 堆。
 if (providers.environmentVariable("CI").orNull != "true") {
     tasks.matching { it.name == "minifyReleaseWithR8" }.configureEach {
