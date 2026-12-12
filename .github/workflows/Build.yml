@@ -234,7 +234,15 @@ jobs:
       - name: Check Release DEX method size ceiling
         if: steps.set_build_type.outputs.build_type == 'release'
         run: |
+          # fork 的 release 构建固定 -Pbilipai.minify=false（见上文内存说明），不跑 R8，
+          # 因此没有 minifyReleaseWithR8 的 dex 产物；此时跳过门禁而不是让构建报 FileNotFoundError。
+          DEX_DIR=app/build/intermediates/dex/release/minifyReleaseWithR8
+          if [ ! -d "$DEX_DIR" ]; then
+            echo "跳过 DEX 方法数门禁：release 未开启 R8，$DEX_DIR 不存在。" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           python3 scripts/check_dex_method_size.py \
+            --dex-dir "$DEX_DIR" \
             --summary-md "$GITHUB_STEP_SUMMARY"
 
       # Keep mapping outside public release assets; upload even if Firebase upload fails.
