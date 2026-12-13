@@ -94,6 +94,7 @@ import com.android.purebilibili.feature.video.ui.gesture.resolveTwoFingerGesture
 import com.android.purebilibili.feature.video.ui.gesture.resolveTwoFingerSpeedGestureMode
 import com.android.purebilibili.feature.video.playback.policy.resolveDisplayedQualityId
 import com.android.purebilibili.core.ui.motion.AppMotionEasing
+import com.android.purebilibili.core.ui.LocalComponentMotionEnabled
 import com.android.purebilibili.core.ui.motion.continuityTween
 import com.android.purebilibili.core.ui.motion.emphasizedEnterTween
 import com.android.purebilibili.core.ui.motion.emphasizedExitTween
@@ -404,7 +405,7 @@ private fun BoxScope.VideoSubtitleOverlayHost(
     val playerViewportSize = playerViewportSizeState.value
 
     val context = LocalContext.current
-    val subtitleOwner = uiState as VideoPlaybackUiState.Success
+    val subtitleOwner = uiState
     val subtitleSession = remember(subtitleOwner.info.bvid, subtitleOwner.info.cid) {
         com.android.purebilibili.feature.video.subtitle.PiliSubtitleSessions.get(
             subtitleOwner.info.bvid, subtitleOwner.info.cid
@@ -420,11 +421,10 @@ private fun BoxScope.VideoSubtitleOverlayHost(
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
     val settingsScope = rememberCoroutineScope()
-    val subtitlePollingIdentity = remember(uiState) {
-        val success = uiState as? VideoPlaybackUiState.Success
+    val subtitlePollingIdentity = remember(subtitleOwner.info.bvid, subtitleOwner.info.cid) {
         com.android.purebilibili.feature.video.subtitle.resolveSubtitlePositionPollingIdentity(
-            bvid = success?.info?.bvid,
-            cid = success?.info?.cid ?: 0L,
+            bvid = subtitleOwner.info.bvid,
+            cid = subtitleOwner.info.cid,
         )
     }
     val subtitleTimeline = remember(
@@ -3497,7 +3497,9 @@ private fun rememberVideoPlayerRevealAndSurfaceState(
     val playerSurfaceAlpha = key(currentPlaybackIdentity, player) {
         animateFloatAsState(
             targetValue = surfaceRevealSpec.alpha,
-            animationSpec = tween(revealMotionSpec.surfaceRevealDurationMillis),
+            animationSpec = if (LocalComponentMotionEnabled.current) {
+                tween(revealMotionSpec.surfaceRevealDurationMillis)
+            } else snap(),
             label = "playerSurfaceAlpha",
         )
     }
@@ -4079,20 +4081,35 @@ private fun rememberVideoPlayerCoverPresentation(
             targetMode = visualSpec.targetMode,
         )
     }
-    val suppressCoverFade = forceCoverDuringReturnAnimation ||
+    val lastFullscreenPlaybackKey = remember(player) { mutableStateOf<Pair<String, Long>?>(null) }
+    val currentFullscreenPlaybackKey = bvid to requestCid
+    val isFullscreenSamePageSwitch = remember(player, bvid, requestCid, isFullscreen, isPortraitFullscreen) {
+        val previous = lastFullscreenPlaybackKey.value
+        val switched = isFullscreen && !isPortraitFullscreen &&
+            previous != null && previous != currentFullscreenPlaybackKey
+        if (isFullscreen && !isPortraitFullscreen) {
+            lastFullscreenPlaybackKey.value = currentFullscreenPlaybackKey
+        } else {
+            lastFullscreenPlaybackKey.value = null
+        }
+        switched
+    }
+    val suppressCoverFade = !LocalComponentMotionEnabled.current || forceCoverDuringReturnAnimation ||
         visualSpec.suppressCoverFade ||
-        holdEntryCoverUnderlay
+        (!isFullscreenSamePageSwitch && holdEntryCoverUnderlay)
     val coverMotionSpec = remember(
         suppressCoverFade,
         holdEntryCoverUnderlay,
         surfaceCanCrossfade,
         surfaceRevealDurationMillis,
+        isFullscreenSamePageSwitch,
     ) {
         resolveVideoPlayerCoverMotionSpec(
             forceCoverDuringReturnAnimation = suppressCoverFade,
             holdEntryCoverUnderlay = holdEntryCoverUnderlay,
             surfaceRevealDurationMillis = surfaceRevealDurationMillis,
             surfaceCanCrossfade = surfaceCanCrossfade,
+            isFullscreenSwitch = isFullscreenSamePageSwitch,
         )
     }
     val coverOverlaySharedBoundsEnabled = shouldEnableCoverOverlaySharedBounds(
@@ -4106,10 +4123,10 @@ private fun rememberVideoPlayerCoverPresentation(
         sourceRouteForSharedElement
     )
     val hasCoverContent = currentCoverUrl.isNotEmpty() || openingCoverPainter != null ||
-        entryCover?.painter != null || entryCover?.previewPainter != null ||
+        entryCover?.painter != null ||
         entryPresentationSpec.showManualStartPlayButton
     val coverVisibility = remember(bvid, requestCid, player) {
-        MutableTransitionState(showCover && hasCoverContent)
+        MutableTransitionState(if (isFullscreenSamePageSwitch) false else (showCover && hasCoverContent))
     }
     coverVisibility.targetState = showCover && hasCoverContent
     return VideoPlayerCoverPresentation(
@@ -4904,6 +4921,7 @@ private fun Modifier.withPlayerDragGestures(
         playerInteractionSettings.swipeSeekSeconds,
         gestureSensitivity,
         fullscreenGestureReverse,
+        setSystemBrightnessEnabled,
         bottomGestureExclusionHeightDp,
         gestureSeekFallbackDurationMs,
         isPortraitFullscreen
@@ -4992,15 +5010,8 @@ private fun Modifier.withPlayerDragGestures(
                     val currentWindowBrightness = attributes?.screenBrightness ?: -1f
 
                     if (currentWindowBrightness < 0) {
-                        try {
-                            val sysBrightness = Settings.System.getInt(
-                                context.contentResolver,
-                                Settings.System.SCREEN_BRIGHTNESS
-                            )
-                            startBrightness = sysBrightness / 255f
-                        } catch (e: Exception) {
-                            startBrightness = 0.5f
-                        }
+                        startBrightness = com.android.purebilibili.core.util.SystemBrightnessController
+                            .readSystemBrightnessFraction(context)
                     } else {
                         startBrightness = currentWindowBrightness
                     }
@@ -5283,16 +5294,8 @@ private fun Modifier.withPlayerDragGestures(
                                     screenBrightness = newBrightness
                                 }
                                 if (setSystemBrightnessEnabled) {
-                                    runCatching {
-                                        if (Settings.System.canWrite(context)) {
-                                            val value = (newBrightness * 255f).roundToInt().coerceIn(1, 255)
-                                            Settings.System.putInt(
-                                                context.contentResolver,
-                                                Settings.System.SCREEN_BRIGHTNESS,
-                                                value
-                                            )
-                                        }
-                                    }
+                                    com.android.purebilibili.core.util.SystemBrightnessController
+                                        .writeSystemBrightnessFraction(context, newBrightness)
                                 }
                                 gesturePercent = newBrightness
                             }
@@ -6615,11 +6618,11 @@ private fun VideoPlayerCoverLayer(
                     }
                 } else null
                 val coverDecoded = remember(coverRequest) { mutableStateOf(false) }
-                val coverUnderlay = entryCover?.painter ?: entryCover?.previewPainter ?: openingCoverPainter
+                val coverUnderlay = entryCover?.painter ?: openingCoverPainter
                 var openingCoverNeedsBlend by remember(coverRequest) { mutableStateOf(false) }
                 val openingCoverAlpha = if (coverRequest != null && coverUnderlay != null) {
                     val reduceMotion = rememberSystemReduceMotion() ||
-                        !com.android.purebilibili.core.ui.LocalComponentMotionEnabled.current
+                        !LocalComponentMotionEnabled.current
                     animateFloatAsState(
                         targetValue = if (coverDecoded.value) 1f else 0f,
                         animationSpec = if (openingCoverNeedsBlend && !reduceMotion) {
@@ -6628,20 +6631,21 @@ private fun VideoPlayerCoverLayer(
                         label = "openingCoverImageBlend",
                     )
                 } else null
-                // 两种起播方式都保留已显示的封面，直到新图片接管其像素。
-                if (coverUnderlay != null) {
+                // 淡入期间底图始终不透明。新图完全接管后移除底图，无需常驻透明图层。
+                val showUnderlay by remember(coverDecoded, openingCoverAlpha) {
+                    derivedStateOf {
+                        !coverDecoded.value || (openingCoverAlpha != null && openingCoverAlpha.value < 1f)
+                    }
+                }
+                if (coverUnderlay != null && showUnderlay) {
                     androidx.compose.foundation.Image(
                         painter = coverUnderlay,
                         contentDescription = null,
                         contentScale = if (coverUnderlay === openingCoverPainter) ContentScale.Crop else coverContentScale,
                         colorFilter = if (coverUnderlay === openingCoverPainter) null else rememberContentImageDimFilter(),
                         alignment = Alignment.Center,
-                        modifier = Modifier.matchParentSize().graphicsLayer {
-                            alpha = if (openingCoverAlpha == null || !coverDecoded.value ||
-                                openingCoverAlpha.value < 1f
-                            ) 1f else 0f
-                        }.reportVideoDetailEntryCoverDraw(entryCover) {
-                            openingCoverAlpha == null || !coverDecoded.value || openingCoverAlpha.value < 1f
+                        modifier = Modifier.matchParentSize().reportVideoDetailEntryCoverDraw(entryCover) {
+                            showUnderlay
                         },
                     )
                 }

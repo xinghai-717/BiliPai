@@ -87,4 +87,43 @@ class ProfileAvatarExpansionTest {
             profileAvatarExpandDuration(0.33f, 1f, -9000f, 1f),
         )
     }
+
+    @Test
+    fun `over pulling expanded avatar past threshold triggers full preview eligibility`() {
+        val range = 300f
+        val threshold = range * 0.33f * PROFILE_AVATAR_FULL_PREVIEW_OVERPULL_FRACTION
+        assertFalse(shouldOpenProfileAvatarFullPreview(isPulledDown = false, overPullPx = threshold + 10f, rangePx = range))
+        assertFalse(shouldOpenProfileAvatarFullPreview(isPulledDown = true, overPullPx = threshold - 1f, rangePx = range))
+        assertTrue(shouldOpenProfileAvatarFullPreview(isPulledDown = true, overPullPx = threshold, rangePx = range))
+        assertTrue(shouldOpenProfileAvatarFullPreview(isPulledDown = true, overPullPx = threshold + 15f, rangePx = range))
+    }
+
+    @Test
+    fun `single continuous pull overflows seamlessly into overPull and holds stretch for preview handoff`() {
+        val state = ProfileAvatarExpansionState()
+        val range = 200f
+        // 从收起态连续下拉超过 range（400px 消耗到 range，多余 160px 无缝进入 overPullPx）
+        state.dragBy(560f, range)
+        assertEquals(range, state.offsetPx, 0.01f)
+        assertTrue(state.overPullPx > 0f)
+        assertTrue(shouldOpenProfileAvatarFullPreview(state.isPulledDown, state.overPullPx, range, state.offsetPx))
+
+        val stretchedVisual = state.visualOffsetPx
+        state.holdForFullPreview(range)
+        assertTrue(state.holdingForFullPreview)
+        assertEquals(stretchedVisual, state.visualOffsetPx, 0.01f)
+
+        state.releaseFullPreviewHold()
+        assertFalse(state.holdingForFullPreview)
+        assertEquals(0f, state.overPullPx, 0.01f)
+        assertEquals(range, state.offsetPx, 0.01f)
+    }
+
+    @Test
+    fun `release expansion decision honors fling velocity and hysteresis`() {
+        assertTrue(resolveProfileAvatarReleaseExpanded(false, fraction = 0.15f, velocityYPxPerSecond = 800f, density = 1f))
+        assertFalse(resolveProfileAvatarReleaseExpanded(true, fraction = 0.85f, velocityYPxPerSecond = -800f, density = 1f))
+        assertTrue(resolveProfileAvatarReleaseExpanded(false, fraction = 0.40f, velocityYPxPerSecond = 0f, density = 1f))
+        assertFalse(resolveProfileAvatarReleaseExpanded(false, fraction = 0.20f, velocityYPxPerSecond = 0f, density = 1f))
+    }
 }

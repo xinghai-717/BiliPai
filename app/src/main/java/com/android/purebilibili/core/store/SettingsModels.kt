@@ -685,10 +685,10 @@ enum class HomeFeedCardWidthPreset(
 }
 
 /**
- * 视频卡封面框三档：
+ * 全局视频卡片封面框三档：
+ * - [BILIPAI] 16:10（默认）：介于 16:9 与 4:3 之间，居中铺满
  * - [CURRENT] 16:9：完整容纳封面
  * - [OFFICIAL] 4:3：较高的框，等比铺满
- * - [BILIPAI] 16:10：介于两者之间，居中铺满
  */
 enum class HomeFeedCardStyle(val value: Int, private val defaultLabel: String, private val defaultSubtitle: String) {
     CURRENT(0, "16:9", "等比完整显示，比例不同时留边"),
@@ -704,8 +704,12 @@ enum class HomeFeedCardStyle(val value: Int, private val defaultLabel: String, p
         }?.let { localizedString(it, defaultSubtitle) } ?: defaultSubtitle
 
     companion object {
+        val DEFAULT: HomeFeedCardStyle = BILIPAI
+
+        val displayOrder: List<HomeFeedCardStyle> = listOf(BILIPAI, CURRENT, OFFICIAL)
+
         fun fromValue(value: Int): HomeFeedCardStyle =
-            entries.find { it.value == value } ?: CURRENT
+            entries.find { it.value == value } ?: DEFAULT
     }
 }
 
@@ -877,6 +881,8 @@ enum class CardTransitionMotionPreset(val storageValue: String) {
     ELEGANT("elegant"),
     SNAPPY("snappy"),
     FLUID("fluid"),
+    LIVELY("lively"),
+    MINIMAL("minimal"),
     CUSTOM("custom");
 
     companion object {
@@ -917,6 +923,25 @@ enum class CardTransitionBlurRhythm(
 }
 
 @androidx.compose.runtime.Immutable
+data class CardBezier(val x1: Float, val y1: Float, val x2: Float, val y2: Float) {
+    fun points() = floatArrayOf(x1, y1, x2, y2)
+    fun css() = "cubic-bezier($x1, $y1, $x2, $y2)"
+
+    companion object {
+        fun parse(text: String): CardBezier? {
+            val input = text.trim()
+            val body = if (input.startsWith("cubic-bezier(") && input.endsWith(")")) {
+                input.substringAfter('(').dropLast(1)
+            } else input
+            val values = body.split(',', limit = 5)
+            if (values.size != 4) return null
+            val points = values.map { it.trim().toFloatOrNull()?.takeIf { v -> v in 0f..1f } ?: return null }
+            return CardBezier(points[0], points[1], points[2], points[3])
+        }
+    }
+}
+
+@androidx.compose.runtime.Immutable
 data class CardTransitionMotionConfig(
     val preset: CardTransitionMotionPreset = CardTransitionMotionPreset.STANDARD,
     val curve: CardTransitionCurve = CardTransitionCurve.STANDARD,
@@ -928,9 +953,13 @@ data class CardTransitionMotionConfig(
     val bezierY2: Float = DEFAULT_BEZIER_Y2,
     val blurRhythm: CardTransitionBlurRhythm = CardTransitionBlurRhythm.FOLLOW_PRESET,
     val largeScreenDurationScalingEnabled: Boolean = true,
+    val returnBezier: CardBezier? = null,
+    val springEnabled: Boolean = false,
+    val springDamping: Float = 1f,
+    val springStiffness: Float = 360f,
 ) {
     val isDefaultStandard: Boolean
-        get() = curve == CardTransitionCurve.STANDARD &&
+        get() = !springEnabled && returnBezier == null && curve == CardTransitionCurve.STANDARD &&
             durationMillis == DEFAULT_DURATION_MILLIS &&
             kotlin.math.abs(returnDurationRatio - DEFAULT_RETURN_RATIO) < 0.005f &&
             blurRhythm == CardTransitionBlurRhythm.FOLLOW_PRESET &&
@@ -954,7 +983,22 @@ data class CardTransitionMotionConfig(
             bezierY1 = safeY1,
             bezierX2 = safeX2,
             bezierY2 = safeY2,
+            returnBezier = returnBezier?.takeIf {
+                it.x1 in 0f..1f && it.y1 in 0f..1f &&
+                    it.x2 in 0f..1f && it.y2 in 0f..1f
+            },
+            springDamping = if (springDamping.isFinite()) springDamping.coerceIn(0.85f, 1.35f) else 1f,
+            springStiffness = if (springStiffness.isFinite()) springStiffness.coerceIn(180f, 720f) else 360f,
         )
+    }
+
+    fun returnPoints(): CardBezier = returnBezier ?: when (curve) {
+        CardTransitionCurve.STANDARD -> CardBezier(0.24f, 0.60f, 0.58f, 1f)
+        CardTransitionCurve.ELEGANT -> CardBezier(0.22f, 0.20f, 0.26f, 1f)
+        CardTransitionCurve.SNAPPY -> CardBezier(0.20f, 0.76f, 0.42f, 1f)
+        CardTransitionCurve.FLUID -> CardBezier(0.18f, 0.82f, 0.34f, 1f)
+        CardTransitionCurve.LINEAR -> CardBezier(0f, 0f, 1f, 1f)
+        CardTransitionCurve.CUSTOM_BEZIER -> CardBezier(bezierX1, bezierY1, bezierX2, bezierY2)
     }
 
     fun effectiveControlPoints(): FloatArray = when (curve) {
@@ -1020,6 +1064,15 @@ data class CardTransitionMotionConfig(
                 bezierY1 = 0.86f,
                 bezierX2 = 0.22f,
                 bezierY2 = 1.00f,
+            )
+            CardTransitionMotionPreset.LIVELY -> Standard.copy(
+                preset = preset, durationMillis = 380, returnDurationRatio = 310f / 380f,
+                springEnabled = true, springDamping = 0.88f, springStiffness = 420f,
+            )
+            CardTransitionMotionPreset.MINIMAL -> Standard.copy(
+                preset = preset, durationMillis = 240, returnDurationRatio = 220f / 240f,
+                curve = CardTransitionCurve.CUSTOM_BEZIER,
+                bezierX1 = 0.26f, bezierY1 = 0.44f, bezierX2 = 0.45f, bezierY2 = 1f,
             )
             CardTransitionMotionPreset.CUSTOM -> Standard.copy(preset = CardTransitionMotionPreset.CUSTOM)
         }
@@ -1104,6 +1157,10 @@ object CardTransitionPresetCodec {
             put("bezierY1", safe.bezierY1.toDouble())
             put("bezierX2", safe.bezierX2.toDouble())
             put("bezierY2", safe.bezierY2.toDouble())
+            safe.returnBezier?.let { put("returnBezier", it.css()) }
+            put("springEnabled", safe.springEnabled)
+            put("springDamping", safe.springDamping.toDouble())
+            put("springStiffness", safe.springStiffness.toDouble())
             put("blurRhythm", safe.blurRhythm.storageValue)
             put("largeScreenDurationScalingEnabled", safe.largeScreenDurationScalingEnabled)
         }
@@ -1122,6 +1179,10 @@ object CardTransitionPresetCodec {
             bezierY1 = obj.optDouble("bezierY1", defaults.bezierY1.toDouble()).toFloat(),
             bezierX2 = obj.optDouble("bezierX2", defaults.bezierX2.toDouble()).toFloat(),
             bezierY2 = obj.optDouble("bezierY2", defaults.bezierY2.toDouble()).toFloat(),
+            returnBezier = CardBezier.parse(obj.optString("returnBezier", "")),
+            springEnabled = obj.optBoolean("springEnabled", false),
+            springDamping = obj.optDouble("springDamping", 1.0).toFloat(),
+            springStiffness = obj.optDouble("springStiffness", 360.0).toFloat(),
             blurRhythm = CardTransitionBlurRhythm.fromStorageValue(obj.optString("blurRhythm", defaults.blurRhythm.storageValue)),
             largeScreenDurationScalingEnabled = obj.optBoolean("largeScreenDurationScalingEnabled", true),
         ).normalized()
@@ -1181,7 +1242,7 @@ data class HomeSettings(
     val gridColumnsSharedAcrossPages: Boolean = true,
     val pinchToChangeGridColumnsEnabled: Boolean = true, // [新增] 双指缩放切换网格列数
     val homeFeedCardWidthPreset: HomeFeedCardWidthPreset = HomeFeedCardWidthPreset.AUTO,
-    val homeFeedCardStyle: HomeFeedCardStyle = HomeFeedCardStyle.CURRENT,
+    val homeFeedCardStyle: HomeFeedCardStyle = HomeFeedCardStyle.DEFAULT,
     val singleColumnCardStyle: SingleColumnCardStyle = SingleColumnCardStyle.HORIZONTAL,
     val homeHeroCarouselEnabled: Boolean = false,
     val homeHeroCarouselAutoplayEnabled: Boolean = false,
@@ -1740,7 +1801,6 @@ data class AppNavigationSettings(
     val miuixPredictiveBackMaxProgressPercent: Int = 100,
     val settingsContainerMorphEnabled: Boolean = true,
     val liquidIndicatorWobbleEnabled: Boolean = true,
-    val liquidIndicatorDynamicLengthEnabled: Boolean = true,
     // 编辑器保留原始配置，不能用运行时过滤后的可见项或生效策略反写用户选择。
     val bottomBarOrder: List<String> = listOf("HOME", "DYNAMIC", "HISTORY", "LISTEN_VIDEO", "PROFILE"),
     val bottomBarVisibleTabs: Set<String> = setOf("HOME", "DYNAMIC", "HISTORY", "LISTEN_VIDEO", "PROFILE"),

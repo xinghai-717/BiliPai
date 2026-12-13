@@ -3085,6 +3085,12 @@ private fun LivePlaybackWindowLifecycleEffect(
 
     // 生命周期管理
     val currentIsLiveAudioOnly by rememberUpdatedState(isLiveAudioOnly)
+    DisposableEffect(exoPlayer, miniPlayerManager) {
+        miniPlayerManager.retainPlayerForPage(exoPlayer)
+        onDispose {
+            miniPlayerManager.releasePlayerFromPage(exoPlayer)
+        }
+    }
     DisposableEffect(lifecycleOwner, activity) {
         val playbackLifecycle = PlaybackWindowLifecycle()
         val observer = LifecycleEventObserver { _, event ->

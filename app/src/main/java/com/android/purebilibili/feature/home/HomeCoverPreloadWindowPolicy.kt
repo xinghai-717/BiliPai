@@ -39,6 +39,7 @@ internal enum class HomeScrollDirection { FORWARD, BACKWARD, IDLE }
 internal data class HomeCoverPreloadWindow(
     val near: IntRange? = null,
     val far: IntRange? = null,
+    val backward: Boolean = false,
 ) {
     /** 两个窗口都为空时，调用方可以直接跳过整条预取链路。 */
     val isEmpty: Boolean
@@ -66,25 +67,6 @@ internal data class HomeCoverPreloadWindow(
 private fun IntRange?.countInclusive(): Int {
     val range = this ?: return 0
     return (range.last - range.first + 1).coerceAtLeast(0)
-}
-
-/**
- * 由“上一次可见首项”和“本次可见首项”推导滚动方向。
- *
- * 首项变小说明内容在往上走（用户往下回滚），此时下一屏在可见区上方；
- * 没有上一次样本（首次布局 / 切换 tab 后重建）时返回 [HomeScrollDirection.IDLE]，
- * 让调用方落到默认的向下预取，而不是猜一个方向。
- */
-internal fun resolveHomeScrollDirection(
-    previousFirstVisibleIndex: Int?,
-    currentFirstVisibleIndex: Int,
-): HomeScrollDirection {
-    if (previousFirstVisibleIndex == null) return HomeScrollDirection.IDLE
-    return when {
-        currentFirstVisibleIndex > previousFirstVisibleIndex -> HomeScrollDirection.FORWARD
-        currentFirstVisibleIndex < previousFirstVisibleIndex -> HomeScrollDirection.BACKWARD
-        else -> HomeScrollDirection.IDLE
-    }
 }
 
 /**
@@ -140,13 +122,8 @@ internal fun resolveHomeCoverPreloadWindow(
     // 容量为 0 时什么都不该预取，提前返回可以省掉后面的全部算术。
     if (effectiveMaxItems <= 0) return HomeCoverPreloadWindow()
 
-    // 正在滚动但方向未知（首次布局 / 刚 settle）时按向下预取，这是信息流的主方向。
-    val effectiveDirection = if (isScrolling && direction == HomeScrollDirection.IDLE) {
-        HomeScrollDirection.FORWARD
-    } else {
-        direction
-    }
-    val isForward = effectiveDirection != HomeScrollDirection.BACKWARD
+    // 首次布局没有滚动方向时按向下预取。
+    val isForward = direction != HomeScrollDirection.BACKWARD
     val maxIndex = totalItemCount - 1
 
     val nearCandidate = if (isForward) {
@@ -211,7 +188,7 @@ internal fun resolveHomeCoverPreloadWindow(
         }
     }
 
-    return HomeCoverPreloadWindow(near = near, far = far)
+    return HomeCoverPreloadWindow(near = near, far = far, backward = !isForward)
 }
 
 /**

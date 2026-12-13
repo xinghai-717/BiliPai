@@ -62,12 +62,13 @@ fun ContentSkeletonBlock(
     color: Color,
     modifier: Modifier = Modifier,
     shape: Shape = AppShapes.container(ContainerLevel.Tag),
+    sweep: (() -> Color)? = null,
 ) {
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .background(color),
-    )
+    if (sweep == null) {
+        Box(modifier = modifier.clip(shape).background(color))
+    } else {
+        Box(modifier = modifier.skeletonBackground(sweep, shape))
+    }
 }
 
 @Composable
@@ -203,7 +204,7 @@ fun ContentVideoGridSkeletonFixedColumns(
 
 @Composable
 fun ContentVideoGridItemSkeleton(
-    coverAspectRatio: Float = 4f / 3f,
+    coverAspectRatio: Float = com.android.purebilibili.core.ui.videoCardCoverAspectRatio(),
     blockColor: Color = Color.Unspecified,
     modifier: Modifier = Modifier,
     infoHorizontalPadding: Dp = 0.dp,
@@ -214,6 +215,7 @@ fun ContentVideoGridItemSkeleton(
     if (horizontal) {
         HorizontalContentVideoSkeleton(
             colorProvider = colorProvider,
+            coverAspectRatio = coverAspectRatio,
             modifier = modifier,
         )
         return
@@ -253,12 +255,14 @@ fun ContentVideoGridItemSkeleton(
 @Composable
 private fun HorizontalContentVideoSkeleton(
     colorProvider: () -> Color,
+    coverAspectRatio: Float = com.android.purebilibili.core.ui.videoCardCoverAspectRatio(),
     modifier: Modifier = Modifier,
 ) {
     val typography = com.android.purebilibili.feature.home.components.cards.horizontalVideoCardTypography()
     com.android.purebilibili.feature.home.components.cards.HorizontalVideoCardFrame(
         plainHorizontal = true,
         fillInfoHeight = true,
+        coverAspectRatio = coverAspectRatio,
         modifier = modifier.padding(vertical = HORIZONTAL_VIDEO_CARD_VERTICAL_PADDING_DP.dp),
         trailingContent = { Spacer(Modifier.size(29.dp)) },
         coverContent = {
@@ -478,6 +482,7 @@ fun CommentListItemSkeleton(
     modifier: Modifier = Modifier,
     blockColor: Color? = null,
     slotIndex: Int = 0,
+    blockColorProvider: (() -> Color)? = null,
 ) {
     val color = blockColor ?: rememberCommentSkeletonBlockColor()
     val bodyLineCount = resolveCommentSkeletonBodyLineCount(slotIndex)
@@ -494,6 +499,7 @@ fun CommentListItemSkeleton(
         Row(verticalAlignment = Alignment.Top) {
             ContentSkeletonBlock(
                 color = color,
+                sweep = blockColorProvider,
                 shape = CircleShape,
                 modifier = Modifier.size(COMMENT_SKELETON_AVATAR_SIZE_DP.dp),
             )
@@ -501,6 +507,7 @@ fun CommentListItemSkeleton(
             Column(modifier = Modifier.weight(1f)) {
                 ContentSkeletonBlock(
                     color = color,
+                    sweep = blockColorProvider,
                     modifier = Modifier
                         .fillMaxWidth(0.34f)
                         .height(COMMENT_SKELETON_NAME_HEIGHT_DP.dp),
@@ -508,6 +515,7 @@ fun CommentListItemSkeleton(
                 Spacer(modifier = Modifier.height(COMMENT_SKELETON_NAME_GAP_DP.dp))
                 ContentSkeletonBlock(
                     color = color,
+                    sweep = blockColorProvider,
                     modifier = Modifier
                         .fillMaxWidth(0.46f)
                         .height(COMMENT_SKELETON_META_HEIGHT_DP.dp),
@@ -518,6 +526,7 @@ fun CommentListItemSkeleton(
         repeat(bodyLineCount) { line ->
             ContentSkeletonBlock(
                 color = color,
+                sweep = blockColorProvider,
                 modifier = Modifier
                     .fillMaxWidth(if (line == bodyLineCount - 1) 0.72f else 0.96f)
                     .height(COMMENT_SKELETON_BODY_HEIGHT_DP.dp),
@@ -533,6 +542,7 @@ fun CommentListItemSkeleton(
         ) {
             ContentSkeletonBlock(
                 color = color,
+                sweep = blockColorProvider,
                 modifier = Modifier
                     .fillMaxWidth(0.42f)
                     .height(COMMENT_SKELETON_ACTION_BAR_HEIGHT_DP.dp),
@@ -590,7 +600,7 @@ fun ContentMediaListSkeleton(
     contentPadding: PaddingValues = PaddingValues(vertical = 8.dp),
     useUserRow: Boolean = false,
     mediaRowCoverWidth: Dp = 128.dp,
-    mediaRowCoverAspectRatio: Float = 16f / 10f,
+    mediaRowCoverAspectRatio: Float = com.android.purebilibili.core.ui.videoCardCoverAspectRatio(),
     mediaRowContentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
     mediaRowContentGap: Dp = 12.dp,
 ) {

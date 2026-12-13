@@ -26,11 +26,12 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Toll
-import androidx.compose.material.icons.outlined.TrendingUp
+import androidx.compose.material.icons.automirrored.outlined.TrendingUp
 import androidx.compose.material.icons.outlined.ManageAccounts
 import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.AddToHomeScreen
 import androidx.compose.material.icons.outlined.ReportProblem
+import androidx.compose.runtime.rememberUpdatedState
 import com.android.purebilibili.feature.following.FanManagementState
 import com.android.purebilibili.feature.following.FanManagementViewModel
 import com.android.purebilibili.feature.following.RemoveFanConfirmDialog
@@ -148,6 +149,8 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.runtime.Composable
+import com.android.purebilibili.navigation3.spaceBackButtonAnchor
+import com.android.purebilibili.navigation3.spaceIdentityAnchor
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -660,6 +663,7 @@ fun SpaceScreen(
                     navigationIcon = {
                         CompositionLocalProvider(LocalAppTopBarIconBackdrop provides spaceTopBarIconBackdrop) {
                             AppIconButton(
+                                modifier = Modifier.spaceBackButtonAnchor(mid),
                                 onClick = {
                                     if (isSearchMode) {
                                         viewModel.setSearchMode(false)
@@ -722,12 +726,12 @@ fun SpaceScreen(
                                                         },
                                                     ),
                                                     AppWindowAction(
-                                                        label = context.getString(R.string.pm_spc_sort_prefix, localizedSpaceSortCompactLabel(currentSuccessState?.sortOrder ?: VideoSortOrder.PUBDATE, context)),
+                                                        label = context.getString(R.string.pm_spc_sort_prefix, localizedSpaceSortCompactLabel(currentSuccessState.sortOrder, context)),
                                                         icon = Icons.AutoMirrored.Outlined.Sort,
                                                         children = VideoSortOrder.entries.map { order ->
                                                             AppWindowAction(
                                                                 label = localizedSpaceSortLabel(order, context),
-                                                                selected = currentSuccessState?.sortOrder == order,
+                                                                selected = currentSuccessState.sortOrder == order,
                                                                 onClick = { viewModel.selectSortOrder(order) },
                                                             )
                                                         },
@@ -751,7 +755,7 @@ fun SpaceScreen(
                                         val profile = currentSuccessState
                                         if (!profile?.reservations.isNullOrEmpty()) {
                                             add(listOf(AppWindowAction(
-                                                label = context.getString(R.string.pm_spc_reservations_count, profile?.reservations?.size ?: 0), icon = Icons.Outlined.NotificationsNone,
+                                                label = context.getString(R.string.pm_spc_reservations_count, profile.reservations.size), icon = Icons.Outlined.NotificationsNone,
                                                 onClick = { showReservations = true },
                                             )))
                                         }
@@ -807,7 +811,7 @@ fun SpaceScreen(
                                                     onClick = { onAccountPageClick(SpaceAccountPage.LOGIN_ACTIVITY) }))
                                                 add(AppWindowAction(label = context.getString(R.string.pm_spc_coin_log), icon = Icons.Outlined.Toll,
                                                     onClick = { onAccountPageClick(SpaceAccountPage.COINS) }))
-                                                add(AppWindowAction(label = context.getString(R.string.pm_spc_exp_log), icon = Icons.Outlined.TrendingUp,
+                                                add(AppWindowAction(label = context.getString(R.string.pm_spc_exp_log), icon = Icons.AutoMirrored.Outlined.TrendingUp,
                                                     onClick = { onAccountPageClick(SpaceAccountPage.EXPERIENCE) }))
                                                 add(AppWindowAction(label = context.getString(R.string.pm_spc_space_settings), icon = Icons.Outlined.ManageAccounts,
                                                     onClick = { onAccountPageClick(SpaceAccountPage.PRIVACY) }))
@@ -1066,7 +1070,7 @@ fun SpaceScreen(
                             onMemberGuardClick = onMemberGuardClick
                                 ?: { m, _, _ -> onWebClick("https://space.bilibili.com/$m", context.getString(R.string.pm_spc_guard_ship)) },
                             onTopPhotoClick = { rect, bannerUrl ->
-                                prepareImagePreviewSourceTransition(rect)
+                                prepareImagePreviewSourceTransition(rect, sourceKey = "space_banner_$mid")
                                 topPhotoSourceRect = rect
                                 topPhotoBannerUrl = bannerUrl
                                 showTopPhotoPreview = true
@@ -1170,11 +1174,13 @@ fun SpaceScreen(
     }
     val topPhotoPreviewIndex = topPhotoPreviewImages.indexOf(topPhotoBannerUrl).takeIf { it >= 0 } ?: 0
     val topPhotoPreviewEnabled = topPhotoPreviewImages.any { shouldEnableSpaceTopPhotoPreview(it) }
+    val topPhotoPreviewSourceKey = "space_banner_$mid"
     if (showTopPhotoPreview && topPhotoPreviewEnabled) {
         ImagePreviewDialog(
             images = topPhotoPreviewImages,
             initialIndex = topPhotoPreviewIndex,
             sourceRect = topPhotoSourceRect,
+            sourceKey = topPhotoPreviewSourceKey,
             // hero 封面全出血无圆角
             sourceCornerRadiusDp = 0f,
             onDismiss = { showTopPhotoPreview = false }
@@ -2209,8 +2215,19 @@ private fun SpaceContent(
             com.android.purebilibili.core.ui.LocalComponentMotionEnabled.current &&
             !com.android.purebilibili.core.ui.LocalSystemReduceMotion.current
         val bannerMaxPullPx = with(density) { SPACE_BANNER_MAX_PULL_OFFSET_DP.dp.toPx() }
-        val bannerPull = remember(gridState, pagerState, bannerMaxPullPx, density.density, bannerPullEnabled) {
-            SpaceBannerPullConnection(coroutineScope, bannerMaxPullPx, density.density) {
+        val bannerPreviewTriggerRef = remember(state.userInfo.mid) { arrayOfNulls<() -> Unit>(1) }
+        val bannerPull = remember(gridState, pagerState, bannerMaxPullPx, density.density, bannerPullEnabled, haptic) {
+            SpaceBannerPullConnection(
+                scope = coroutineScope,
+                maxPullPx = bannerMaxPullPx,
+                density = density.density,
+                onThresholdReached = {
+                    if (bannerPreviewTriggerRef[0] != null) {
+                        haptic.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
+                    }
+                },
+                onExpandToFullPreview = { bannerPreviewTriggerRef[0]?.invoke() },
+            ) {
                 !gridState.canScrollBackward && !pagerState.isScrollInProgress
             }
         }
@@ -2324,6 +2341,7 @@ private fun SpaceContent(
                     bannerPage = sharedBannerPage,
                     onBannerPageChange = { sharedBannerPage = it },
                     bannerPageActive = isPageActive,
+                    onRegisterBannerPreviewTrigger = { bannerPreviewTriggerRef[0] = it },
                     contentPageMoving = pagerState.isScrollInProgress,
                 )
                 }
@@ -3829,6 +3847,7 @@ private fun SpaceHeader(
     onBannerPageChange: (Int) -> Unit = {},
     bannerPageActive: Boolean = true,
     contentPageMoving: Boolean = false,
+    onRegisterBannerPreviewTrigger: ((() -> Unit)?) -> Unit = {},
 ) {
     val context = LocalContext.current
     val isDarkTheme = com.android.purebilibili.core.ui.isAppInDarkTheme()
@@ -4001,7 +4020,24 @@ private fun SpaceHeader(
         ) {
             // 背景 hero（突破内边距全宽延伸至屏幕顶端，按标准比例完整呈现）
             val topPhotoRect = rememberImagePreviewSourceRect()
-            val topPhotoHidden = isImagePreviewSourceHidden(topPhotoRect.value)
+            val topPhotoHidden = isImagePreviewSourceHidden(
+                bounds = topPhotoRect.value,
+                sourceKey = "space_banner_${userInfo.mid}",
+            )
+            val bannerPreviewEligible = skinSpaceBackgroundPaths.isEmpty() &&
+                (shouldEnableSpaceTopPhotoPreview(topPhotoUrl) || userInfo.topImages.isNotEmpty())
+            val latestOnRegisterBannerPreviewTrigger = rememberUpdatedState(onRegisterBannerPreviewTrigger)
+            val latestOnTopPhotoClick = rememberUpdatedState(onTopPhotoClick)
+            DisposableEffect(bannerPreviewEligible) {
+                if (bannerPreviewEligible) {
+                    latestOnRegisterBannerPreviewTrigger.value {
+                        latestOnTopPhotoClick.value(topPhotoRect.value, currentBannerUrl)
+                    }
+                } else {
+                    latestOnRegisterBannerPreviewTrigger.value(null)
+                }
+                onDispose { latestOnRegisterBannerPreviewTrigger.value(null) }
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -4068,14 +4104,16 @@ private fun SpaceHeader(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
+                                    val pullDownPx = bannerPullDownPxProvider()
                                     val effect = resolveSpaceBannerScrollEffect(
                                         scrollOffsetPx = bannerScrollOffsetPxProvider(),
                                         scrollRangePx = bannerEffectScrollRangePx,
-                                        pullDownPx = bannerPullDownPxProvider(),
+                                        pullDownPx = pullDownPx,
                                         pullRangePx = bannerPullEffectRangePx,
                                         heroHeightPx = heroHeightPx,
                                         scaleEnabled = bannerMotionEnabled,
-                                        blurEnabled = bannerBlurEnabled,
+                                        // 下拉准备展开全图时保持清晰，避免进入全屏预览瞬间从模糊跳变到清晰。
+                                        blurEnabled = bannerBlurEnabled && !(bannerPreviewEligible && pullDownPx > 0f),
                                     )
                                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
                                     scaleX = effect.scale
@@ -4138,6 +4176,7 @@ private fun SpaceHeader(
                 Box(
                     modifier = Modifier
                         .size(avatarSize)
+                        .spaceIdentityAnchor(userInfo.mid, avatar = true)
                         .imagePreviewSourceBounds(avatarRect)
                         .alpha(if (avatarHidden) 0f else 1f)
                         .appActionClickable(
@@ -4348,6 +4387,7 @@ private fun SpaceHeaderIdentityInfo(
                     text = userInfo.name,
                     modifier = Modifier
                         .weight(1f, fill = false)
+                        .spaceIdentityAnchor(userInfo.mid, avatar = false)
                         .copyOnLongPress(userInfo.name, stringResource(R.string.pm_spc_up_name)),
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                     color = resolveUpNameColor(
@@ -4951,7 +4991,7 @@ private fun SpaceHomeVideoCard(
     progressState: VideoProgressDisplayState,
     badgeLabel: String? = null,
     isLocateHighlight: Boolean = false,
-    coverAspectRatio: Float = 16f / 9f,
+    coverAspectRatio: Float = com.android.purebilibili.core.ui.videoCardCoverAspectRatio(),
     onClick: () -> Unit,
     sharedTransitionKey: String? = null,
     sharedTransitionScope: SharedTransitionScope? = null,
@@ -5103,7 +5143,7 @@ private fun SpaceHomeVideoCard(
                 dimInDarkTheme = true,
                 model = stationaryCoverRequest,
                 contentDescription = null,
-                contentScale = ContentScale.Crop,
+                contentScale = com.android.purebilibili.feature.home.resolveHomeFeedCoverContentScale(coverAspectRatio),
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(coverAspectRatio)
@@ -5725,7 +5765,9 @@ private fun SpaceArchiveListItemRow(
                 dimInDarkTheme = true,
                 model = stationaryCoverRequest,
                 contentDescription = null,
-                contentScale = ContentScale.Crop,
+                contentScale = com.android.purebilibili.feature.home.resolveHomeFeedCoverContentScale(
+                    com.android.purebilibili.core.ui.videoCardCoverAspectRatio()
+                ),
                 modifier = Modifier.fillMaxSize()
             )
         },
@@ -6081,7 +6123,7 @@ private fun SpaceCheeseCard(
                     )
                 }
                 val ctimeFormatted = remember(item.ctime) {
-                    item.ctime?.toLongOrNull()?.let {
+                    item.ctime.toLongOrNull()?.let {
                         com.android.purebilibili.core.util.LocalizedFormatUtils.formatPublishTime(lfmtContext, it)
                     }
                 }

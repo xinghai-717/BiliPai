@@ -22,8 +22,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -50,6 +54,8 @@ internal fun ProfileExpandedAvatar(
     listState: LazyListState,
     flingBehavior: FlingBehavior,
     onCollapse: () -> Unit,
+    photoScrollConnection: NestedScrollConnection? = null,
+    avatarSourceRect: androidx.compose.runtime.MutableState<androidx.compose.ui.geometry.Rect?>? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -61,6 +67,10 @@ internal fun ProfileExpandedAvatar(
         ImageRequest.Builder(context).data(user.face).size(decodeWidth.coerceAtLeast(1)).build()
     }
     val visible by remember(fractionProvider) { derivedStateOf { fractionProvider() > 0f } }
+    val previewSourceHidden = com.android.purebilibili.feature.dynamic.components.isImagePreviewSourceHidden(
+        bounds = avatarSourceRect?.value,
+        sourceKey = "profile_avatar_${user.mid}",
+    )
     val blurCache = remember { com.android.purebilibili.core.ui.transition.BlurRenderEffectCache() }
     val blurEnabled = com.android.purebilibili.core.ui.LocalComponentMotionEnabled.current &&
         !com.android.purebilibili.core.ui.motion.rememberSystemReduceMotion() &&
@@ -78,7 +88,7 @@ internal fun ProfileExpandedAvatar(
                     .graphicsLayer {
                         val progress = fractionProvider()
                         val circularSize = circularSizeDp(progress)
-                        alpha = if (progress > 0f) 1f else 0f
+                        alpha = if (progress > 0f && !previewSourceHidden) 1f else 0f
                         shadowElevation = 16.dp.toPx() * progress * (1f - progress)
                         shape = RoundedCornerShape((circularSize / 2f * (1f - progress)).dp)
                         clip = true
@@ -109,6 +119,16 @@ internal fun ProfileExpandedAvatar(
                     // Preload the image without any input nodes until the morph is visible.
                     .then(
                         if (visible) Modifier
+                            .then(
+                                if (avatarSourceRect != null) {
+                                    Modifier.onGloballyPositioned { coords ->
+                                        avatarSourceRect.value = coords.boundsInWindow()
+                                    }
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .then(photoScrollConnection?.let { Modifier.nestedScroll(it) } ?: Modifier)
                             .appScrollBoundaryHaptics(listState)
                             .scrollable(listState, Orientation.Vertical, reverseDirection = true, flingBehavior = flingBehavior)
                             .clickable(onClick = onCollapse)

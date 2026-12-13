@@ -168,9 +168,10 @@ import com.android.purebilibili.feature.dynamic.components.ImagePreviewOverlayHo
 import com.android.purebilibili.feature.dynamic.components.ImagePreviewPageMotion
 import com.android.purebilibili.feature.live.shouldStopLivePlaybackOnRouteDispose
 import com.android.purebilibili.core.util.CardPositionManager
-import com.android.purebilibili.core.util.HomeCoverReturnPrefetchRegistry
+import com.android.purebilibili.core.util.HomeCoverReturnPrefetch
+import com.android.purebilibili.core.util.HomeCoverViewport
+import com.android.purebilibili.feature.home.components.cards.LocalHomeCoverViewport
 import com.android.purebilibili.core.util.prefetchHomeCoverImages
-import com.android.purebilibili.core.util.resolveHomeCoverReturnPrefetchCandidates
 import com.android.purebilibili.core.util.BilibiliNavigationTarget
 import com.android.purebilibili.core.util.BilibiliNavigationTargetParser
 import com.android.purebilibili.resolveShortcutRoute
@@ -699,7 +700,9 @@ fun AppNavigation(
         .collectAsStateWithLifecycle(initialValue = false)
     val searchAutocompleteEnabled by remember(context) { SettingsManager.getSearchAutocompleteEnabled(context) }
         .collectAsStateWithLifecycle(initialValue = true)
+    val homeCoverViewport = remember { HomeCoverViewport() }
     CompositionLocalProvider(
+            LocalHomeCoverViewport provides homeCoverViewport,
             LocalVideoSharedTransitionSpeedSettings provides videoSharedTransitionSpeedSettings,
             com.android.purebilibili.feature.web.LocalLinkPreviewEnabled provides linkPreviewEnabled,
             LocalVideoTransitionAdaptiveInfo provides videoTransitionAdaptiveInfo,
@@ -1145,6 +1148,9 @@ fun AppNavigation(
                 sourcePixelOwner = CardPositionManager.videoCardPixelOwnerFor(source.key),
                 sourceAnchor = anchor,
                 hasCompleteSourcePixels = hasCompleteSourcePixels,
+                visibleCovers = if (useRecordedCardSource && source.route?.substringBefore('?') == ScreenRoutes.Home.route) {
+                    homeCoverViewport.snapshot()
+                } else emptyList(),
             )
         }
         // Freeze the source before direction/offline lookups can suspend. A related click
@@ -2373,32 +2379,19 @@ fun AppNavigation(
                 activeMainHostRoute = activeMainHostRoute,
             )
         }
-        // 返回封面预热：每次进入详情(栈顶 key 变化)重置一次，预测手势首帧 / 返回提交
-        // 合并为一轮有界预热；后续返回会取消上一轮尚未完成的工作。
-        val homeCoverPrefetchTriggered = remember(currentNavigation3Key) {
-            mutableStateOf(false)
+        // 返回首页后队列可继续；取消手势或开启新详情时释放旧队列。
+        val homeCoverPrefetch = remember { HomeCoverReturnPrefetch() }
+        LaunchedEffect(currentNavigation3Key, navigation3ReturnSession.sourceGeneration) {
+            if (currentNavigation3Key is BiliPaiNavKey.VideoDetail) homeCoverPrefetch.cancel()
         }
-        val homeCoverPrefetchWork = remember {
-            object { var job: kotlinx.coroutines.Job? = null }
-        }
-        LaunchedEffect(currentNavigation3Key) {
-            // 返回首页的预热可继续；重新打开视频后不再解码上一次的历史封面。
-            if (currentNavigation3Key is BiliPaiNavKey.VideoDetail) {
-                homeCoverPrefetchWork.job?.cancel()
-                homeCoverPrefetchWork.job = null
-            }
-        }
-        fun maybePrefetchHomeCoversForVideoReturn() {
-            if (homeCoverPrefetchTriggered.value) return
-            homeCoverPrefetchTriggered.value = true
-            val sourceBvid = (currentNavigation3Key as? BiliPaiNavKey.VideoDetail)?.bvid
-            val candidates = resolveHomeCoverReturnPrefetchCandidates(
-                visibleEntries = HomeCoverReturnPrefetchRegistry.snapshot(),
-                sourceBvid = sourceBvid,
-            )
-            homeCoverPrefetchWork.job?.cancel()
-            homeCoverPrefetchWork.job = coroutineScope.launch {
-                prefetchHomeCoverImages(context = context, entries = candidates)
+        fun maybePrefetchHomeCoversForVideoReturn(preview: Boolean) {
+            val detail = currentNavigation3Key as? BiliPaiNavKey.VideoDetail ?: return
+            val session = navigation3ReturnSession.transitionSession ?: return
+            if (session.bvid != detail.bvid || session.returnCovers.isEmpty() ||
+                SettingsManager.isDataSaverActive(context)
+            ) return
+            homeCoverPrefetch.start(coroutineScope) {
+                prefetchHomeCoverImages(context, session.returnCovers, cacheOnly = preview)
             }
         }
         // 预测返回样式/方向从设置读取。style 为 legacy 存储值(默认 "scale"),
@@ -2894,7 +2887,6 @@ fun AppNavigation(
         // pages feed the same background into the floating dock as Home.
         // 网页有独立渲染树；玻璃和原生模糊都不能由祖先再次把它录入背景层。
         // 检查整个栈，覆盖网页上方的详情页及返回网页过程，避免来回切换录制状态。
-        val navigationGlassEnabled = homeSettings.bottomDockGlassEnabled || homeSettings.nowPlayingGlassEnabled
         val navigationBackdropCaptureEnabled = navigation3BackStack.none {
             it is BiliPaiNavKey.Web &&
                 !com.android.purebilibili.feature.web.shouldOpenWebUrlExternally(it.url)
@@ -2903,7 +2895,9 @@ fun AppNavigation(
         val backdropAndMotion = rememberAppNavigationBottomBarBackdropState(
             bulletinController = bulletinController,
             navigationBackdropCaptureEnabled = navigationBackdropCaptureEnabled,
-            navigationGlassEnabled = navigationGlassEnabled,
+            bottomDockGlassEnabled = bottomBarHomeSettings.bottomDockGlassEnabled,
+            nowPlayingGlassEnabled = effectiveHomeSettings.nowPlayingGlassEnabled,
+            showAudioNowPlayingInDock = showAudioNowPlayingInDock,
             isBottomBarBlurEnabled = isBottomBarBlurEnabled,
             videoCardTransitionClock = videoCardTransitionClock,
             bottomBarCanMount = bottomBarCanMount,
@@ -3211,6 +3205,7 @@ fun AppNavigation(
                             itemLabels = bottomBarItemLabels,
                             uiSkinDecoration = bottomBarUiSkinDecoration,
                             sidebarExpanded = appNavigationSettings.sidebarExpanded,
+                            isRightSidebar = isRightSidebar,
                             onSidebarExpandedChange = { expanded ->
                                 coroutineScope.launch {
                                     SettingsManager.setSidebarExpanded(context, expanded)
@@ -5927,11 +5922,15 @@ fun AppNavigation(
                         !(currentNavigation3Key == BiliPaiNavKey.Inbox && inboxConversationVisible),
                     onBack = { performSystemBackAction() },
                     onInterceptVideoBack = { interceptVideoBackForPlaybackHandoff() },
-                    onPrepareVideoCardGesture = { refreshVideoCardReturnGeometry() },
+                    onPrepareVideoCardGesture = {
+                        refreshVideoCardReturnGeometry()
+                        maybePrefetchHomeCoversForVideoReturn(preview = true)
+                    },
                     onStartMiniPlayerBackGesture = { progress ->
                         startVideoMiniPlayerBackGesture(progress) || prepareNowPlayingBackPreview()
                     },
                     onCancelVideoCardGesture = {
+                        homeCoverPrefetch.cancel()
                         nowPlayingBackPreview = false
                         val miniPlayerRestoring = miniPlayerMotion?.cancelBackGesture() == true
                         val cancelledRoute = navigation3BackStack.lastOrNull()
@@ -5945,7 +5944,7 @@ fun AppNavigation(
                     },
                     onPrepareVideoCardSharedReturn = {
                         // 普通返回(顶部按钮/系统手势提交)兜底预热。
-                        maybePrefetchHomeCoversForVideoReturn()
+                        maybePrefetchHomeCoversForVideoReturn(preview = false)
                         val previousKey =
                             navigation3BackStack.getOrNull(navigation3BackStack.lastIndex - 1)
                         markNavigation3VideoReturnBeforeBackAction(targetKey = previousKey)
@@ -7243,8 +7242,11 @@ private fun rememberAppNavigationAudioAndDockState(
     }
     val scrollOffsetState = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     val activeSharedNowPlayingOrigin = if (sharedContainerFallbackEnabled && audioNowPlayingItem != null) {
+        val barIdentity = com.android.purebilibili.navigation3.NowPlayingSharedIdentity(
+            audioNowPlayingItem.bvid, audioNowPlayingItem.cid,
+        )
         navigationSharedSources.sources.entries.firstOrNull { (target, origin) ->
-            origin.sourceIdentity == audioNowPlayingItem.bvid &&
+            origin.sourceIdentity == barIdentity &&
                 (target is BiliPaiNavKey.VideoDetail || target is BiliPaiNavKey.AudioMode) &&
                 (target in navigation3BackStack || origin.sharedBounds != null)
         }?.value
@@ -7491,7 +7493,9 @@ private class AppNavigationBottomBarBackdropState(
 private fun rememberAppNavigationBottomBarBackdropState(
     bulletinController: com.android.purebilibili.core.ui.components.AppBulletinController?,
     navigationBackdropCaptureEnabled: Boolean,
-    navigationGlassEnabled: Boolean,
+    bottomDockGlassEnabled: Boolean,
+    nowPlayingGlassEnabled: Boolean,
+    showAudioNowPlayingInDock: Boolean,
     isBottomBarBlurEnabled: Boolean,
     videoCardTransitionClock: com.android.purebilibili.core.ui.transition.VideoCardTransitionClock,
     bottomBarCanMount: Boolean,
@@ -7514,6 +7518,7 @@ private fun rememberAppNavigationBottomBarBackdropState(
     val bulletinBlurAllowed = !com.android.purebilibili.core.ui.performance.isLowBlurBudgetForced()
     val bulletinGlassEnabled = com.android.purebilibili.core.ui.LocalAppThemeConfig.current.liquidGlassEnabled &&
         bulletinBlurAllowed
+    val navigationGlassEnabled = bottomDockGlassEnabled || nowPlayingGlassEnabled
     val shouldCaptureBottomBarBackdrop = navigationBackdropCaptureEnabled &&
         (navigationGlassEnabled || isBottomBarBlurEnabled || bulletinGlassEnabled)
     val bottomBarHasCardReveal by remember(videoCardTransitionClock) {
@@ -7529,8 +7534,17 @@ private fun rememberAppNavigationBottomBarBackdropState(
         liquidGlassEnabled = navigationGlassEnabled,
         isVideoDetailDestination = isVideoDetailDestination,
         exposure = videoCardChromeExposure,
-        hasBottomBarConsumer = hasBottomBarBackdropConsumer,
-        hasAudioBarConsumer = !dockHostsAudioBar && showAudioNowPlayingIndependent,
+        hasBottomBarConsumer = hasBottomBarBackdropConsumer &&
+            com.android.purebilibili.core.ui.transition.bottomDockNeedsBackdrop(
+                dockGlass = bottomDockGlassEnabled,
+                dockBlur = isBottomBarBlurEnabled,
+                audioGlass = nowPlayingGlassEnabled,
+                hostsAudio = dockHostsAudioBar,
+                audioVisible = showAudioNowPlayingInDock,
+                retainingAudio = floatingBackdropDemand.hasDockedAudio,
+            ),
+        hasAudioBarConsumer = !dockHostsAudioBar && showAudioNowPlayingIndependent &&
+            (nowPlayingGlassEnabled || isBottomBarBlurEnabled),
         hasFloatingConsumer = floatingBackdropDemand.isRequired,
     )
     val rasterizeNavigationBackdrop =
@@ -7610,8 +7624,8 @@ private fun AppNavigationChromeCompositionLocals(
         com.android.purebilibili.feature.settings.LocalSettingsNavigationConfiguration provides appNavigationSettings,
         com.android.purebilibili.feature.settings.LocalSettingsPlayerConfiguration provides playerInteractionSettings,
         com.android.purebilibili.core.ui.LocalComponentMotionEnabled provides componentMotionEnabled,
-        com.android.purebilibili.core.ui.animation.LocalLiquidIndicatorDynamicLengthEnabled provides
-            appNavigationSettings.liquidIndicatorDynamicLengthEnabled,
+        com.android.purebilibili.core.ui.liquidglass.policy.LocalAppLiquidGlassSceneSettings provides
+            homeSettings.liquidGlassScenes,
         com.android.purebilibili.core.ui.animation.LocalLiquidIndicatorWobbleEnabled provides
             appNavigationSettings.liquidIndicatorWobbleEnabled,
         com.android.purebilibili.core.ui.components.LocalAppTopBarIconDecorator provides
