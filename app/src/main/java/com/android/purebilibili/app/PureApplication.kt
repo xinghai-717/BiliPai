@@ -56,6 +56,8 @@ import com.android.purebilibili.core.util.CacheUtils
 import com.android.purebilibili.core.util.CrashReporter
 import com.android.purebilibili.core.util.LogCollector
 import com.android.purebilibili.core.util.Logger
+import com.android.purebilibili.core.util.resolveCrashSnapshotFile
+import com.android.purebilibili.core.util.resolveCrashSnapshotMarkerFile
 import com.android.purebilibili.feature.agreement.UserAgreementStore
 import com.android.purebilibili.feature.settings.applyAppLanguage
 import com.android.purebilibili.feature.settings.AppThemeMode
@@ -384,7 +386,16 @@ class PureApplication : Application(), SingletonImageLoader.Factory, ComponentCa
         // 冷启动期间先关闭收集，等 DataStore 读取已恢复的隐私设置再按需初始化 Firebase。
         CrashReporter.prepare(this, false)
         AnalyticsHelper.prepare(this, false)
-        StartupRecovery.beginLaunch(this)
+        // 只有上次启动期间真的写出了崩溃快照，才算"启动失败"再进恢复模式；系统杀后台
+        // （低内存/省电策略/划掉最近任务）不会写快照，按旧逻辑会连续累计把用户锁死。
+        val crashMarker = resolveCrashSnapshotMarkerFile(filesDir)
+        val crashSnapshot = resolveCrashSnapshotFile(filesDir)
+        val crashSnapshotAt = if (crashMarker.isFile && crashSnapshot.isFile) {
+            crashMarker.lastModified()
+        } else {
+            0L
+        }
+        StartupRecovery.beginLaunch(this, crashSnapshotAt = crashSnapshotAt)
         if (StartupRecovery.isRecoveryMode) {
             super.onCreate()
             return

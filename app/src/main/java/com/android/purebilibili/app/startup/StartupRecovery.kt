@@ -14,6 +14,8 @@ import java.util.concurrent.Executors
 internal object StartupRecovery {
     private const val MARKER_FILE_NAME = "startup_recovery.marker"
     private const val MARKER_TMP_FILE_NAME = "startup_recovery.marker.tmp"
+    // 文件时间戳与 marker 写入时间存在毫秒级抖动，留一点容差。
+    private const val CRASH_EVIDENCE_SKEW_MS = 2_000L
     private val buildKey: String
         get() = "${BuildConfig.VERSION_CODE}/${BuildConfig.BUILD_TYPE}/${BuildConfig.BUILD_COMMIT_SHA}"
 
@@ -29,18 +31,23 @@ internal object StartupRecovery {
     }
     private var stableCallback: Runnable? = null
 
-    fun beginLaunch(context: Context) {
+    fun beginLaunch(context: Context, crashSnapshotAt: Long = 0L) {
         val dir = context.noBackupFilesDir
         val previous = readMarker(dir)
         val now = System.currentTimeMillis()
+        val previousAttemptAt = previous?.attemptAt ?: 0L
+        // 只有"上一次启动期间"写下的崩溃快照才算这次启动失败；历史遗留的快照不能反复触发。
+        val lastLaunchCrashed = crashSnapshotAt > 0L &&
+            crashSnapshotAt >= previousAttemptAt - CRASH_EVIDENCE_SKEW_MS
         val decision = resolveStartupRecovery(
             previousAttempts = previous?.attempts ?: 0,
             previousAttemptPending = previous?.pending ?: false,
             previousUserLeft = previous?.userLeft ?: false,
             recoveryLatched = previous?.recovery ?: false,
             sameBuild = previous?.buildKey == buildKey,
-            previousAttemptAt = previous?.attemptAt ?: 0L,
+            previousAttemptAt = previousAttemptAt,
             now = now,
+            previousAttemptCrashed = lastLaunchCrashed,
         )
         isRecoveryMode = decision.recover
         observingStartup = !decision.recover

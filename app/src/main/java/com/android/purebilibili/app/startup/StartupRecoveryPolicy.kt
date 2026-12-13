@@ -58,7 +58,13 @@ internal fun decodeStartupRecoveryMarker(raw: String?): StartupRecoveryMarker? {
     )
 }
 
-/** An interrupted foreground startup is evidence of failure, not proof of a Java crash. */
+/**
+ * 启动"没走完"本身不算失败：系统杀后台（低内存、省电策略、划掉最近任务）都会让进程
+ * 在稳定期之前消失，国产 ROM 尤其激进，按旧逻辑连续两次就会把用户锁进恢复模式。
+ *
+ * 现在只有 [previousAttemptCrashed]（上次启动确实留下了崩溃快照）才累计失败次数、
+ * 才维持恢复模式；没有崩溃证据的一律按正常启动处理，并顺手解除旧的锁存标记。
+ */
 internal fun resolveStartupRecovery(
     previousAttempts: Int,
     previousAttemptPending: Boolean,
@@ -67,14 +73,23 @@ internal fun resolveStartupRecovery(
     sameBuild: Boolean,
     previousAttemptAt: Long,
     now: Long,
+    previousAttemptCrashed: Boolean = false,
 ): StartupRecoveryDecision {
     if (!sameBuild) return StartupRecoveryDecision(0, false)
-    if (recoveryLatched) return StartupRecoveryDecision(STARTUP_RECOVERY_THRESHOLD, true)
+    if (recoveryLatched) {
+        // 旧版本可能已经把设备锁在恢复模式里；没有崩溃证据就自动解锁，并从 0 重新计数，
+        // 避免解锁后第一次崩溃就又立刻锁死。
+        return if (previousAttemptCrashed) {
+            StartupRecoveryDecision(STARTUP_RECOVERY_THRESHOLD, true)
+        } else {
+            StartupRecoveryDecision(0, false)
+        }
+    }
     // 用户主动离开(Home/最近任务/划掉后台)会让进程被 force-stop,onStop 往往来不及回写;
     // 这种"被打断"不是启动失败,不能计入阈值,否则正常划后台就会把应用锁进恢复模式。
     if (previousUserLeft) return StartupRecoveryDecision(0, false)
     val recent = now >= previousAttemptAt && now - previousAttemptAt <= STARTUP_RECOVERY_WINDOW_MS
-    val failures = if (previousAttemptPending && recent) {
+    val failures = if (previousAttemptPending && recent && previousAttemptCrashed) {
         previousAttempts.coerceIn(0, STARTUP_RECOVERY_THRESHOLD)
     } else 0
     return StartupRecoveryDecision(failures, failures >= STARTUP_RECOVERY_THRESHOLD)

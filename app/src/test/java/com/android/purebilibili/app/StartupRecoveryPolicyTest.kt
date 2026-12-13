@@ -14,7 +14,35 @@ class StartupRecoveryPolicyTest {
         latched: Boolean = false,
         sameBuild: Boolean = true,
         elapsed: Long = 1_000L,
-    ) = resolveStartupRecovery(attempts, pending, userLeft, latched, sameBuild, 1_000L, 1_000L + elapsed)
+        crashed: Boolean = true,
+    ) = resolveStartupRecovery(
+        previousAttempts = attempts,
+        previousAttemptPending = pending,
+        previousUserLeft = userLeft,
+        recoveryLatched = latched,
+        sameBuild = sameBuild,
+        previousAttemptAt = 1_000L,
+        now = 1_000L + elapsed,
+        previousAttemptCrashed = crashed,
+    )
+
+    @Test
+    fun backgroundKillWithoutCrashEvidenceNeverCountsAsStartupFailure() {
+        // 系统杀后台（低内存、省电策略、划掉最近任务）不会留下崩溃快照，不能累计失败次数。
+        assertEquals(StartupRecoveryDecision(0, false), decide(1, crashed = false))
+        assertEquals(StartupRecoveryDecision(0, false), decide(2, crashed = false))
+        assertEquals(
+            StartupRecoveryDecision(0, false),
+            decide(2, pending = false, crashed = false),
+        )
+    }
+
+    @Test
+    fun latchedRecoveryUnlocksOnceThereIsNoCrashEvidence() {
+        // 旧版本可能已经把设备锁死；升级后没有崩溃证据就应当自动放行。
+        assertFalse(decide(2, latched = true, crashed = false).recover)
+        assertTrue(decide(2, latched = true, crashed = true).recover)
+    }
 
     @Test
     fun twoInterruptedLaunchesEnterRecoveryOnThirdLaunch() {
