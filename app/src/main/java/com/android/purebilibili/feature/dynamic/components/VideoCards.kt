@@ -42,6 +42,7 @@ import com.android.purebilibili.core.ui.components.AppText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -101,14 +102,16 @@ fun VideoCardLarge(
     publishTs: Long = 0L,
     isCollection: Boolean = false,
     collectionTitle: String = "",
-    cornerBadgeText: String? = null,
+    cornerBadgeText: String? = resolveDynamicArchiveBadgeLabel(archive),
     sharedElementKey: Any? = null,
     sourceIdentity: String = archive.bvid,
 ) {
     val context = LocalContext.current
     val coverUrl = remember(archive.cover) { normalizeDynamicCoverUrl(archive.cover) }
     val sponsorBadge = rememberSponsorFeedBadgeLabel(archive.bvid)
-    val resolvedCornerBadgeText = listOfNotNull(cornerBadgeText, sponsorBadge)
+    val collectionBadge = if (isCollection) stringResource(R.string.w11_collection) else null
+    val resolvedCornerBadgeText = listOfNotNull(cornerBadgeText, collectionBadge, sponsorBadge)
+        .distinct()
         .joinToString("/")
         .takeIf { it.isNotBlank() }
     val configuration = LocalConfiguration.current
@@ -123,6 +126,9 @@ fun VideoCardLarge(
     val cardBoundsRef = remember { object { var value: LayoutCoordinates? = null } }
     val coverBoundsRef = remember { object { var value: LayoutCoordinates? = null } }
     val infoBoundsRef = remember { object { var value: LayoutCoordinates? = null } }
+    val sharedSourceInstanceId = rememberSaveable(sourceIdentity) {
+        CardPositionManager.newVideoCardSourceInstanceId()
+    }
     val nativeCardSnapshot = rememberNativeVideoCardSnapshotController(sourceIdentity)
     val stationaryCoverRequest = remember(context, coverUrl) {
         ImageRequest.Builder(context)
@@ -181,6 +187,7 @@ fun VideoCardLarge(
                 coverUrl = coverUrl,
                 coverCacheKey = coverUrl,
             ).withMeasuredCoverDecodeSize(sourceCoverBounds),
+            sourceInstanceId = sharedSourceInstanceId,
         )
         nativeCardSnapshot.captureThen(onClick)
     }
@@ -239,7 +246,13 @@ fun VideoCardLarge(
 
     Column(
         modifier = modifier
-            .videoCardSourceAnchor(sourceIdentity, coverShape, landingStyle = NavigationReturnLandingStyle.VIDEO_CARD)
+            .videoCardSourceAnchor(
+                bvid = sourceIdentity,
+                shape = coverShape,
+                landingStyle = NavigationReturnLandingStyle.VIDEO_CARD,
+                sourceLayout = VideoCardSourceLayout.STACKED,
+                sourceInstanceId = sharedSourceInstanceId,
+            )
             .then(nativeCardSnapshot.modifier)
             .onGloballyPositioned { coordinates ->
                 cardBoundsRef.value = coordinates
@@ -249,7 +262,6 @@ fun VideoCardLarge(
             archive = archive,
             coverUrl = coverUrl,
             coverRequest = stationaryCoverRequest,
-            isCollection = isCollection,
             cornerBadgeText = resolvedCornerBadgeText,
             coverShape = coverShape,
             overlayModifier = nativeCardSnapshot.coverOverlayModifier,
@@ -287,7 +299,6 @@ private fun VideoCardLargeCover(
     archive: ArchiveMajor,
     coverUrl: String,
     coverRequest: ImageRequest,
-    isCollection: Boolean,
     cornerBadgeText: String?,
     coverShape: androidx.compose.ui.graphics.Shape,
     overlayModifier: Modifier = Modifier,
@@ -314,8 +325,7 @@ private fun VideoCardLargeCover(
         }
 
         Box(modifier = Modifier.fillMaxSize().then(overlayModifier)) {
-        val badgeText = cornerBadgeText ?: if (isCollection) stringResource(R.string.w11_collection) else null
-        if (!badgeText.isNullOrBlank()) {
+        if (!cornerBadgeText.isNullOrBlank()) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -324,7 +334,7 @@ private fun VideoCardLargeCover(
                     .padding(horizontal = AppSpacingTokens.ExtraSmall + AppSpacingTokens.Micro, vertical = AppSpacingTokens.Micro)
             ) {
                 AppText(
-                    text = badgeText,
+                    text = cornerBadgeText,
                     fontSize = MaterialTheme.typography.labelSmall.fontSize,
                     fontWeight = FontWeight.Bold,
                     color = AppContentColors.onAccent()

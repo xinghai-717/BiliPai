@@ -80,6 +80,8 @@ import com.android.purebilibili.core.ui.blur.BlurStyles
 import com.android.purebilibili.core.ui.blur.currentUnifiedBlurIntensity
 import com.android.purebilibili.feature.dynamic.isDynamicUpPanelItemSelected
 import com.android.purebilibili.feature.dynamic.isDynamicUpPanelShortcut
+import com.android.purebilibili.feature.dynamic.resolveDynamicUpPanelMenu
+import com.android.purebilibili.feature.dynamic.rememberDynamicWallpaperColor
 import com.android.purebilibili.feature.dynamic.resolveDynamicSidebarWidth
 import com.android.purebilibili.core.ui.blur.rememberRecoverableHazeState
 import com.android.purebilibili.core.ui.blur.rememberChromeBackdropSource
@@ -286,29 +288,20 @@ fun DynamicSidebar(
         }
     }
 
-    // 侧边栏容器 - Glassmorphism 升级版
+    // 将底色和静态壁纸一并交给录制层，避免容器和列表重复叠色。
+    val sidebarBackground = if (glassWallpaperSidebar) {
+        val tint = rememberDynamicWallpaperColor(sidebar = true) ?: sidebarContainerColor
+        val base = if (wallpaperSource != null) {
+            Modifier.sharedGlobalWallpaperBackground(AppSurfaceTokens.surface())
+        } else Modifier
+        base.background(tint)
+    } else Modifier.background(sidebarContainerColor)
     Box(
         modifier = modifier
             .width(animatedWidth.dp)
             .fillMaxHeight()
-            .clip(androidx.compose.ui.graphics.RectangleShape) // [修复] 直角
-            // Glass GLOBAL mode replays the same full-window wallpaper as the feed. Keep
-            // the native sidebar's protective fill and header blur when glass is disabled.
-            .then(
-                if (glassWallpaperSidebar) {
-                    Modifier
-                        .then(
-                            if (wallpaperSource != null) {
-                                Modifier.sharedGlobalWallpaperBackground(AppSurfaceTokens.surface())
-                            } else {
-                                // Animated wallpapers stay in the full-window root player.
-                                // Reveal it directly rather than painting a separate panel.
-                                Modifier
-                            }
-                        )
-                        .background(AppSurfaceTokens.surface().copy(alpha = 0.12f))
-                } else Modifier.background(sidebarContainerColor)
-            )
+            .clip(androidx.compose.ui.graphics.RectangleShape)
+            .then(if (sidebarBackdropSource == null) sidebarBackground else Modifier)
     ) {
         // 内容层 - 使用 Box 重新组织布局以支持模糊
         Box(modifier = Modifier.fillMaxSize()) {
@@ -324,17 +317,7 @@ fun DynamicSidebar(
                 modifier = Modifier
                     .fillMaxSize()
                     .then(sidebarBackdropSource?.modifier ?: Modifier)
-                    .then(
-                        if (sidebarBackdropSource != null) {
-                            // 将壁纸一起录入背景；玻璃关闭时仍使用原生侧栏底色。
-                            if (glassWallpaperSidebar && wallpaperSource != null) {
-                                Modifier.sharedGlobalWallpaperBackground(AppSurfaceTokens.surface())
-                                    .background(AppSurfaceTokens.surface().copy(alpha = 0.12f))
-                            } else Modifier.background(
-                                if (glassWallpaperSidebar) Color.Transparent else sidebarContainerColor
-                            )
-                        } else Modifier
-                    )
+                    .then(if (sidebarBackdropSource != null) sidebarBackground else Modifier)
                     .then(
                         if (glassWallpaperSidebar ||
                             !com.android.purebilibili.core.ui.blur.LocalChromeBackdropRecordingAllowed.current
@@ -350,7 +333,6 @@ fun DynamicSidebar(
                             selectedUserId = selectedUserId,
                             isSelected = selectedUserId == null,
                             showLabel = isExpanded,
-                            allowManageMenu = false,
                             onClick = { onUserClick(allUser.uid) },
                             onLiveClick = onLiveClick,
                             onTogglePin = { onTogglePin(allUser.uid) },
@@ -439,7 +421,6 @@ fun DynamicSidebar(
                         enabled = shouldAnimate,
                         itemModifier = Modifier.animateItem(),
                         content = {
-                            val isShortcut = isDynamicUpPanelShortcut(user.uid, selfUid)
                             SidebarUserItem(
                                 user = user,
                                 selfUid = selfUid,
@@ -447,7 +428,6 @@ fun DynamicSidebar(
                                 isSelected = isDynamicUpPanelItemSelected(selectedUserId, user.uid),
                                 showLabel = isExpanded,
                                 showUnreadBadge = user.uid in uplistUpdateMids,
-                                allowManageMenu = !isShortcut,
                                 onClick = appActionWithFeedback { onUserClick(user.uid) },
                                 onLiveClick = onLiveClick,
                                 onTogglePin = { onTogglePin(user.uid) },
@@ -665,7 +645,6 @@ fun SidebarUserItem(
     showLabel: Boolean,
     selectedUserId: Long? = null,
     showUnreadBadge: Boolean = false,
-    allowManageMenu: Boolean = true,
     onClick: () -> Unit,
     onLiveClick: (Long, String, String) -> Unit,
     onTogglePin: () -> Unit,
@@ -675,6 +654,7 @@ fun SidebarUserItem(
     val glassMenuAvailable = com.android.purebilibili.core.ui.components.appGlassMenuAvailable()
     val displayName = if (user.isHidden) stringResource(R.string.w11_user_hidden_suffix_fmt, user.name) else user.name
     val isAllShortcut = isDynamicUpPanelAllShortcut(user.uid)
+    val menu = resolveDynamicUpPanelMenu(user.uid, selfUid)
     val navigationColors = com.android.purebilibili.core.ui.AppInteractionColors.nativeNavigation()
     val accentColor = navigationColors?.selectedContent
         ?: AppContentColors.selectionAccent(LocalAppThemeConfig.current.liquidGlassEnabled)
@@ -690,7 +670,7 @@ fun SidebarUserItem(
         label = "sidebarUserFocusAlpha",
     )
 
-    DynamicUserMenuAnchor(user, enabled = allowManageMenu, onOpen = { showMenu = true }) { avatarModifier, menuSource ->
+    DynamicUserMenuAnchor(user, enabled = menu.canHide, onOpen = { showMenu = true }) { avatarModifier, menuSource ->
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
@@ -705,7 +685,7 @@ fun SidebarUserItem(
                             onClick = onClick
                         )
                     },
-                    onLongClick = if (glassMenuAvailable) null else ({ if (allowManageMenu) showMenu = true })
+                    onLongClick = if (glassMenuAvailable || !menu.canHide) null else ({ showMenu = true })
                 )
                 .padding(vertical = AppSpacingTokens.Small) // 内部间距
                 .graphicsLayer { alpha = animatedAlpha }
@@ -720,7 +700,11 @@ fun SidebarUserItem(
                             text = displayName,
                             fontSize = MaterialTheme.typography.labelSmall.fontSize,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                            color = if (isSelected) accentColor else AppContentColors.secondaryText(),
+                            color = when {
+                                isSelected -> accentColor
+                                LocalGlobalWallpaperBackdropVisible.current -> AppContentColors.primaryText()
+                                else -> AppContentColors.secondaryText()
+                            },
                             textAlign = TextAlign.Center,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -769,7 +753,7 @@ fun SidebarUserItem(
                 }
                 if (showUnreadBadge) {
                     DynamicUpUpdateRedDot(
-                        modifier = Modifier.align(Alignment.BottomStart)
+                        modifier = Modifier.align(Alignment.TopEnd)
                     )
                 }
             }
@@ -782,13 +766,15 @@ fun SidebarUserItem(
             modifier = if (com.android.purebilibili.core.ui.components.appGlassMenuAvailable()) Modifier
                 else Modifier.background(MaterialTheme.colorScheme.surfaceContainer) // 自适应菜单背景
         ) {
-            AppDropdownMenuItem(
-                text = { AppText(stringResource(if (user.isPinned) R.string.w11_unpin else R.string.w11_pin), color = AppContentColors.primaryText()) },
-                onClick = {
-                    showMenu = false
-                    onTogglePin()
-                }
-            )
+            if (menu.canPin) {
+                AppDropdownMenuItem(
+                    text = { AppText(stringResource(if (user.isPinned) R.string.w11_unpin else R.string.w11_pin), color = AppContentColors.primaryText()) },
+                    onClick = {
+                        showMenu = false
+                        onTogglePin()
+                    }
+                )
+            }
             AppDropdownMenuItem(
                 text = { AppText(stringResource(if (user.isHidden) R.string.w11_unhide else R.string.w11_hide), color = AppContentColors.primaryText()) },
                 onClick = {

@@ -49,7 +49,9 @@ import com.android.purebilibili.feature.home.components.BiliPaiImmersiveTopBar
 import com.android.purebilibili.feature.home.components.shouldUseBiliPaiProgressiveTopBlur
 import com.android.purebilibili.core.ui.blur.LocalChromeBackdropRecordingAllowed
 import com.android.purebilibili.core.ui.blur.rememberChromeBackdropSource
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -75,7 +77,12 @@ import com.android.purebilibili.core.ui.isMiuixNonGlassEnabled
 import com.android.purebilibili.core.ui.rememberAppTopBarCollapseBehavior
 import com.android.purebilibili.R
 import com.android.purebilibili.feature.settings.rememberSettingsVector
-import com.android.purebilibili.core.ui.components.AppIconButton
+import com.android.purebilibili.core.ui.transition.AppTopBarBackCapsule
+import com.android.purebilibili.core.ui.transition.LocalNavBackButtonAutoLabel
+import com.android.purebilibili.core.ui.transition.NavBackButtonLabelSpec
+import com.android.purebilibili.feature.settings.LocalSettingsContainerOwner
+import com.android.purebilibili.feature.settings.screen.settingsHasPersistentPanes
+import com.android.purebilibili.navigation3.BiliPaiNavKey
 import com.android.purebilibili.core.ui.components.AppPreferenceIconTreatment
 import com.android.purebilibili.core.ui.components.AppPreferenceGroupPresentation
 import com.android.purebilibili.core.ui.components.LocalAppPreferenceIconTreatment
@@ -145,6 +152,17 @@ internal fun SettingsBottomBarScrollEffect(listState: LazyListState) {
     }
 }
 
+/**
+ * 设置页返回按钮统一保持精简圆形图标，不再在二级设置页追加父级文字胶囊。
+ */
+internal fun resolveSettingsSubpageBackLabel(
+    @Suppress("UNUSED_PARAMETER") owner: BiliPaiNavKey?,
+    @Suppress("UNUSED_PARAMETER") hasPersistentPanes: Boolean,
+    @Suppress("UNUSED_PARAMETER") screenWidthDp: Int,
+    @Suppress("UNUSED_PARAMETER") settingsLabelText: String,
+    @Suppress("UNUSED_PARAMETER") currentPageTitle: String = "",
+): NavBackButtonLabelSpec? = null
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SettingsPageScaffold(
@@ -160,6 +178,7 @@ internal fun SettingsPageScaffold(
     topBarStyle: AppTopBarStyle = AppTopBarStyle.CENTERED,
     // 显式整页背景可延伸到系统栏；未提供时保留 MD3 / Miuix 原生及玻璃默认底色。
     pageBackgroundModifier: Modifier? = null,
+    backLabel: NavBackButtonLabelSpec? = null,
     actions: @Composable RowScope.() -> Unit = {},
     header: (@Composable () -> Unit)? = null,
     glassSearchHeader: (@Composable (Backdrop?) -> Unit)? = null,
@@ -227,10 +246,10 @@ internal fun SettingsPageScaffold(
         AppUiStyle.MIUIX -> AppSurfaceTokens.chromeBackground()
         AppUiStyle.MATERIAL3 -> AppSurfaceTokens.groupedListContainer()
     }
-    val miuixWallpaperPage = LocalAppUiStyle.current == AppUiStyle.MIUIX &&
-        LocalGlobalWallpaperBackdropVisible.current && pageBackgroundModifier == null
+    val wallpaperPage = LocalGlobalWallpaperBackdropVisible.current && pageBackgroundModifier == null
+    val miuixWallpaperPage = LocalAppUiStyle.current == AppUiStyle.MIUIX && wallpaperPage
     val showsRootMovingWallpaper = LocalGlobalWallpaperBackdropVisible.current && LocalRootOwnsMovingWallpaper.current
-    val usesTransparentChrome = pageBackgroundModifier != null || miuixWallpaperPage
+    val usesTransparentChrome = pageBackgroundModifier != null || wallpaperPage
     val headerMaterial = if (hazeState != null) {
         Modifier
             .unifiedBlur(hazeState = hazeState, surfaceType = BlurSurfaceType.HEADER)
@@ -245,7 +264,7 @@ internal fun SettingsPageScaffold(
         // Settings-only Miuix icons; shared defaults and MD3 remain unchanged in both glass states.
         com.android.purebilibili.core.ui.components.LocalAppPreferenceIconColors provides
             com.android.purebilibili.feature.settings.settingsIconColors(),
-        LocalAppPreferenceGroupPresentation provides if (LocalAppUiStyle.current == AppUiStyle.MIUIX) {
+        LocalAppPreferenceGroupPresentation provides if (LocalAppUiStyle.current == AppUiStyle.MIUIX || wallpaperPage) {
             AppPreferenceGroupPresentation.CARD
         } else {
             AppPreferenceGroupPresentation.FLAT
@@ -262,7 +281,7 @@ internal fun SettingsPageScaffold(
                     enabled = progressiveBlurEnabled,
                     headerBlurActive = hazeReady,
                     surfaceColor = if (pageBackgroundModifier == null) pageContainerColor else Color.Transparent,
-                    fadeEnabled = (fadeActive && pageBackgroundModifier == null) || miuixWallpaperPage,
+                    fadeEnabled = (fadeActive && pageBackgroundModifier == null) || wallpaperPage,
                     opaqueBackgroundFallback = !usesTransparentChrome,
                 ) {
                     AppTopBar(
@@ -272,18 +291,34 @@ internal fun SettingsPageScaffold(
                             settingsContentWidth
                         } else headerMaterial,
                         navigationIcon = {
-                            // 设置页自行提供导航边距；不修改共用顶栏默认值，玻璃与原生路径共用。
+                            val currentOwner = LocalSettingsContainerOwner.current
+                            val hasPersistentPanes = settingsHasPersistentPanes()
+                            val screenWidthDp = LocalConfiguration.current.screenWidthDp
+                            val settingsLabelText = stringResource(R.string.settings_title)
+                            val autoParentBackLabel = LocalNavBackButtonAutoLabel.current
+                                ?.takeIf { it.text.trim() != title.trim() }
+                            val resolvedBackLabel = backLabel
+                                ?: autoParentBackLabel
+                                ?: resolveSettingsSubpageBackLabel(
+                                    owner = currentOwner,
+                                    hasPersistentPanes = hasPersistentPanes,
+                                    screenWidthDp = screenWidthDp,
+                                    settingsLabelText = settingsLabelText,
+                                    currentPageTitle = title,
+                                )
+                            val backIcon = rememberSettingsVector(R.drawable.ph_arrow_left_24) { rememberAppBackIcon() }
+                            // 设置页自行提供导航边距；显式胶囊锚点直接落在按钮本体，避免将 start padding 误算进胶囊宽度。
                             Box(modifier = Modifier.padding(start = navigationStartInset)) {
                                 AdaptivePlainTooltipBox(
                                     text = backContentDescription,
                                     enabled = true,
                                 ) {
-                                    AppIconButton(onClick = onBack) {
-                                        AppIcon(
-                                            imageVector = rememberSettingsVector(R.drawable.ph_arrow_left_24) { rememberAppBackIcon() },
-                                            contentDescription = backContentDescription,
-                                        )
-                                    }
+                                    AppTopBarBackCapsule(
+                                        onClick = onBack,
+                                        contentDescription = backContentDescription,
+                                        label = resolvedBackLabel,
+                                        icon = backIcon,
+                                    )
                                 }
                             }
                         },

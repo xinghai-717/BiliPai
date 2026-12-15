@@ -60,6 +60,7 @@ class DanmakuController(private var mDanmakuView: View): ConfigChangeListener, I
 
     @Volatile
     private var mIsPlaying = false
+    internal val densityTracker = DanmakuDensity()
     private val renderClock = RenderClock()
     internal val renderTimeMs: Long get() = renderClock.timeMs
     @Volatile
@@ -111,6 +112,7 @@ class DanmakuController(private var mDanmakuView: View): ConfigChangeListener, I
         synchronized(renderLock) {
             mIsPlaying = false
             renderClock.reset()
+            densityTracker.reset()
             mDataManager.onStop()
             mRenderEngine.clear(LAYER_TYPE_UNDEFINE)
             mRenderEngine.trimCachePool()
@@ -169,6 +171,7 @@ class DanmakuController(private var mDanmakuView: View): ConfigChangeListener, I
      */
     fun setData(dataList: List<DanmakuData>, current: Long = 0) {
         val shouldInvalidate = synchronized(renderLock) {
+            densityTracker.reset()
             mDataManager.setData(dataList)
             if (current > 0) {
                 mDataManager.onPlay(current)
@@ -190,6 +193,7 @@ class DanmakuController(private var mDanmakuView: View): ConfigChangeListener, I
 
     fun seekTimeline(playTime: Long) {
         synchronized(renderLock) {
+            densityTracker.reset()
             mDataManager.seekTo(playTime)
         }
         mDanmakuView.postInvalidateCompat()
@@ -394,6 +398,11 @@ class DanmakuController(private var mDanmakuView: View): ConfigChangeListener, I
                         }
                     }
                 }
+                densityTracker.update(
+                    typesettingCount,
+                    renderTimeMs,
+                    if (scheduleImmediateNextFrame) 0L else scheduleDelayedNextFrameMs,
+                )
                 if (profileEnabled) {
                     mProfiler.profilerDrawTimeCost(canvas, t0, t1, t2, t3, t4)
                 }

@@ -1,6 +1,7 @@
 package com.android.purebilibili.feature.video.ui.overlay
 
 import com.android.purebilibili.data.model.response.RelatedVideo
+import com.android.purebilibili.data.model.response.VideoshotData
 import com.android.purebilibili.data.model.response.ViewPoint
 import com.android.purebilibili.feature.video.progress.PbpRidgeDensity
 import com.android.purebilibili.feature.video.progress.PbpRidgeSample
@@ -16,6 +17,8 @@ import com.android.purebilibili.core.store.LongPressSpeedSlideMode
 import com.android.purebilibili.feature.video.ui.section.formatLongPressSpeedLabel
 import com.android.purebilibili.feature.video.ui.section.isLongPressSpeedAnchorTick
 import com.android.purebilibili.feature.video.ui.section.resolveLongPressContinuousSlideSpeed
+import com.android.purebilibili.feature.video.ui.section.LONG_PRESS_CONTINUOUS_SPEED_DEADZONE_DP
+import com.android.purebilibili.feature.video.ui.section.LONG_PRESS_CONTINUOUS_SPEED_STEP_DP
 import com.android.purebilibili.feature.video.ui.section.resolveLongPressSlideSpeed
 import com.android.purebilibili.feature.video.ui.section.resolvePinchZoomReleaseScale
 import com.android.purebilibili.feature.video.ui.section.shouldTriggerPortraitSwipeDownMinimize
@@ -27,6 +30,20 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class VideoProgressScrubbingPolicyTest {
+    @Test
+    fun continuousSpeedCoversRangeWithinShortSwipeAtDifferentDensities() {
+        for (density in listOf(1f, 2.75f, 4f)) {
+            fun speed(dragDp: Float) = resolveLongPressContinuousSlideSpeed(
+                2f, dragDp * density, LONG_PRESS_CONTINUOUS_SPEED_DEADZONE_DP * density,
+                LONG_PRESS_CONTINUOUS_SPEED_STEP_DP * density,
+            )
+            assertEquals(2f, speed(16f))
+            assertEquals(2.1f, speed(25f))
+            assertEquals(0.5f, speed(-110f))
+            assertEquals(5f, speed(200f))
+        }
+    }
+
 
     @Test
     fun `fine scrubbing enters and exits with hysteresis and respects toggle`() {
@@ -608,6 +625,64 @@ class VideoProgressScrubbingPolicyTest {
     }
 
     @Test
+    fun disabledFineSeekOnlyOffersOnIntentionalUpwardReleaseAndKeepsNormalTarget() {
+        val session = ProgressScrubSession()
+        val disabled = VideoProgressScrubbingConfig(fineScrubbingEnabled = false, snapAndOriginCancelEnabled = false)
+        fun start() = session.start(20_000L, 200f, 100f, 1000f, 100_000L, false)
+        fun move(y: Float, allowed: Boolean = true) = session.update(
+            touchX = 600f, touchY = y, containerWidthPx = 1000f, durationMs = 100_000L,
+            config = disabled, allowFineScrubbing = allowed, enterFinePx = 36f, exitFinePx = 12f,
+            snapPoints = emptyList(),
+        )
+        start()
+        move(65f)
+        assertFalse(session.shouldOfferFineScrubbingOnRelease())
+        val upward = move(64f)
+        assertFalse(upward.fineScrubbingActive)
+        assertFalse(upward.enteredFineScrubbing)
+        assertTrue(session.shouldOfferFineScrubbingOnRelease())
+        assertEquals(60_000L, session.resolveCommitPositionMs())
+        move(80f)
+        assertTrue(session.shouldOfferFineScrubbingOnRelease())
+        move(88f)
+        assertFalse(session.shouldOfferFineScrubbingOnRelease())
+        move(0f, allowed = false)
+        assertFalse(session.shouldOfferFineScrubbingOnRelease())
+        move(0f)
+        start()
+        assertFalse(session.shouldOfferFineScrubbingOnRelease())
+    }
+
+    @Test
+    fun returningToOriginCancelsBothSeekAndEnableOffer() {
+        val session = ProgressScrubSession()
+        session.start(50_000L, 250f, 100f, 1000f, 100_000L, true)
+        fun move(x: Float) = session.update(
+            touchX = x, touchY = 10f, containerWidthPx = 1000f, durationMs = 100_000L,
+            config = VideoProgressScrubbingConfig(fineScrubbingEnabled = false, relativeDragEnabled = true),
+            allowFineScrubbing = true, enterFinePx = 36f, exitFinePx = 12f, snapPoints = emptyList(),
+        )
+        move(450f)
+        assertTrue(session.shouldOfferFineScrubbingOnRelease())
+        move(255f)
+        assertNull(session.resolveCommitPositionMs())
+        assertFalse(session.shouldOfferFineScrubbingOnRelease())
+    }
+
+    @Test
+    fun expiredGuideLeavesHoverAndSnapFeedbackVisible() {
+        fun label(relative: Boolean, hover: Boolean = false, snap: String? = null) =
+            resolveProgressSeekPreviewStatusLabel(
+                isPointerHovering = hover, activeSnapLabel = snap, isFineScrubbingActive = false,
+                fineScrubbingAllowed = true, relativeDragEnabled = relative, showFineScrubbingGuide = false,
+            )
+        assertNull(label(false))
+        assertNull(label(true))
+        assertEquals("松手取消跳转", label(false, snap = "松手取消跳转"))
+        assertNotNull(label(false, hover = true))
+    }
+
+    @Test
     fun `seek preview status label prioritizes hover and snap before relative drag hint`() {
         assertEquals(
             "手写笔/指针悬停预览 · 点击跳转",
@@ -649,5 +724,174 @@ class VideoProgressScrubbingPolicyTest {
                 relativeDragEnabled = true,
             )
         )
+    }
+
+    @Test
+    fun `filmstrip step ms follows videoshot timeline cadence and clamps cleanly`() {
+        val shotWithTimeline = VideoshotData(
+            image = listOf("https://example.com/1.jpg"),
+            index = listOf(0L, 5L, 10L, 15L, 20L),
+        )
+        assertEquals(
+            5_000L,
+            resolveFilmstripStepMs(durationMs = 120_000L, videoshotData = shotWithTimeline),
+        )
+
+        val shotWithoutTimeline = VideoshotData(
+            img_x_len = 10,
+            img_y_len = 10,
+            image = listOf("https://example.com/1.jpg"),
+            index = emptyList(),
+        )
+        assertEquals(
+            6_000L,
+            resolveFilmstripStepMs(durationMs = 600_000L, videoshotData = shotWithoutTimeline),
+        )
+
+        // 无雪碧图时按 duration / 40 并限制在 2s..15s
+        assertEquals(2_000L, resolveFilmstripStepMs(durationMs = 30_000L, videoshotData = null))
+        assertEquals(15_000L, resolveFilmstripStepMs(durationMs = 3_600_000L, videoshotData = null))
+    }
+
+    @Test
+    fun `visible filmstrip tiles translate smoothly and clamp at start and end boundaries`() {
+        val stripWidth = 800f
+        val tileWidth = 100f
+        val stepMs = 10_000L
+        val durationMs = 105_000L
+
+        // 位于起点 0ms 时，第 0 帧左边缘对齐中心针 (400px)，左侧留空表示片头边界
+        val atStart = resolveVisibleFilmstripTiles(
+            centerPositionMs = 0L,
+            durationMs = durationMs,
+            stripWidthPx = stripWidth,
+            tileWidthPx = tileWidth,
+            stepMs = stepMs,
+        )
+        assertTrue(atStart.isNotEmpty())
+        assertEquals(0, atStart.first().tileIndex)
+        assertEquals(400f, atStart.first().leftPx, 0.01f)
+
+        // 中段平移 2500ms（0.25 格）时，每个可见格向左平滑移动 25px
+        val midA = resolveVisibleFilmstripTiles(
+            centerPositionMs = 50_000L,
+            durationMs = durationMs,
+            stripWidthPx = stripWidth,
+            tileWidthPx = tileWidth,
+            stepMs = stepMs,
+        )
+        val midB = resolveVisibleFilmstripTiles(
+            centerPositionMs = 52_500L,
+            durationMs = durationMs,
+            stripWidthPx = stripWidth,
+            tileWidthPx = tileWidth,
+            stepMs = stepMs,
+        )
+        val tile5A = midA.first { it.tileIndex == 5 }
+        val tile5B = midB.first { it.tileIndex == 5 }
+        assertEquals(400f, tile5A.leftPx, 0.01f)
+        assertEquals(375f, tile5B.leftPx, 0.01f)
+
+        // 末尾 105s（半格尾帧）时，最后一个 tile 宽度为 50px 且右边缘正好对齐中心针 (400px)
+        val atEnd = resolveVisibleFilmstripTiles(
+            centerPositionMs = durationMs,
+            durationMs = durationMs,
+            stripWidthPx = stripWidth,
+            tileWidthPx = tileWidth,
+            stepMs = stepMs,
+        )
+        val lastTile = atEnd.last()
+        assertEquals(10, lastTile.tileIndex)
+        assertEquals(50f, lastTile.widthPx, 0.01f)
+        assertEquals(400f, lastTile.leftPx + lastTile.widthPx, 0.01f)
+    }
+
+    @Test
+    fun `filmstrip dimensions and active chapter label resolve across viewport widths`() {
+        val narrow = resolveFilmstripDimensions(containerWidthDp = 300f, videoshotData = null)
+        val portrait = resolveFilmstripDimensions(containerWidthDp = 390f, videoshotData = null)
+        val landscape = resolveFilmstripDimensions(containerWidthDp = 840f, videoshotData = null)
+        val tablet = resolveFilmstripDimensions(containerWidthDp = 1080f, videoshotData = null)
+
+        assertTrue(narrow.stripHeightDp < portrait.stripHeightDp)
+        assertTrue(portrait.stripHeightDp < landscape.stripHeightDp)
+        assertTrue(landscape.stripHeightDp < tablet.stripHeightDp)
+
+        val chapters = listOf(
+            ViewPoint(content = "开场白", from = 0, to = 60),
+            ViewPoint(content = "核心体验", from = 60, to = 180),
+            ViewPoint(content = "总结", from = 180, to = 0),
+        )
+        assertEquals("开场白", resolveActiveChapterLabelAtPosition(chapters, 30_000L))
+        assertEquals("核心体验", resolveActiveChapterLabelAtPosition(chapters, 120_000L))
+        assertEquals("总结", resolveActiveChapterLabelAtPosition(chapters, 210_000L))
+        assertNull(resolveActiveChapterLabelAtPosition(emptyList(), 30_000L))
+    }
+
+    @Test
+    fun `absolute scrub session reanchors smoothly when exiting fine scrubbing instead of jumping to raw touchX`() {
+        val durationMs = 400_000L
+        val session = ProgressScrubSession()
+        val config = VideoProgressScrubbingConfig(
+            fineScrubbingEnabled = true,
+            snapAndOriginCancelEnabled = false,
+            relativeDragEnabled = false,
+        )
+        // 绝对模式起手点在 50% 宽度 -> 200s
+        val start = session.start(
+            originPositionMs = 100_000L,
+            touchX = 500f,
+            touchY = 100f,
+            containerWidthPx = 1000f,
+            durationMs = durationMs,
+            relativeDragEnabled = false,
+        )
+        assertEquals(200_000L, start.targetPositionMs)
+
+        // 上滑进入精准时间轴并向右滑 200px（宽度 20%）-> 4x 精度移动 +20s（200s -> 220s）
+        val fineMove = session.update(
+            touchX = 700f,
+            touchY = 10f,
+            containerWidthPx = 1000f,
+            durationMs = durationMs,
+            config = config,
+            allowFineScrubbing = true,
+            enterFinePx = 80f,
+            exitFinePx = 20f,
+            snapPoints = emptyList(),
+        )
+        assertTrue(fineMove.fineScrubbingActive)
+        assertEquals(220_000L, fineMove.targetPositionMs)
+
+        // 下滑退出精准时间轴但 touchX 保持 700f：
+        // 若直接切回绝对映射会瞬跳到 280s；重锚后应留在 220s
+        val exitFineStationary = session.update(
+            touchX = 700f,
+            touchY = 95f,
+            containerWidthPx = 1000f,
+            durationMs = durationMs,
+            config = config,
+            allowFineScrubbing = true,
+            enterFinePx = 80f,
+            exitFinePx = 20f,
+            snapPoints = emptyList(),
+        )
+        assertFalse(exitFineStationary.fineScrubbingActive)
+        assertEquals(220_000L, exitFineStationary.targetPositionMs)
+
+        // 退出后继续向右滑 50px（宽度 5%）-> 从 220s 平滑增加 20s 到 240s
+        val afterExitMove = session.update(
+            touchX = 750f,
+            touchY = 95f,
+            containerWidthPx = 1000f,
+            durationMs = durationMs,
+            config = config,
+            allowFineScrubbing = true,
+            enterFinePx = 80f,
+            exitFinePx = 20f,
+            snapPoints = emptyList(),
+        )
+        assertFalse(afterExitMove.fineScrubbingActive)
+        assertEquals(240_000L, afterExitMove.targetPositionMs)
     }
 }

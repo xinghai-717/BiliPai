@@ -18,9 +18,11 @@ import androidx.compose.ui.layout.boundsInWindow
 import com.android.purebilibili.core.ui.LocalComponentMotionEnabled
 import com.android.purebilibili.core.ui.LocalSystemReduceMotion
 import com.android.purebilibili.core.ui.rememberVisualWorkActive
-import com.android.purebilibili.core.ui.transition.VideoCardSourceAnchor
 import com.android.purebilibili.core.ui.transition.NavigationReturnLanding
+import com.android.purebilibili.core.ui.transition.VideoCardSourceAnchor
+import com.android.purebilibili.feature.settings.SettingsSharedContainerOrigin
 import java.lang.ref.WeakReference
+import java.util.WeakHashMap
 import kotlin.math.max
 import kotlin.math.min
 
@@ -55,9 +57,11 @@ internal class SystemWindowControlNeighbor(
 ) {
     class Motion(val phase: SystemWindowMotionPhase, val direction: Offset)
     class SharedMotion(
-        val origin: com.android.purebilibili.feature.settings.SettingsSharedContainerOrigin,
+        val origin: SettingsSharedContainerOrigin,
         val direction: Offset,
+        val maxTravelDp: Float = 6f,
     )
+
     var coordinates: LayoutCoordinates? = null
     var motion by mutableStateOf<Motion?>(null)
     var sharedMotion by mutableStateOf<SharedMotion?>(null)
@@ -73,26 +77,41 @@ internal class SystemWindowControlNeighbor(
 
     // 仅变换绘制层，不改变槽位、原生组件尺寸和系统窗口的来源落点。
     val modifier: Modifier = Modifier.graphicsLayer {
-        val event = motion
         val shared = sharedMotion
+        val event = motion
         val bounds = shared?.origin?.sharedBounds
-        val amount = if (shared != null && bounds != null && shared.origin.available) {
-            // 展开、预测返回和取消都跟随共享边界；两端为零，不在落位后补弹。
-            navigationSharedNeighborPressure(bounds.open.value)
-        } else if (shared != null) 0f else pressure.value
-        val direction = shared?.direction ?: event?.direction ?: Offset.Zero
-        applyControlNeighborPressure(amount, direction)
+        if (shared != null && bounds != null && shared.origin.available &&
+            bounds.captureGeneration == shared.origin.captureGeneration
+        ) {
+            // 展开、预测返回和取消都跟随共享边界；两端归零，不在落位回弹时牵动相邻组件。
+            applyControlNeighborPressure(
+                pressure = navigationSharedNeighborPressure(bounds.open.value),
+                direction = shared.direction,
+                maxTravelDp = shared.maxTravelDp,
+            )
+        } else if (shared != null) {
+            applyControlNeighborPressure(0f, shared.direction, shared.maxTravelDp)
+        } else if (event != null) {
+            applyControlNeighborPressure(pressure.value, event.direction)
+        }
     }
 }
+
+private class SharedNeighborLink(
+    val neighbor: WeakReference<SystemWindowControlNeighbor>,
+    val direction: Offset,
+)
 
 /** 按打开时的实例保存邻项；回收后的项目或另一个窗口不能接替返回联动。 */
 internal object SystemWindowControlNeighbors {
     private val controls = mutableSetOf<SystemWindowControlNeighbor>()
+    private val sharedLinks = WeakHashMap<SettingsSharedContainerOrigin, List<SharedNeighborLink>>()
 
     fun attach(control: SystemWindowControlNeighbor) { controls.add(control) }
     fun detach(control: SystemWindowControlNeighbor) {
         controls.remove(control)
         control.coordinates = null
+        control.sharedMotion = null
         control.groupLanding.clear()
     }
 
@@ -117,13 +136,19 @@ internal object SystemWindowControlNeighbors {
     }
 
     fun beginGroupNavigation(source: SystemWindowControlNeighbor) {
-        val group = source.motionGroup as? NavigationControlMotionGroupState ?: return
-        group.sharedReturn = null
-        group.systemReturn = null
-        controls.filter { it.motionGroup === group }.forEach {
-            it.groupLanding.clear()
-            it.motion = null
-            it.sharedMotion = null
+        val group = source.motionGroup as? NavigationControlMotionGroupState
+        if (group != null) {
+            group.sharedReturn = null
+            group.systemReturn = null
+            controls.filter { it.motionGroup === group }.forEach {
+                it.groupLanding.clear()
+                it.motion = null
+                it.sharedMotion = null
+            }
+        } else {
+            source.groupLanding.clear()
+            source.motion = null
+            source.sharedMotion = null
         }
     }
 
@@ -132,55 +157,68 @@ internal object SystemWindowControlNeighbors {
             !it.pressure.isRunning && it.motion?.phase?.running != true
         }
 
-    private fun captureGroupLanding(
+    private fun selectCandidates(
         source: SystemWindowControlNeighbor,
         sourceBounds: Rect,
-        neighbors: List<Pair<SystemWindowControlNeighbor, Offset>>,
-    ): (() -> Unit)? {
-        val group = source.motionGroup as? NavigationControlMotionGroupState ?: return null
-        val sourceReference = WeakReference(source)
-        val members = if (group.landAdjacentOnly) {
-            // 同一方向只回弹最近的控件，避免可见列表整列响应。
-            val nearest = neighbors.groupBy { it.second }.values.map { candidates ->
-                candidates.minBy { (neighbor, _) ->
-                    val center = requireNotNull(neighbor.visibleBounds()).center
-                    (center - sourceBounds.center).getDistance()
-                }.first
-            }
-            listOf(source) + nearest
-        } else {
-            controls.filter {
-                it.eligible && it.motionGroup === group && it.view === source.view && it.route == source.route
-            }
+        landAdjacentOnly: Boolean,
+    ): List<Triple<SystemWindowControlNeighbor, Offset, Float>> {
+        val all = controls.mapNotNull { candidate ->
+            val dir = direction(source, sourceBounds, candidate) ?: return@mapNotNull null
+            val neighborCenter = candidate.visibleBounds()?.center ?: return@mapNotNull null
+            val distancePx = (neighborCenter - sourceBounds.center).getDistance()
+            Triple(candidate, dir, distancePx)
         }
-        val memberReferences = members.map(::WeakReference)
-        return {
-            val current = sourceReference.get()
-            if (current != null && current in controls) memberReferences.forEach { reference ->
-                reference.get()?.takeIf { it in controls && it.motionGroup === group }?.let {
-                    it.groupLanding.request()
-                }
-            }
+        if (!landAdjacentOnly) return all
+        return all.groupBy { it.second }.values.map { sameDirection ->
+            sameDirection.minBy { it.third }
         }
+    }
+
+    private fun linkSourceToOrigin(
+        source: SystemWindowControlNeighbor,
+        origin: SettingsSharedContainerOrigin,
+        landAdjacentOnly: Boolean,
+        maxTravelDp: Float,
+    ) {
+        if (!source.eligible) return
+        val bounds = source.visibleBounds() ?: return
+        val selected = selectCandidates(source, bounds, landAdjacentOnly)
+        if (selected.isEmpty()) return
+        val links = selected.map { (neighbor, dir, _) ->
+            neighbor.motion = null
+            neighbor.sharedMotion = SystemWindowControlNeighbor.SharedMotion(
+                origin = origin,
+                direction = dir,
+                maxTravelDp = maxTravelDp,
+            )
+            SharedNeighborLink(
+                neighbor = WeakReference(neighbor),
+                direction = dir,
+            )
+        }
+        sharedLinks[origin] = links
     }
 
     fun linkShared(
         anchor: VideoCardSourceAnchor,
-        origin: com.android.purebilibili.feature.settings.SettingsSharedContainerOrigin,
+        origin: SettingsSharedContainerOrigin,
     ) {
+        clearSharedOrigin(origin)
         val source = controls.firstOrNull { anchor.hasCoordinates(it.coordinates) } ?: return
-        if (!source.eligible) return
-        val bounds = source.visibleBounds() ?: return
-        val candidates = controls.mapNotNull { candidate ->
-            val direction = direction(source, bounds, candidate) ?: return@mapNotNull null
-            candidate to direction
-        }
         val group = source.motionGroup as? NavigationControlMotionGroupState
-        captureGroupLanding(source, bounds, candidates)?.let { deliver ->
-            group?.sharedReturn = NavigationControlMotionGroupState.SharedReturn(origin, deliver)
-        }
-        candidates.forEach { (neighbor, direction) ->
-            neighbor.sharedMotion = SystemWindowControlNeighbor.SharedMotion(origin, direction)
+        linkSourceToOrigin(
+            source = source,
+            origin = origin,
+            landAdjacentOnly = group?.landAdjacentOnly == true,
+            maxTravelDp = 6f,
+        )
+    }
+
+    fun clearSharedOrigin(origin: SettingsSharedContainerOrigin) {
+        val links = sharedLinks.remove(origin) ?: return
+        links.forEach { link ->
+            val neighbor = link.neighbor.get() ?: return@forEach
+            if (neighbor.sharedMotion?.origin === origin) neighbor.sharedMotion = null
         }
     }
 
@@ -188,31 +226,26 @@ internal object SystemWindowControlNeighbors {
         val source = controls.firstOrNull { anchor.hasCoordinates(it.coordinates) } ?: return null
         if (!source.eligible) return null
         val bounds = source.visibleBounds() ?: return null
-        val candidates = controls.mapNotNull { candidate ->
-            val direction = direction(source, bounds, candidate) ?: return@mapNotNull null
-            candidate to direction
+        val group = source.motionGroup as? NavigationControlMotionGroupState
+        val selected = selectCandidates(source, bounds, landAdjacentOnly = group?.landAdjacentOnly == true)
+        if (selected.isEmpty()) return null
+        val neighbors = selected.map { (candidate, dir, _) ->
+            SharedNeighborLink(
+                neighbor = WeakReference(candidate),
+                direction = dir,
+            )
         }
-        val groupLanding = captureGroupLanding(source, bounds, candidates)?.let(::ControlGroupLandingDelivery)
-        val neighbors = candidates.map { (candidate, direction) -> WeakReference(candidate) to direction }
-        if (neighbors.isEmpty() && groupLanding == null) return null
         val sourceReference = WeakReference(source)
         return { phase ->
-            if (phase == SystemWindowMotionPhase.RETURNED && groupLanding != null) {
-                (sourceReference.get()?.motionGroup as? NavigationControlMotionGroupState)?.systemReturn = groupLanding
-            }
             val currentSource = sourceReference.get()
             // 打开与返回必须仍属于同一个来源实例。
             if (currentSource != null && currentSource in controls && anchor.hasCoordinates(currentSource.coordinates)) {
-                if (currentSource.visibleBounds() != null) neighbors.forEach { (reference, direction) ->
-                    val neighbor = reference.get()?.takeIf { it in controls } ?: return@forEach
+                if (currentSource.visibleBounds() != null) neighbors.forEach { link ->
+                    val neighbor = link.neighbor.get()?.takeIf { it in controls } ?: return@forEach
                     if (neighbor.visibleBounds() == null) return@forEach
-                    // 受力方向绑定本次静止几何；不能用已被挤开的边界重做邻项判定，
-                    // 否则位移可能把邻项推过距离阈值，导致结束回调无法释放。
                     if (phase.returning && neighbor.returnHandledByOwner) return@forEach
                     neighbor.sharedMotion = null
-                    // 返回途中先释放进入时的让位，等整组复原后再响应落位冲量。
-                    val neighborPhase = if (groupLanding != null && phase.returning) SystemWindowMotionPhase.OPENED else phase
-                    neighbor.motion = SystemWindowControlNeighbor.Motion(neighborPhase, direction)
+                    neighbor.motion = SystemWindowControlNeighbor.Motion(phase, link.direction)
                 }
             }
         }
@@ -253,8 +286,7 @@ internal fun ObserveSystemWindowControlNeighbor(
             control.pressure.snapTo(0f)
             return@LaunchedEffect
         }
-        // 只对真实阶段切换响应：开始时牵引，结束/取消时从当前位置释放。
-        // 没有进度回调，不使用延时模拟系统窗口的持续时间。
+        // 只对真实阶段切换响应：开始时牵引，结束/取消时临界阻尼平滑归位，不产生邻项回弹。
         control.pressure.animateTo(
             if (event.phase.running) 1f else 0f,
             controlNeighborPressureSpring(loading = event.phase.running),
@@ -262,9 +294,12 @@ internal fun ObserveSystemWindowControlNeighbor(
     }
 }
 
+/**
+ * 两端不仅回到零，速度也回到零；取消手势按同一路径退回，落位后不补弹相邻组件。
+ */
 internal fun navigationSharedNeighborPressure(open: Float): Float {
+    if (!open.isFinite()) return 0f
     val fraction = open.coerceIn(0f, 1f)
-    // 两端不仅回到零，速度也回到零；取消手势按同一路径退回，避免尾端被截断。
     val envelope = 4f * fraction * (1f - fraction)
     return envelope * envelope
 }

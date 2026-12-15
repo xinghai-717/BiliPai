@@ -392,6 +392,8 @@
     <string name="animation_speed_slow">慢速</string>
     <string name="animation_speed_custom">自定</string>
     <string name="animation_back_style_none">无</string>
+    <string name="animation_back_style_none_summary">仅关闭返回手势预览，保留常规页面滑动</string>
+    <string name="animation_page_instant_summary">关闭所有页面过渡动画，立即切换页面</string>
     <string name="animation_back_style_scale">缩放</string>
     <string name="animation_back_style_classic">经典</string>
     <string name="animation_exit_follow_gesture">跟随手势</string>
@@ -1122,6 +1124,7 @@
     <string name="appearance_wallpaper_effect_strong">强模糊</string>
     <string name="appearance_wallpaper_effect_original">原图</string>
     <string name="appearance_wallpaper_scope_home">仅首页</string>
+    <string name="appearance_wallpaper_scope_browsing">浏览页面</string>
     <string name="appearance_wallpaper_scope_global">全局页面</string>
     <string name="appearance_header_always">始终显示</string>
     <string name="appearance_header_reverse_scroll">上滑时显示</string>
@@ -1159,8 +1162,9 @@
     <string name="appearance_wallpaper_effect_strong_summary">加深模糊，保留颜色并减少背景干扰</string>
     <string name="appearance_wallpaper_effect_original_summary">显示原图，文字背景略微遮挡</string>
     <string name="appearance_wallpaper_scope_home_summary">仅首页使用该壁纸背景效果</string>
-    <string name="appearance_wallpaper_scope_global_summary">在首页、动态详情、专栏、分区、UP 主空间、设置和消息等页面延续同一壁纸</string>
-    <string name="appearance_wallpaper_motion_summary">支持壁纸的页面共用动态壁纸，切换页面时延续播放</string>
+    <string name="appearance_wallpaper_scope_browsing_summary">在首页、动态、订阅、分区、搜索、列表和消息等浏览页延续壁纸，避开设置、长文和自带头图页</string>
+    <string name="appearance_wallpaper_scope_global_summary">在浏览页、动态和专栏详情等页面显示壁纸，设置、播放器和自带头图的页面除外</string>
+    <string name="appearance_wallpaper_motion_summary">动态壁纸在支持的页面间连续播放，设置页不显示壁纸</string>
     <string name="appearance_wallpaper_card_blur_on">模糊卡片文字背后的壁纸，全局壁纸下同步到追番等列表</string>
     <string name="appearance_wallpaper_card_blur_off">关闭独立的卡片壁纸模糊</string>
     <string name="appearance_card_background_off">关闭联动</string>
@@ -1749,4 +1753,27 @@
     <string name="about_developer_avatar_desc">%1$s 头像</string>
     <string name="settings_search_suggestion_compact_style_title">紧凑型搜索联想框</string>
     <string name="settings_search_suggestion_compact_style_summary">将顶部搜索联想框改为更紧凑、带圆角的样式</string>
+    <string name="nav_back_label_appearance">外观</string>
+    <string name="nav_back_label_playback">播放</string>
+    <string name="nav_back_label_plugins">插件</string>
+    <string name="nav_back_label_home">首页</string>
+    <string name="nav_back_label_likes">赞</string>
+    <string name="nav_back_label_chat">聊天</string>
+    <string name="nav_back_label_profile">我的</string>
+    <string name="nav_back_label_history">历史</string>
+    <string name="nav_back_label_recap">总结</string>
+    <string name="nav_back_label_favorite">收藏</string>
+    <string name="nav_back_label_watch_later">稍后</string>
+    <string name="nav_back_label_download">缓存</string>
+    <string name="nav_back_label_space">空间</string>
+    <string name="nav_back_label_fans">粉丝</string>
+    <string name="nav_back_label_following">关注</string>
+    <string name="nav_back_label_live">直播</string>
+    <string name="nav_back_label_partition">分区</string>
+    <string name="nav_back_label_search">搜索</string>
+    <string name="nav_back_label_bangumi">番剧</string>
+    <string name="nav_back_label_detail">详情</string>
+    <string name="nav_back_label_article">专栏</string>
+    <string name="nav_back_label_dynamic">动态</string>
+    <string name="nav_back_label_web">网页</string>
 </resources>

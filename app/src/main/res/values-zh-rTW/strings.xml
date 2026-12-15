@@ -386,6 +386,8 @@
     <string name="animation_speed_slow">慢速</string>
     <string name="animation_speed_custom">自訂</string>
     <string name="animation_back_style_none">無</string>
+    <string name="animation_back_style_none_summary">僅關閉返回手勢預覽，保留常規頁面滑動</string>
+    <string name="animation_page_instant_summary">關閉所有頁面過渡動畫，立即切換頁面</string>
     <string name="animation_back_style_scale">縮放</string>
     <string name="animation_back_style_classic">經典</string>
     <string name="animation_exit_follow_gesture">跟隨手勢</string>
@@ -1084,6 +1086,7 @@
     <string name="appearance_wallpaper_effect_strong">強模糊</string>
     <string name="appearance_wallpaper_effect_original">原圖</string>
     <string name="appearance_wallpaper_scope_home">僅首頁</string>
+    <string name="appearance_wallpaper_scope_browsing">瀏覽頁面</string>
     <string name="appearance_wallpaper_scope_global">全域頁面</string>
     <string name="appearance_header_always">始終顯示</string>
     <string name="appearance_header_reverse_scroll">上滑時顯示</string>
@@ -1121,8 +1124,9 @@
     <string name="appearance_wallpaper_effect_strong_summary">加深模糊，保留顏色並減少背景干擾</string>
     <string name="appearance_wallpaper_effect_original_summary">顯示原圖，文字背景略微遮擋</string>
     <string name="appearance_wallpaper_scope_home_summary">僅首頁使用該桌布背景效果</string>
-    <string name="appearance_wallpaper_scope_global_summary">在首頁、動態詳情、專欄、分區、UP 主空間、設定和消息等頁面延續同一桌布</string>
-    <string name="appearance_wallpaper_motion_summary">支援桌布的頁面共用動態桌布，切換頁面時延續播放</string>
+    <string name="appearance_wallpaper_scope_browsing_summary">在首頁、動態、訂閱、分區、搜尋、清單和訊息等瀏覽頁延續桌布，避開設定、長文與自帶頭圖頁</string>
+    <string name="appearance_wallpaper_scope_global_summary">在瀏覽頁、動態和專欄詳情等頁面顯示桌布，設定、播放器和自帶頭圖的頁面除外</string>
+    <string name="appearance_wallpaper_motion_summary">動態桌布在支援的頁面間連續播放，設定頁不顯示桌布</string>
     <string name="appearance_wallpaper_card_blur_on">模糊卡片文字背後的桌布，全域桌布下同步到追番等列表</string>
     <string name="appearance_wallpaper_card_blur_off">關閉獨立的卡片桌布模糊</string>
     <string name="appearance_card_background_off">關閉聯動</string>
@@ -1698,4 +1702,27 @@
     <string name="about_developer_avatar_desc">%1$s 頭像</string>
     <string name="settings_search_suggestion_compact_style_title">緊湊型搜尋聯想框</string>
     <string name="settings_search_suggestion_compact_style_summary">將頂部搜尋聯想框改為更緊湊、帶圓角的樣式</string>
+    <string name="nav_back_label_appearance">外觀</string>
+    <string name="nav_back_label_playback">播放</string>
+    <string name="nav_back_label_plugins">外掛</string>
+    <string name="nav_back_label_home">首頁</string>
+    <string name="nav_back_label_likes">讚</string>
+    <string name="nav_back_label_chat">聊天</string>
+    <string name="nav_back_label_profile">我的</string>
+    <string name="nav_back_label_history">歷史</string>
+    <string name="nav_back_label_recap">總結</string>
+    <string name="nav_back_label_favorite">收藏</string>
+    <string name="nav_back_label_watch_later">稍後</string>
+    <string name="nav_back_label_download">快取</string>
+    <string name="nav_back_label_space">空間</string>
+    <string name="nav_back_label_fans">粉絲</string>
+    <string name="nav_back_label_following">關注</string>
+    <string name="nav_back_label_live">直播</string>
+    <string name="nav_back_label_partition">分區</string>
+    <string name="nav_back_label_search">搜尋</string>
+    <string name="nav_back_label_bangumi">番劇</string>
+    <string name="nav_back_label_detail">詳情</string>
+    <string name="nav_back_label_article">專欄</string>
+    <string name="nav_back_label_dynamic">動態</string>
+    <string name="nav_back_label_web">網頁</string>
 </resources>

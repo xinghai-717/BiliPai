@@ -95,7 +95,7 @@
     <string name="w16a_cd_bg_refresh_desc">應用程式於背景停留超過設定時間後，返回首頁推薦等支援重新整理的清單時自動重新整理。從影片詳情頁返回時保留瀏覽位置。</string>
     <string name="w16a_cd_spring_desc">調整首頁下拉釋放與底列收合的回彈手感；標準保留預設手感，減少動態效果時優先停用</string>
     <string name="w16a_cd_ctrl_timeout_desc">適用於影片、番劇、直播與小視窗；螢幕閱讀器或鍵盤焦點停留時維持顯示</string>
-    <string name="w16a_cd_danmaku_refresh_desc">彈幕捲動時的螢幕更新率。自動和流暢使用目前解析度的最高更新率，省電固定 60Hz</string>
+    <string name="w16a_cd_danmaku_refresh_desc">自動依彈幕密度和裝置負載調整，省電將彈幕限制在每秒 60 幀以內，流暢優先使用最高更新率。實際表現受螢幕設定和溫控影響。</string>
     <string name="w16a_sec_8">8 秒</string>
     <string name="w16a_sec_15">15 秒</string>
     <string name="w16a_never_auto_hide">不自動隱藏</string>
@@ -117,7 +117,7 @@
     <string name="w16a_cd_ctrl_timeout">播放控制項顯示時長</string>
     <string name="w16a_cd_danmaku_refresh">播放時更新率</string>
     <string name="w16a_cd_danmaku_refresh_auto">自動</string>
-    <string name="w16a_cd_danmaku_refresh_power">省電 · 60Hz</string>
+    <string name="w16a_cd_danmaku_refresh_power">省電 · 60 FPS</string>
     <string name="w16a_cd_danmaku_refresh_smooth">流暢 · 最高更新率</string>
     <string name="w16a_cd_dyn_vis">發佈後檢查動態可見性</string>
     <string name="w16a_cd_unknown_setting_fmt">未知顯示設定：%1$s</string>
@@ -296,7 +296,7 @@
     <string name="w16a_sdesc_now_imm">播放中 5 秒無操作時隱藏，點擊底部條恢復；關閉後標題條始終顯示</string>
     <string name="w16a_sdesc_now_audio">點擊底部影片入口時跳轉至聽影片；關閉後跳轉至影片詳情頁（預設）</string>
     <string name="w16a_sdesc_auto_hq">自動選擇帳號與裝置支援的最高畫質；關閉後依下方的 Wi-Fi 與行動網路預設畫質播放</string>
-    <string name="w16a_sdesc_card_trans">優先使用系統轉場動畫，不可用時自動透過 Android 共用元素連續展開與返回</string>
+    <string name="w16a_sdesc_card_trans">預設使用 Android 共用元素，從來源卡片或按鈕連續展開與返回</string>
     <string name="w16a_sdesc_skip_oped">番劇提供跳過區間時，播放中自動跳過片頭與片尾；否則完整播放</string>
     <string name="w16a_sdesc_bg_play">離開應用程式或鎖定螢幕後繼續播放；關閉後離開或鎖螢幕時停止播放</string>
     <string name="w16a_sdesc_center_fs">於畫面中央上下滑動進入或退出全螢幕；關閉後中央縱向滑動不再觸發全螢幕切換</string>
@@ -398,7 +398,7 @@
     <string name="w16a_sdesc_up_badge">首頁與相關推薦顯示或隱藏 UP 標誌</string>
     <string name="w16a_sdesc_lg_dyn_len">玻璃文字標籤的選取指示器隨內容長度變化；關閉後覆蓋完整槽位</string>
     <string name="w16a_sdesc_wp_effect">選擇首頁背景桌布效果：不使用、輕微模糊、加深模糊或顯示原圖</string>
-    <string name="w16a_sdesc_wp_scope">僅首頁使用此桌布效果，或於首頁、動態、個人頁、設定及訊息等頁面共用</string>
+    <string name="w16a_sdesc_wp_scope">可選僅首頁、瀏覽頁面（含搜尋與清單）或全域頁面（含正文詳情）。設定頁一律使用主題背景</string>
     <string name="w16a_sdesc_hdr_collapse">選擇首頁捲動時保留或收合的搜尋欄與分類標籤</string>
     <string name="w16a_sdesc_liq_ctrl_clr">開啟後開關與滑塊使用主題色；關閉維持預設綠色開關與藍色滑塊</string>
     <string name="w16a_sdesc_thumb_mode">選擇開關滑塊跟隨主題、固定深色或固定淺色</string>

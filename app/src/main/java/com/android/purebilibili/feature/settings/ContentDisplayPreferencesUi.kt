@@ -30,6 +30,7 @@ internal object ContentDisplaySetting {
     const val PREVIEW_QUALITY = "appearance.content_preview_image_quality"
     const val DARK_DIM = "appearance.content_dark_image_dim"
     const val PREVIEW_ROTATE_BUTTON = "appearance.content_preview_rotate_button"
+    const val PROFILE_SPACE_PULL_EXPAND_FULL_IMAGE = "appearance.profile_space_pull_expand_full_image"
     const val SCROLL_FEEDBACK = "animation.scroll_feedback_preset"
     const val REMEMBER_PLAYER_ADJUSTMENTS = "playback.remember_player_adjustments"
     const val ROTATION_SENSITIVITY = "playback.rotation_sensitivity"
@@ -44,6 +45,7 @@ internal object ContentDisplaySetting {
         PREVIEW_QUALITY -> localizedString(R.string.w16a_cd_preview_img_q, "大图预览质量")
         DARK_DIM -> localizedString(R.string.w16a_cd_dark_dim, "深色模式图片减亮")
         PREVIEW_ROTATE_BUTTON -> localizedString(R.string.w16a_cd_preview_rotate_button, "大图预览旋转按钮")
+        PROFILE_SPACE_PULL_EXPAND_FULL_IMAGE -> "主页下拉展开全图"
         SCROLL_FEEDBACK -> localizedString(R.string.w16a_cd_spring_feedback, "滑动回弹手感")
         KEEP_RECOMMEND -> localizedString(R.string.w16a_cd_keep_rec, "刷新保留旧推荐")
         HOME_BACKGROUND_AUTO_REFRESH -> localizedString(R.string.w16a_cd_bg_refresh, "后台返回自动刷新")
@@ -64,7 +66,7 @@ internal object ContentDisplaySetting {
     }
     fun dimLabel(value: Int) = if (value == 0) localizedString(R.string.w15_off, "关闭") else localizedString(R.string.w16a_cd_dim_fmt, "减亮 $value%", value)
     fun danmakuRefreshLabel(mode: Int): String = when (ContentDisplayPreferences.normalizeDanmakuRefreshMode(mode)) {
-        ContentDisplayPreferences.DANMAKU_REFRESH_POWER_SAVING -> localizedString(R.string.w16a_cd_danmaku_refresh_power, "省电 · 60Hz")
+        ContentDisplayPreferences.DANMAKU_REFRESH_POWER_SAVING -> localizedString(R.string.w16a_cd_danmaku_refresh_power, "省电 · 60 FPS")
         ContentDisplayPreferences.DANMAKU_REFRESH_SMOOTH -> localizedString(R.string.w16a_cd_danmaku_refresh_smooth, "流畅 · 最高刷新率")
         else -> localizedString(R.string.w16a_cd_danmaku_refresh_auto, "自动")
     }
@@ -85,6 +87,9 @@ internal fun ContentImagePreferences(modifier: Modifier = Modifier) {
     val dataSaverActive by remember(context) { DataSaverState.get(context).active }
     val previewRotateButtonVisible by remember(context) { ContentDisplayPreferences.previewRotateButtonVisible(context) }
         .collectAsStateWithLifecycle(initialValue = true)
+    val profileSpacePullExpandFullImage by remember(context) {
+        ContentDisplayPreferences.profileSpacePullExpandFullImage(context)
+    }.collectAsStateWithLifecycle(initialValue = true)
     AppPreferenceGroup(modifier = modifier) {
         SettingsItemAnchor(ContentDisplaySetting.LIST_QUALITY) {
             SettingsSingleChoicePreference(
@@ -130,6 +135,20 @@ internal fun ContentImagePreferences(modifier: Modifier = Modifier) {
                 icon = rememberSettingsSemanticIcon(SettingsIconRole.PREVIEW_IMAGE_ROTATE),
                 checked = previewRotateButtonVisible,
                 onCheckedChange = { scope.savePreference(context) { ContentDisplayPreferences.setPreviewRotateButtonVisible(context, it) } },
+            )
+        }
+        AppPreferenceDivider()
+        SettingsItemAnchor(ContentDisplaySetting.PROFILE_SPACE_PULL_EXPAND_FULL_IMAGE) {
+            AppSwitchPreference(
+                title = ContentDisplaySetting.title(ContentDisplaySetting.PROFILE_SPACE_PULL_EXPAND_FULL_IMAGE),
+                subtitle = "个人主页与 UP 主主页顶部继续下拉时直接展开全图预览；关闭后仍可点击头像或头图查看大图",
+                icon = rememberSettingsSemanticIcon(SettingsIconRole.PROFILE_SPACE_PULL_EXPAND_FULL_IMAGE),
+                checked = profileSpacePullExpandFullImage,
+                onCheckedChange = {
+                    scope.savePreference(context) {
+                        ContentDisplayPreferences.setProfileSpacePullExpandFullImage(context, it)
+                    }
+                },
             )
         }
     }
@@ -222,7 +241,7 @@ internal fun PlayerDanmakuRefreshPreference(modifier: Modifier = Modifier) {
             icon = rememberSettingsSemanticIcon(SettingsIconRole.SCREEN_REFRESH_RATE),
             subtitle = localizedString(
                 R.string.w16a_cd_danmaku_refresh_desc,
-                "弹幕滚动时的屏幕刷新率。自动和流畅使用当前分辨率的最高刷新率，省电固定 60Hz",
+                "自动根据弹幕密度和设备负载调整，省电将弹幕限制在每秒 60 帧以内，流畅优先使用最高刷新率。实际表现受屏幕设置和温控影响。",
             ),
             selectedValue = selected,
             options = listOf(

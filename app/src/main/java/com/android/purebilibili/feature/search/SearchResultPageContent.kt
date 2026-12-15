@@ -313,12 +313,7 @@ internal fun SearchResultPageContent(
     } else if (pagePresentation.body == SearchResultBodyMode.EMPTY) {
         val copy = pageEmptyStateCopy
         if (copy != null) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .padding(resultPadding),
-                contentAlignment = Alignment.Center
-            ) {
+            com.android.purebilibili.core.ui.ContentStateViewport(Modifier.fillMaxSize().padding(resultPadding)) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -329,6 +324,7 @@ internal fun SearchResultPageContent(
                         actionText = stringResource(R.string.search_again),
                         onAction = { onRetrySearch(pageResultState.query) },
                     )
+                    ExternalVideoSearch(pageResultState.emptyStateReason, targetSearchType, pageResultState.query)
                     if (onSwitchSearchType != null) {
                         val alternativeTypes = remember(targetSearchType) {
                             listOf(
@@ -610,6 +606,24 @@ internal fun SearchResultPageContent(
                         )
                     }
                 }
+                if (pageResultState.activityResults.isNotEmpty()) {
+                    itemsIndexed(
+                        items = pageResultState.activityResults,
+                        key = { index, activity -> "all_activity_${activity.id}_${index}" },
+                        contentType = { _, _ -> "search_activity" },
+                        span = { _, _ -> StaggeredGridItemSpan.FullLine },
+                    ) { _, activity ->
+                        SearchActivityResultCard(
+                            item = activity,
+                            appearance = genericResultCardAppearance,
+                            onClick = {
+                                if (activity.url.isNotBlank()) {
+                                    onWebClick(activity.url, activity.title)
+                                }
+                            },
+                        )
+                    }
+                }
                 if (pageResultState.upResults.isNotEmpty()) {
                     itemsIndexed(
                         items = pageResultState.upResults,
@@ -835,16 +849,15 @@ internal fun SearchResultPageContent(
                 // [新增] 空状态提示 (提示可能被屏蔽)
                 if (!pageResultState.isSearching && pageResultState.totalCount == 0 && pageResultState.error == null && pageEmptyStateCopy != null) {
                     item(key = "search_empty", contentType = "search_empty", span = StaggeredGridItemSpan.FullLine) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 64.dp),
-                            contentAlignment = Alignment.Center
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 64.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             com.android.purebilibili.core.ui.EmptyState(
                                 message = pageEmptyStateCopy.title,
                                 subtitle = pageEmptyStateCopy.subtitle,
                             )
+                            ExternalVideoSearch(pageResultState.emptyStateReason, targetSearchType, pageResultState.query)
                         }
                     }
                 }
@@ -1478,4 +1491,17 @@ private fun SearchRelatedQueriesSection(
             }
         }
     }
+}
+
+@Composable
+private fun ExternalVideoSearch(reason: SearchEmptyStateReason, type: SearchType, query: String) {
+    val url = remember(reason, type, query) { externalVideoSearchUrl(reason, type, query) } ?: return
+    val context = androidx.compose.ui.platform.LocalContext.current
+    com.android.purebilibili.core.ui.components.AppTextButton(onClick = {
+        try {
+            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+        } catch (e: android.content.ActivityNotFoundException) {
+            android.widget.Toast.makeText(context, "未找到可用浏览器", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }) { AppText("用必应搜索 B 站视频（将发送搜索词）") }
 }

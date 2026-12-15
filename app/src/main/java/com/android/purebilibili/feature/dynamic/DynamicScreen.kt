@@ -108,7 +108,6 @@ import com.android.purebilibili.core.ui.LocalBottomBarVisible
 import com.android.purebilibili.core.ui.AppSurfaceTokens
 import com.android.purebilibili.core.ui.motion.AppMotionTokens
 import com.android.purebilibili.core.ui.LoadingAnimation
-import com.android.purebilibili.core.ui.globalWallpaperAwareBackground
 import com.android.purebilibili.core.ui.rememberBackToTopButtonEnabled
 import com.android.purebilibili.core.ui.rememberAppDynamicIcon
 import com.android.purebilibili.core.store.SettingsManager
@@ -420,16 +419,18 @@ fun DynamicScreen(
         handledScrollAccountGeneration = accountIdentity.generation
     }
     val selfFace = selfUser?.takeIf { it.uid == selfUid }?.face.orEmpty()
-    val displayUsers = remember(followedUsers, selfUid, selfFace) {
+    val showHiddenUsers by viewModel.showHiddenUsers.collectAsStateWithLifecycle()
+    val hiddenUserIds by viewModel.hiddenUserIds.collectAsStateWithLifecycle()
+    val displayUsers = remember(followedUsers, selfUid, selfFace, hiddenUserIds, showHiddenUsers) {
         resolveDynamicUpPanelUsers(
             users = followedUsers,
             selfUid = selfUid,
-            selfFace = selfFace
+            selfFace = selfFace,
+            hiddenUserIds = hiddenUserIds,
+            showHidden = showHiddenUsers,
         )
     }
     val isSidebarExpanded by viewModel.isSidebarExpanded.collectAsStateWithLifecycle()
-    val showHiddenUsers by viewModel.showHiddenUsers.collectAsStateWithLifecycle()
-    val hiddenUserIds by viewModel.hiddenUserIds.collectAsStateWithLifecycle()
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val selectedUserName = remember(displayUsers, selectedUserId) {
         displayUsers.firstOrNull { it.uid == selectedUserId }?.name.orEmpty()
@@ -616,9 +617,24 @@ fun DynamicScreen(
         }
     }
 
-    LaunchedEffect(viewModel, isCurrentPage) {
-        viewModel.setPageActive(isCurrentPage)
-        if (!isCurrentPage) {
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var isHostStarted by remember(lifecycleOwner) {
+        mutableStateOf(
+            lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+        )
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { source, _ ->
+            isHostStarted = source.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val isPageEffectivelyActive = isCurrentPage && isHostStarted
+
+    LaunchedEffect(viewModel, isPageEffectivelyActive) {
+        viewModel.setPageActive(isPageEffectivelyActive)
+        if (!isPageEffectivelyActive) {
             pendingAuthorSearchOpen = false
             authorSearchAwaitingContent = false
             authorSearchOpenAttempt = 0
@@ -912,6 +928,15 @@ fun DynamicScreen(
             scrollDynamicFeedToTop(request)
         }
     }
+    val latestDisplayedLogicalTab by rememberUpdatedState(displayedLogicalTab)
+    LaunchedEffect(viewModel, isPageEffectivelyActive) {
+        if (!isPageEffectivelyActive) return@LaunchedEffect
+        viewModel.returnAutoRefreshEvents.collectLatest { targetTab ->
+            if (targetTab == latestDisplayedLogicalTab) {
+                scrollDynamicFeedToTop(DynamicScrollRequest.SCROLL_TO_TOP_AND_REFRESH)
+            }
+        }
+    }
 
     // 瀑布流 lane 会切换首个可见 item，index 不适合判断方向；改用 nested-scroll 增量。
     val globalFeedScrollInProgress = LocalHomeFeedScrollInProgress.current
@@ -1011,7 +1036,7 @@ fun DynamicScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .globalWallpaperAwareBackground()
+                    .dynamicPageBackground()
             ) {
                  // 移除光晕 Canvas，保持纯净背景
             }
@@ -1130,7 +1155,7 @@ fun DynamicScreen(
                                             Modifier
                                         }
                                     )
-                                    .globalWallpaperAwareBackground(AppSurfaceTokens.background())
+                                    .dynamicFeedBackground()
                             ) {
                             HorizontalPager(
                                 state = pagerState,
@@ -1368,7 +1393,7 @@ fun DynamicScreen(
                                         Modifier
                                     }
                                 )
-                                .globalWallpaperAwareBackground(AppSurfaceTokens.background())
+                                .dynamicFeedBackground()
                         ) {
                         HorizontalPager(
                             state = pagerState,
@@ -1944,6 +1969,7 @@ internal fun DynamicList(
             visibleKeyCache.keys(listState.layoutInfo.visibleItemsInfo) { it.key }
         }
     }
+    val wallpaperCardColor = rememberDynamicWallpaperColor()
     val dynamicCard: @Composable (com.android.purebilibili.data.model.response.DynamicItem) -> Unit = { item ->
         val itemKey = "dynamic_${dynamicFeedItemKey(item)}"
         val inViewport by remember(visibleKeys, itemKey) {
@@ -1992,6 +2018,7 @@ internal fun DynamicList(
             presentation = DynamicCardPresentation(
                 isLiked = likedDynamics.contains(item.id_str),
                 likeOverride = likeOverrides[item.id_str],
+                wallpaperColor = wallpaperCardColor,
             ),
         )
         }
@@ -2323,7 +2350,7 @@ private fun HorizontalUserList(
                 },
             ) { user ->
                 val isSelected = isDynamicUpPanelItemSelected(selectedUserId, user.uid)
-                val isShortcut = isDynamicUpPanelShortcut(user.uid, selfUid)
+                val menu = resolveDynamicUpPanelMenu(user.uid, selfUid)
                 var showMenu by remember { mutableStateOf(false) }
                 val glassMenuAvailable = com.android.purebilibili.core.ui.components.appGlassMenuAvailable()
                 val displayName = if (user.isHidden) {
@@ -2343,13 +2370,13 @@ private fun HorizontalUserList(
                     label = "horizontalUserFocusAlpha",
                 )
 
-                DynamicUserMenuAnchor(user, enabled = !isShortcut, onOpen = { showMenu = true }) { avatarModifier, menuSource ->
+                DynamicUserMenuAnchor(user, enabled = menu.canHide, onOpen = { showMenu = true }) { avatarModifier, menuSource ->
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
                             .appCombinedClickable(
                                 onClick = appActionWithFeedback { onUserClick(user.uid) },
-                                onLongClick = if (glassMenuAvailable) null else ({ if (!isShortcut) showMenu = true })
+                                onLongClick = if (glassMenuAvailable || !menu.canHide) null else ({ showMenu = true })
                             )
                             .padding(AppSpacingTokens.ExtraSmall)
                             .graphicsLayer { alpha = animatedAlpha }
@@ -2392,7 +2419,7 @@ private fun HorizontalUserList(
                                                 AppContentColors.accent(),
                                                 CircleShape
                                             )
-                                            // 直播态保留主题色圆环，未读更新统一由左下角小红点提示。
+                                            // 直播态保留主题色圆环，未读更新统一由右上角小红点提示。
                                             user.isLive -> Modifier.border(
                                                 2.dp,
                                                 AppContentColors.accent(),
@@ -2422,10 +2449,10 @@ private fun HorizontalUserList(
                                     )
                                 }
                             }
-                            // UP 未读更新提示：有新动态时在头像左下角显示带描边小红点
+                            // UP 未读更新提示：有新动态时在头像右上角显示带描边小红点
                             if (hasUpdate) {
                                 com.android.purebilibili.feature.dynamic.components.DynamicUpUpdateRedDot(
-                                    modifier = Modifier.align(Alignment.BottomStart)
+                                    modifier = Modifier.align(Alignment.TopEnd)
                                 )
                             }
                         }
@@ -2436,13 +2463,15 @@ private fun HorizontalUserList(
                         onDismissRequest = { showMenu = false },
                         glassSource = menuSource,
                     ) {
-                        AppDropdownMenuItem(
-                            text = { AppText(stringResource(if (user.isPinned) R.string.sm_dyn_unpin else R.string.sm_dyn_pin)) },
-                            onClick = {
-                                showMenu = false
-                                onTogglePin(user.uid)
-                            }
-                        )
+                        if (menu.canPin) {
+                            AppDropdownMenuItem(
+                                text = { AppText(stringResource(if (user.isPinned) R.string.sm_dyn_unpin else R.string.sm_dyn_pin)) },
+                                onClick = {
+                                    showMenu = false
+                                    onTogglePin(user.uid)
+                                }
+                            )
+                        }
                         AppDropdownMenuItem(
                             text = { AppText(stringResource(if (user.isHidden) R.string.sm_dyn_unhide else R.string.sm_dyn_hide)) },
                             onClick = {

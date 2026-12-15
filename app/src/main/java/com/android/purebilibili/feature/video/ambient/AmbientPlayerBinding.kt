@@ -35,12 +35,14 @@ internal fun BindPlayerAmbient(
     diagnosticLogging: Boolean,
     statusBarCollapseProgress: State<Float>? = null,
     statusBarFrame: MutableState<ImageBitmap?>? = null,
+    glassFrame: MutableState<AmbientRenderFrame?>? = null,
+    allowGlow: Boolean = true,
 ) {
     val context = LocalContext.current
     val presentation = LocalAmbientPresentation.current ?: return
     val controller = LocalAmbientController.current ?: return
     val settings by SettingsManager.getVideoAmbientSettings(context).collectAsStateWithLifecycle(AmbientSettings())
-    val environment = rememberAmbientEnvironment(settings.enabled || statusBar)
+    val environment = rememberAmbientEnvironment((allowGlow && settings.enabled) || statusBar || glassFrame != null)
     // 分栏和独立播放器不属于 NavDisplay entry；此时由页面可见性控制采集。
     val navTransition = LocalVideoDetailNavigationTransitionScope.current
     val navigationSettled = {
@@ -93,7 +95,7 @@ internal fun BindPlayerAmbient(
     var textureIdentity by remember(surface) { mutableStateOf((surface as? TextureView)?.surfaceTexture) }
     // Observe existing draws; never install over Media3's SurfaceTextureListener and
     // never schedule a timer/draw just to rediscover the same texture.
-    val glowAllowed = settings.enabled && !hdr && !anime4k && !environment.severe
+    val glowAllowed = allowGlow && settings.enabled && !hdr && !anime4k && !environment.severe
     val motionAllowed = com.android.purebilibili.core.ui.LocalComponentMotionEnabled.current &&
         !com.android.purebilibili.core.ui.LocalSystemReduceMotion.current
     val visualActive = com.android.purebilibili.core.ui.rememberVisualWorkActive()
@@ -102,6 +104,15 @@ internal fun BindPlayerAmbient(
     }
     val statusBarSampling = statusBar && statusBarExpanded.value
     val latestStatusBarSampling = rememberUpdatedState(statusBarSampling)
+    val glassTarget = glassFrame?.takeIf {
+        surface is SurfaceView && !hdr && !anime4k && !environment.severe &&
+            foreground && visualActive && !excluded && !transitioning && firstFrameReady && surfaceAvailable
+    }
+    val latestGlassTarget = rememberUpdatedState(glassTarget)
+    // 切集、换输出面和关闭控件时立即撤回旧帧，不能把上一集的颜色带到新画面。
+    DisposableEffect(glassTarget, identity, quality, surface, surfaceGeneration) {
+        onDispose { glassTarget?.value = null }
+    }
     val surfaceObservationActive = visualActive && motionAllowed && foreground && !excluded &&
         (glowAllowed || statusBarSampling)
     DisposableEffect(surface, surfaceObservationActive) {
@@ -138,20 +149,25 @@ internal fun BindPlayerAmbient(
     LaunchedEffect(player) {
         var wasReady = false
         var wasStatusBarSampling = false
-        snapshotFlow { recoveryReady.value() to latestStatusBarSampling.value }.collect { (ready, sampling) ->
-            if (ready && !wasReady) {
-                refresh++
-                presentation.requiredRefresh = refresh
-            } else if (ready && sampling && !wasStatusBarSampling) {
-                // 恢复展开后，暂停中的视频也要按新尺寸取一帧。
-                refresh++
+        var previousGlass: MutableState<AmbientRenderFrame?>? = null
+        snapshotFlow { Triple(recoveryReady.value(), latestStatusBarSampling.value, latestGlassTarget.value) }
+            .collect { (ready, sampling, glass) ->
+                if (ready && !wasReady) {
+                    refresh++
+                    presentation.requiredRefresh = refresh
+                } else if (ready && ((sampling && !wasStatusBarSampling) ||
+                        (glass != null && glass !== previousGlass))
+                ) {
+                    // 暂停时新出现的控件也需要一帧；既有氛围光保持可见。
+                    refresh++
+                }
+                previousGlass = glass
+                wasReady = ready
+                wasStatusBarSampling = sampling
             }
-            wasReady = ready
-            wasStatusBarSampling = sampling
-        }
     }
     val active = surfaceAvailable && visualActive && foreground && !excluded && !transitioning &&
-        firstFrameReady && (glowAllowed || statusBarSampling)
+        firstFrameReady && (glowAllowed || statusBarSampling || glassTarget != null)
     LaunchedEffect(seekSettlesAt) {
         seekReady = false
         delay((seekSettlesAt - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L))
@@ -163,12 +179,8 @@ internal fun BindPlayerAmbient(
             settings.powerSaving || environment.saving, refresh, diagnosticLogging)
     }
     val surfaceLocation = remember(surface) { IntArray(2) }
-    SideEffect {
-        presentation.claimBinding(bindingOwner)
-        presentation.layoutEnabled = glowAllowed && !excluded
-        presentation.visible = glowAllowed && active
-        presentation.visibilityGate = { !transitioning && navigationSettled() }
-        presentation.videoBoundsInWindow = {
+    val readSurfaceBoundsInWindow = remember(surface, surfaceLocation) {
+        {
             surface?.takeIf { it.isAttachedToWindow && it.width > 0 && it.height > 0 }?.let {
                 it.getLocationInWindow(surfaceLocation)
                 androidx.compose.ui.geometry.Rect(
@@ -177,6 +189,38 @@ internal fun BindPlayerAmbient(
                 )
             }
         }
+    }
+    DisposableEffect(playerView, surface, presentation, readSurfaceBoundsInWindow) {
+        val layoutListener = android.view.View.OnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom) {
+                presentation.videoBoundsRevision++
+                val target = latestGlassTarget.value
+                val current = target?.value
+                if (current != null) {
+                    val updated = readSurfaceBoundsInWindow()
+                    if (updated != null && updated != current.videoBoundsInWindow) {
+                        target.value = current.copy(videoBoundsInWindow = updated)
+                    }
+                }
+            }
+        }
+        surface?.addOnLayoutChangeListener(layoutListener)
+        if (playerView != null && playerView !== surface) {
+            playerView.addOnLayoutChangeListener(layoutListener)
+        }
+        onDispose {
+            surface?.removeOnLayoutChangeListener(layoutListener)
+            if (playerView != null && playerView !== surface) {
+                playerView.removeOnLayoutChangeListener(layoutListener)
+            }
+        }
+    }
+    SideEffect {
+        presentation.claimBinding(bindingOwner)
+        presentation.layoutEnabled = glowAllowed && !excluded
+        presentation.visible = glowAllowed && active
+        presentation.visibilityGate = { !transitioning && navigationSettled() }
+        presentation.videoBoundsInWindow = readSurfaceBoundsInWindow
         presentation.opacity = settings.opacity
         presentation.aspectRatio = width.coerceAtLeast(1).toFloat() / height.coerceAtLeast(1)
     }
@@ -190,10 +234,16 @@ internal fun BindPlayerAmbient(
                 ViewAmbientFrameSource(surface),
                 width,
                 height,
-                onFrame = statusBarFrame?.let { frame ->
-                    { sample: ImageBitmap? ->
-                        // 临时取帧失败时保留本集最后一张状态栏采样，避免来回切回封面。
-                        if (sample != null && latestStatusBarSampling.value) frame.value = sample
+                onFrame = { sample ->
+                    // 氛围光、状态栏和玻璃只共用一次 PixelCopy。失败时保留本集状态栏底图。
+                    if (sample != null && latestStatusBarSampling.value) statusBarFrame?.value = sample
+                    latestGlassTarget.value?.value = presentation.current?.let { frame ->
+                        val liveBounds = readSurfaceBoundsInWindow()
+                        if (liveBounds != null && liveBounds != frame.videoBoundsInWindow) {
+                            frame.copy(videoBoundsInWindow = liveBounds)
+                        } else {
+                            frame
+                        }
                     }
                 },
             ) { latestPolicy.value() }

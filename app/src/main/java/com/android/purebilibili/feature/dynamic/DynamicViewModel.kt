@@ -91,6 +91,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -100,6 +102,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -196,6 +199,11 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
     //  [新增] 缓存关注列表
     private var cachedFollowings: List<FollowingUser> = emptyList()
     private var incrementalTimelineRefreshEnabled: Boolean = false
+    private var returnAutoRefreshMinutes: Int = DynamicSettingsStore.DEFAULT_RETURN_AUTO_REFRESH_MINUTES
+    private var leftPageAtElapsedMs: Long? = null
+    private var returnUpdateCheckJob: Job? = null
+    private val _returnAutoRefreshEvents = Channel<Int>(capacity = Channel.CONFLATED)
+    val returnAutoRefreshEvents: Flow<Int> = _returnAutoRefreshEvents.receiveAsFlow()
     private var lastFollowingsLoadMs: Long = 0L
     private var isFollowingsLoading: Boolean = false
     private val _authorSearchLoading = MutableStateFlow(false)
@@ -261,7 +269,8 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
 
     private var sortAnchorUpdateMids: Set<Long> = emptySet()
     private var dismissedUplistUpdateMids: Set<Long> = emptySet()
-    private var dismissedUplistSeenDynamicIds: Map<Long, String> = emptyMap()
+    private val seenUplistPosts = mutableMapOf<Long, DynamicPostMark>()
+    private var uplistUpdatesJob: Job? = null
     private var upListSortMode: com.android.purebilibili.core.store.home.DynamicUpListSortMode =
         com.android.purebilibili.core.store.home.DynamicUpListSortMode.UPDATES_FIRST
 
@@ -301,6 +310,11 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             SettingsManager.getIncrementalTimelineRefresh(appContext).collect { enabled ->
                 incrementalTimelineRefreshEnabled = enabled
+            }
+        }
+        viewModelScope.launch {
+            DynamicSettingsStore.observeReturnAutoRefreshMinutes(appContext).collect { minutes ->
+                returnAutoRefreshMinutes = minutes
             }
         }
         viewModelScope.launch {
@@ -350,7 +364,11 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
                 cachedFollowings = emptyList()
                 sortAnchorUpdateMids = emptySet()
                 dismissedUplistUpdateMids = emptySet()
-                dismissedUplistSeenDynamicIds = emptyMap()
+                seenUplistPosts.clear()
+                uplistUpdatesJob = null
+                returnUpdateCheckJob?.cancel()
+                returnUpdateCheckJob = null
+                leftPageAtElapsedMs = null
                 lastFollowingsLoadMs = 0L
                 isFollowingsLoading = false
                 _authorSearchLoading.value = false
@@ -387,8 +405,71 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
         val wasActive = pageActivity.value
         pageActivity.value = active
         if (active) {
+            val departedAt = if (!wasActive) leftPageAtElapsedMs.also { leftPageAtElapsedMs = null } else null
             if (!wasActive) requestSelfProfileRefresh()
             activateStartupLoads()
+            if (!wasActive) maybeScheduleReturnAutoRefreshCheck(departedAt)
+        } else if (wasActive) {
+            returnUpdateCheckJob?.cancel()
+            returnUpdateCheckJob = null
+            if (startupLoadsActivated) {
+                leftPageAtElapsedMs = android.os.SystemClock.elapsedRealtime()
+            }
+        }
+    }
+
+    private fun maybeScheduleReturnAutoRefreshCheck(departedAtElapsedMs: Long?) {
+        val nowElapsedMs = android.os.SystemClock.elapsedRealtime()
+        val thresholdMs = resolveDynamicReturnAutoRefreshThresholdMs(returnAutoRefreshMinutes)
+        val logicalTab = _selectedTab.value
+        val requestType = resolveDynamicFeedRequestType(logicalTab)
+        val currentPage = _uiState.value.timelinePage(requestType)
+        val hasLoadedInitialContent = startupLoadsActivated &&
+            currentPage.items.isNotEmpty() &&
+            !currentPage.isCachePlaceholder
+        if (!shouldCheckDynamicUpdatesOnReturn(
+                hasLoadedInitialContent = hasLoadedInitialContent,
+                isLoggedIn = activeAccountIdentity.mid != null,
+                selectedUserId = _selectedUserId.value,
+                isRefreshing = _isRefreshing.value,
+                isLoading = isTimelineLoading(requestType),
+                leftPageAtElapsedMs = departedAtElapsedMs,
+                nowElapsedMs = nowElapsedMs,
+                thresholdMs = thresholdMs,
+            )
+        ) {
+            return
+        }
+        returnUpdateCheckJob?.cancel()
+        val identity = activeAccountIdentity
+        returnUpdateCheckJob = launchAccount {
+            try {
+                val updateCount = DynamicRepository.getDynamicUpdateCount(
+                    scope = com.android.purebilibili.data.repository.DynamicFeedScope.DYNAMIC_SCREEN,
+                    type = requestType,
+                    advanceBaseline = false,
+                ).getOrNull() ?: return@launchAccount
+                currentCoroutineContext().ensureActive()
+                val nowTab = _selectedTab.value
+                val nowRequestType = resolveDynamicFeedRequestType(nowTab)
+                val sameAccountSession = identity == TokenManager.accountIdentity.value &&
+                    identity == activeAccountIdentity
+                if (shouldAutoRefreshAndScrollToTopOnReturn(
+                        updateCount = updateCount,
+                        isPageActive = isPageActive,
+                        selectedUserId = _selectedUserId.value,
+                        isRefreshing = _isRefreshing.value,
+                        isLoading = isTimelineLoading(nowRequestType),
+                        sameAccountSession = sameAccountSession,
+                    )
+                ) {
+                    _returnAutoRefreshEvents.trySend(nowTab)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // 返回自动更新检测为尽力而为，网络异常时保留当前列表与浏览位置。
+            }
         }
     }
 
@@ -1270,22 +1351,22 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
 
     //  拉取关注 UP 列表未读标记（优先 web-dynamic/v1/portal，失败或空结果时降级到 w_dyn_uplist）
     fun loadUplistUpdates() {
-        launchAccount {
+        uplistUpdatesJob?.cancel()
+        uplistUpdatesJob = launchAccount {
             pageActivity.first { it }
             try {
                 val csrf = TokenManager.csrfCache
                 if (csrf.isNullOrEmpty()) return@launchAccount
-                val serverMids = fetchDynamicUplistUpdateMids() ?: return@launchAccount
-                val latestFeedIds = collectLatestDynamicIdsByMid()
+                val updates = fetchDynamicUplistUpdates() ?: return@launchAccount
+                currentCoroutineContext().ensureActive()
                 val (visibleMids, retainedDismissed) = reconcileDynamicUplistUpdateMids(
-                    serverMids = serverMids,
+                    serverUpdates = updates,
                     dismissedMids = dismissedUplistUpdateMids,
-                    dismissedSeenDynamicIds = dismissedUplistSeenDynamicIds,
-                    latestFeedDynamicIdsByMid = latestFeedIds,
+                    seenPosts = seenUplistPosts,
+                    latestPosts = _uiState.value.latestDynamicPosts(seenUplistPosts.keys),
                     selectedUserId = _selectedUserId.value,
                 )
                 dismissedUplistUpdateMids = retainedDismissed
-                dismissedUplistSeenDynamicIds = dismissedUplistSeenDynamicIds.filterKeys { it in retainedDismissed }
                 sortAnchorUpdateMids = visibleMids
                 _uiState.update { it.copy(uplistUpdateMids = visibleMids.toImmutableSet()) }
                 rebuildFollowedUsers()
@@ -1297,59 +1378,48 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun collectLatestDynamicIdsByMid(): Map<Long, String> {
-        val state = _uiState.value
-        val result = LinkedHashMap<Long, String>()
-        (state.userItems + state.items).forEach { item ->
-            val mid = item.modules.module_author?.mid ?: return@forEach
-            val id = item.id_str
-            if (mid > 0L && id.isNotBlank() && mid !in result) {
-                result[mid] = id
-            }
-        }
-        return result
-    }
-
-    private suspend fun fetchDynamicUplistUpdateMids(): Set<Long>? {
-        val portalMids = try {
+    private suspend fun fetchDynamicUplistUpdates(): Map<Long, Boolean>? {
+        val portalUpdates = try {
             val portal = NetworkModule.dynamicApi.getDynamicAuthorUpdatesPortal()
-            if (portal.code == 0 && portal.data?.upList != null) {
-                portal.data?.upList?.items
-                    ?.filter { it.hasUpdate == true }
-                    ?.mapNotNull { it.mid }
-                    ?.filter { it > 0L }
-                    ?.toSet()
+            if (portal.code == 0) {
+                portal.data?.upList?.items?.mapNotNull { item ->
+                    val mid = item.mid?.takeIf { it > 0L } ?: return@mapNotNull null
+                    val updated = item.hasUpdate ?: return@mapNotNull null
+                    mid to updated
+                }?.toMap()
             } else null
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             null
         }
-        if (!portalMids.isNullOrEmpty()) return portalMids
+        if (!portalUpdates.isNullOrEmpty()) return portalUpdates
 
-        val legacyMids = try {
+        val legacyUpdates = try {
             val response = NetworkModule.dynamicApi.getDynamicUplist()
             if (response.code == 0 && response.data != null) {
-                response.data?.items
-                    ?.filter { it.has_update == 1 }
-                    ?.mapNotNull { it.user_profile?.info?.uid }
-                    ?.filter { it > 0L }
-                    ?.toSet()
+                response.data?.items?.mapNotNull { item ->
+                    val mid = item.user_profile?.info?.uid?.takeIf { it > 0L } ?: return@mapNotNull null
+                    if (item.has_update !in 0..1) return@mapNotNull null
+                    mid to (item.has_update == 1)
+                }?.toMap()
             } else null
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             null
         }
-        return legacyMids ?: portalMids
+        return legacyUpdates ?: portalUpdates
     }
 
     //  加载完 UP 动态后清除该用户红点，并记录最新已读动态 ID 避免下拉刷新复现，同时在发新动态时可重新触发
     fun clearUplistUpdate(mid: Long) {
         if (mid <= 0L) return
         dismissedUplistUpdateMids = dismissedUplistUpdateMids + mid
-        collectLatestDynamicIdsByMid()[mid]?.let { latestId ->
-            dismissedUplistSeenDynamicIds = dismissedUplistSeenDynamicIds + (mid to latestId)
+        val latest = _uiState.value.latestDynamicPosts(setOf(mid))[mid]
+        val seen = seenUplistPosts[mid]
+        if (latest != null && (seen == null || latest.isNewerThan(seen))) {
+            seenUplistPosts[mid] = latest
         }
         sortAnchorUpdateMids = sortAnchorUpdateMids - mid
         _uiState.update { state ->
@@ -1597,7 +1667,7 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
     ) {
         val dynamicId = _selectedDynamic.value?.id_str ?: return
         val target = _selectedCommentTarget.value ?: return
-        if (replies.isEmpty()) return
+        if (replies.isEmpty() || com.android.purebilibili.core.lifecycle.BackgroundManager.isInBackground) return
         commentCache.put(
             dynamicId = dynamicId,
             sortModeApiMode = sortModeApiMode,
@@ -2208,25 +2278,25 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
             ).getOrThrow() },
             onPage = success@ { request, data ->
                 if (!currentRequest()) return@success
+                // 翻页结果留给当前页面，重进时复用首屏及其原始游标。
                 val pageToLoad = request.page
-                    val newReplies = data.replies.orEmpty()
-                    remoteMainReplies = (remoteMainReplies + newReplies).distinctBy { it.rpid }
-                        .filterNot { it.rpid in removedCommentIds || sentCommentReplies.isRootRemoved(it.rpid) }
-                    val mergedReplies = sentCommentReplies.merge(remoteMainReplies)
-                    val totalCount = maxOf(
-                        data.getAllCount(),
-                        _commentUiState.value.totalCount,
-                        mergedReplies.size
+                val newReplies = data.replies.orEmpty()
+                remoteMainReplies = (remoteMainReplies + newReplies).distinctBy { it.rpid }
+                    .filterNot { it.rpid in removedCommentIds || sentCommentReplies.isRootRemoved(it.rpid) }
+                val mergedReplies = sentCommentReplies.merge(remoteMainReplies)
+                val totalCount = maxOf(
+                    data.getAllCount(),
+                    _commentUiState.value.totalCount,
+                    mergedReplies.size
+                )
+                commentGrpcNextOffset = data.grpcNextOffset.takeIf { it.isNotBlank() }
+                commentContinuation = data.mainListContinuation
+                updateCommentUiState {
+                    it.copy(
+                        comments = mergedReplies.toImmutableList(), totalCount = totalCount,
+                        hasMore = !data.cursor.isEnd, nextPage = pageToLoad + 1,
                     )
-                    commentGrpcNextOffset = data.grpcNextOffset.takeIf { it.isNotBlank() }
-                    commentContinuation = data.mainListContinuation
-                    updateCommentUiState {
-                        it.copy(
-                            comments = mergedReplies.toImmutableList(), totalCount = totalCount,
-                            hasMore = !data.cursor.isEnd, nextPage = pageToLoad + 1,
-                        )
-                    }
-                    cacheCurrentComments(mergedReplies)
+                }
             },
             onState = { loading, end, failure ->
                 if (currentRequest()) updateCommentUiState { it.copy(

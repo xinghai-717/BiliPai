@@ -4,10 +4,11 @@ package com.android.purebilibili.feature.video.ui.section
 
 import android.content.res.Configuration
 import android.view.Surface
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -24,9 +25,11 @@ import com.android.purebilibili.core.util.LocalAppWindowAdaptiveInfo
 import com.android.purebilibili.core.util.Logger
 import com.android.purebilibili.feature.video.danmaku.DanmakuManager
 import com.android.purebilibili.feature.video.screen.LargeScreenFullscreenMorphDirection
+import com.android.purebilibili.feature.video.screen.LocalCompanionVideoFillsWindow
 import com.android.purebilibili.feature.video.screen.LocalLargeScreenInWindowFullscreenMotion
 import com.android.purebilibili.feature.video.state.VideoPlayerState
 import com.android.purebilibili.feature.video.ui.components.cancelPlayerViewViewportRefresh
+import com.android.purebilibili.feature.video.ui.components.hasPausedSurfaceSize
 import com.android.purebilibili.feature.video.ui.components.schedulePlayerViewViewportRefresh
 import com.android.purebilibili.feature.video.viewmodel.VideoPlaybackUiState
 import kotlinx.coroutines.delay
@@ -40,16 +43,86 @@ private const val MEDIA_SWITCH_SURFACE_REBIND_INTERVAL_MS = 50L
 private const val MEDIA_SWITCH_SURFACE_RETRY_ATTEMPTS = 2
 private const val MEDIA_SWITCH_SURFACE_RETRY_INTERVAL_MS = 750L
 
+internal class PlayerViewportPlacement(val source: PlayerViewportSource) {
+    var size by mutableStateOf(IntSize.Zero)
+        private set
+
+    fun onPlaced(measured: IntSize) {
+        if (source == PlayerViewportSource.Placed && measured.width > 0 && measured.height > 0) {
+            size = measured
+        }
+    }
+}
+
 @Composable
-internal fun rememberLandscapeFullscreenViewport(
+internal fun rememberPlayerViewportPlacement(
+    isFullscreen: Boolean,
+    isVerticalVideo: Boolean,
     enabled: Boolean,
-): MutableState<IntSize>? {
-    if (!enabled) return null
-    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    val displayContext = LocalAppWindowAdaptiveInfo.current.displayContext
-    if (!shouldUsePlacedLandscapeFullscreenViewport(displayContext, isLandscape)) return null
-    // A new fullscreen host must publish its own placement before recovery uses its size.
-    return remember { mutableStateOf(IntSize.Zero) }
+): PlayerViewportPlacement {
+    val companionFillsWindow = LocalCompanionVideoFillsWindow.current
+    val source = if (enabled) {
+        val orientation = LocalConfiguration.current.orientation
+        val display = LocalAppWindowAdaptiveInfo.current.displayContext
+        resolvePlayerViewportSource(
+            isFullscreen = isFullscreen,
+            companionFillsWindow = companionFillsWindow,
+            usePlacedLandscapeViewport = shouldUsePlacedLandscapeFullscreenViewport(
+                display, orientation == Configuration.ORIENTATION_LANDSCAPE,
+            ),
+            usePlacedPortraitViewport = isVerticalVideo &&
+                orientation == Configuration.ORIENTATION_PORTRAIT && !display.isInMultiWindowMode,
+        )
+    } else PlayerViewportSource.Native
+    // 新布局单独接收放置结果，旧宿主的回调不能唤醒新宿主的输出恢复。
+    return remember(isFullscreen, companionFillsWindow, source) { PlayerViewportPlacement(source) }
+}
+
+/**
+ * 暂停后解码器没有下一帧可提交。固定已显示的缓冲区尺寸，让 SurfaceView 仅通过
+ * 父层变换适配新视口。全屏切换不改变这个绑定，恢复播放或切换媒体时解除。
+ */
+@Composable
+internal fun PausedVideoSurfaceSizeEffect(player: Player, view: PlayerView?, identity: String) {
+    val surface = view?.videoSurfaceView as? SurfaceView ?: return
+    DisposableEffect(player, surface, identity) {
+        val holder = surface.holder
+        val tag = com.android.purebilibili.R.id.video_player_paused_surface_size
+        fun releaseSize() {
+            if (!surface.hasPausedSurfaceSize()) return
+            surface.setTag(tag, null)
+            holder.setSizeFromLayout()
+        }
+        fun updateSize() {
+            if (player.playWhenReady || player.playbackState != Player.STATE_READY) {
+                releaseSize()
+                return
+            }
+            if (surface.hasPausedSurfaceSize() || !holder.surface.isValid) return
+            val frame = holder.surfaceFrame
+            if (frame.width() <= 0 || frame.height() <= 0) return
+            surface.setTag(tag, true)
+            holder.setFixedSize(frame.width(), frame.height())
+        }
+        val listener = object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = updateSize()
+            override fun onPlaybackStateChanged(playbackState: Int) = updateSize()
+            override fun onRenderedFirstFrame() = updateSize()
+        }
+        val callback = object : SurfaceHolder.Callback {
+            override fun surfaceCreated(holder: SurfaceHolder) = Unit
+            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = updateSize()
+            override fun surfaceDestroyed(holder: SurfaceHolder) = releaseSize()
+        }
+        player.addListener(listener)
+        holder.addCallback(callback)
+        updateSize()
+        onDispose {
+            holder.removeCallback(callback)
+            player.removeListener(listener)
+            releaseSize()
+        }
+    }
 }
 
 @Composable
@@ -65,7 +138,7 @@ internal fun VideoPlayerOutputRebindEffects(
     isFullscreen: Boolean,
     isInPipMode: Boolean,
     isPortraitFullscreen: Boolean,
-    landscapeFullscreenViewport: State<IntSize>?,
+    viewportPlacement: PlayerViewportPlacement,
 ) {
     val playerViewRef by playerViewState
     val anime4kInputSurface by anime4kInputSurfaceState
@@ -142,7 +215,7 @@ internal fun VideoPlayerOutputRebindEffects(
         isInPipMode,
         playerViewRef,
         shouldBindInlinePlayerView,
-        landscapeFullscreenViewport,
+        viewportPlacement,
         fullscreenMotion,
     ) {
         val previousFullscreen = wasFullscreenForSurfaceRebind
@@ -166,16 +239,25 @@ internal fun VideoPlayerOutputRebindEffects(
             wasFullscreenForSurfaceRebind = isFullscreen
             return@LaunchedEffect
         }
-        landscapeFullscreenViewport?.let { placement ->
-            snapshotFlow { placement.value }.first { it != IntSize.Zero }
+        if (viewportPlacement.source == PlayerViewportSource.AwaitingPane) return@LaunchedEffect
+        if (viewportPlacement.source == PlayerViewportSource.Placed) {
+            snapshotFlow { viewportPlacement.size }.first { it != IntSize.Zero }
         }
         fullscreenMotion?.let { motion ->
             snapshotFlow { motion.direction }.first { it == LargeScreenFullscreenMorphDirection.None }
         }
         withFrameNanos { }
-        val activeView = playerViewState.value ?: return@LaunchedEffect
-        val expectedViewport = landscapeFullscreenViewport?.value ?: IntSize.Zero
+        val activeView = playerViewState.value?.takeIf { it === playerView } ?: return@LaunchedEffect
+        val expectedViewport = viewportPlacement.size
         wasFullscreenForSurfaceRebind = isFullscreen
+        val pausedSurface = activeView.videoSurfaceView as? SurfaceView
+        if (pausedSurface != null && pausedSurface.hasPausedSurfaceSize() &&
+            pausedSurface.holder.surface.isValid && activeView.player === playerState.player
+        ) {
+            // 同一暂停输出无需先清空再挂载，视口同步仍由 VideoPlayerViewportSyncEffect 处理。
+            playerState.player.setVideoSurfaceView(pausedSurface)
+            return@LaunchedEffect
+        }
         if (shouldUseAnime4kPipeline) {
             videoOutputRouter.rebindDirectSurfaceIfNeeded(expectedViewport)
         } else {
@@ -467,10 +549,10 @@ internal fun VideoPlayerViewportSyncEffect(
     videoWidth: Int,
     videoHeight: Int,
     measuredPlayerViewportSize: State<IntSize>,
-    landscapeFullscreenViewport: State<IntSize>?,
+    viewportPlacement: PlayerViewportPlacement,
     isTransitionActive: Boolean,
 ) {
-    DisposableEffect(playerViewRef) {
+    DisposableEffect(playerViewRef, viewportPlacement) {
         val view = playerViewRef
         onDispose { view?.let(::cancelPlayerViewViewportRefresh) }
     }
@@ -495,7 +577,7 @@ internal fun VideoPlayerViewportSyncEffect(
         videoWidth,
         videoHeight,
         measuredPlayerViewportSize,
-        landscapeFullscreenViewport,
+        viewportPlacement,
         isTransitionActive,
         isLargeScreenFullscreenMorphActive,
         usesMeasuredFullscreenViewport,
@@ -506,16 +588,20 @@ internal fun VideoPlayerViewportSyncEffect(
         val playerView = playerViewRef ?: return@LaunchedEffect
         // Card morph / in-window fullscreen morph changes the visual bounds, not the playback viewport.
         // Recover once the gesture/animation settles, including cancelled back.
-        if (isTransitionActive || isLargeScreenFullscreenMorphActive) {
+        if (viewportPlacement.source == PlayerViewportSource.AwaitingPane ||
+            isTransitionActive || isLargeScreenFullscreenMorphActive
+        ) {
             cancelPlayerViewViewportRefresh(playerView)
             return@LaunchedEffect
         }
         var forceRefresh = settledFromFullscreenMorph
-        // 横屏大屏使用全屏宿主的实际放置尺寸；折叠外屏保留缩放落定后的视口。
-        // 手机旋转仍按 AndroidView 的原生布局补测，避免写回旋转前的 Compose 尺寸。
-        snapshotFlow { landscapeFullscreenViewport?.value ?: measuredPlayerViewportSize.value }.collect { measured ->
+        // 分栏与全屏按播放区域实际放置尺寸同步，保留比例、黑边和侧栏避让。
+        val usePlacement = viewportPlacement.source == PlayerViewportSource.Placed
+        snapshotFlow {
+            if (usePlacement) viewportPlacement.size else measuredPlayerViewportSize.value
+        }.collect { measured ->
             val expectedViewport = when {
-                landscapeFullscreenViewport != null -> {
+                usePlacement -> {
                     if (measured == IntSize.Zero) return@collect
                     measured
                 }

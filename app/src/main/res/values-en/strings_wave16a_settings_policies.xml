@@ -95,7 +95,7 @@
     <string name="w16a_cd_bg_refresh_desc">Automatically refreshes supported feeds like Home when returning from background after the set duration, while preserving scroll position when navigating back from videos.</string>
     <string name="w16a_cd_spring_desc">Adjusts pull-to-refresh and bottom bar collapse bounce; Standard keeps default feel and is disabled first under reduced motion</string>
     <string name="w16a_cd_ctrl_timeout_desc">Applies to videos, anime, live streams, and mini-player; stays visible while screen reader or keyboard focus is active</string>
-    <string name="w16a_cd_danmaku_refresh_desc">Screen refresh rate while comments are moving. Auto and Smooth use the highest rate of the current resolution. Battery locks to 60 Hz</string>
+    <string name="w16a_cd_danmaku_refresh_desc">Auto adapts to comment density and device load. Battery caps comments at 60 FPS. Smooth favors the highest refresh rate. Display settings and thermal limits still apply.</string>
     <string name="w16a_sec_8">8s</string>
     <string name="w16a_sec_15">15s</string>
     <string name="w16a_never_auto_hide">Never auto-hide</string>
@@ -117,7 +117,7 @@
     <string name="w16a_cd_ctrl_timeout">Controls Display Duration</string>
     <string name="w16a_cd_danmaku_refresh">Playback Refresh Rate</string>
     <string name="w16a_cd_danmaku_refresh_auto">Auto</string>
-    <string name="w16a_cd_danmaku_refresh_power">Battery · 60 Hz</string>
+    <string name="w16a_cd_danmaku_refresh_power">Battery · 60 FPS</string>
     <string name="w16a_cd_danmaku_refresh_smooth">Smooth · Highest</string>
     <string name="w16a_cd_dyn_vis">Check Post Visibility After Publish</string>
     <string name="w16a_cd_unknown_setting_fmt">Unknown display setting: %1$s</string>
@@ -296,7 +296,7 @@
     <string name="w16a_sdesc_now_imm">Hides the title bar after 5s of inactivity and restores it on tap; always visible when off</string>
     <string name="w16a_sdesc_now_audio">Tapping the mini bar opens Audio Mode; when off, it opens the full video page (default)</string>
     <string name="w16a_sdesc_auto_hq">Automatically selects the highest quality supported by your account and device; uses Wi-Fi/mobile defaults below when off</string>
-    <string name="w16a_sdesc_card_trans">Prefers system shared-element transition when available, falling back to Android continuous expansion</string>
+    <string name="w16a_sdesc_card_trans">Use Android shared elements by default to expand from a card or button and return to it</string>
     <string name="w16a_sdesc_skip_oped">Automatically skips OP/ED segments in anime when timestamps exist, or plays them in full</string>
     <string name="w16a_sdesc_bg_play">Continues playback when leaving the app or locking the screen; stops playback when disabled</string>
     <string name="w16a_sdesc_center_fs">Swipe up or down in the center of the player to toggle fullscreen; disabled when off</string>
@@ -398,7 +398,7 @@
     <string name="w16a_sdesc_up_badge">Shows or hides the UP creator badge in Home and Related recommendations</string>
     <string name="w16a_sdesc_lg_dyn_len">Adapts glass tab indicator width to label length; fills full slot when off (MD3/Miuix unaffected)</string>
     <string name="w16a_sdesc_wp_effect">Chooses whether Home uses no wallpaper, light/deep blur, or crisp background behind feeds</string>
-    <string name="w16a_sdesc_wp_scope">Applies wallpaper effect only on Home, or across Home, Dynamics, Profile, Settings, and Messages</string>
+    <string name="w16a_sdesc_wp_scope">Choose Home only, Browsing (including search and lists), or All pages (including content details). Settings always uses the theme background.</string>
     <string name="w16a_sdesc_hdr_collapse">Chooses which Home search bar and category tabs stay pinned or collapse while scrolling</string>
     <string name="w16a_sdesc_liq_ctrl_clr">Tints liquid switches and sliders with the theme accent color instead of default green/blue</string>
     <string name="w16a_sdesc_thumb_mode">Sets switch thumb appearance: follow theme, fixed dark, or fixed light</string>

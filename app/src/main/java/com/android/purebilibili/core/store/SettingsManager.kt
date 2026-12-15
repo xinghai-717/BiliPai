@@ -426,6 +426,8 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     private val KEY_LIVE_SUPER_CHAT_FLASH_ENABLED =
         booleanPreferencesKey("live_super_chat_flash_enabled")
     private val KEY_LIVE_DANMAKU_ENABLED = booleanPreferencesKey("live_danmaku_enabled")
+    private val KEY_BLOCK_LIVE_IMAGE_ONLY_DANMAKU =
+        booleanPreferencesKey("live_block_image_only_danmaku")
     private val KEY_LIVE_AUTO_WEAR_MEDAL = booleanPreferencesKey("live_auto_wear_medal")
     internal val KEY_LIVE_AUTO_MINI_PLAYER_ENABLED = booleanPreferencesKey("live_auto_mini_player_enabled")
     private val KEY_LIVE_SUPER_CHAT_PERSISTENT =
@@ -728,7 +730,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
             refreshLocatorPositionY = preferences[KEY_REFRESH_LOCATOR_POSITION_Y] ?: 1f,
             homeRefreshUndoVisible = preferences[KEY_HOME_REFRESH_UNDO_VISIBLE] ?: true,
             cardAnimationEnabled = preferences[KEY_CARD_ANIMATION_ENABLED] ?: false,
-            cardTransitionEnabled = preferences[KEY_CARD_TRANSITION_ENABLED] ?: false,
+            cardTransitionEnabled = preferences[KEY_CARD_TRANSITION_ENABLED] ?: DEFAULT_CARD_TRANSITION_ENABLED,
             cardTransitionMethod = CardTransitionMethod.fromStorageValue(preferences[KEY_CARD_TRANSITION_METHOD]),
             cardTransitionMotionConfig = readCardTransitionMotionConfig(preferences),
             cardRemovalDissolveMode = readCardRemovalDissolveMode(preferences),
@@ -2583,9 +2585,9 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
         context.settingsDataStore.edit { preferences -> preferences[KEY_CARD_ANIMATION_ENABLED] = value }
     }
 
-    // 卡片展开过渡默认关闭，已保存的用户选择保持优先。
+    // 卡片展开过渡默认开启，已保存的用户选择保持优先。
     fun getCardTransitionEnabled(context: Context): Flow<Boolean> = context.settingsDataStore.data
-        .map { preferences -> preferences[KEY_CARD_TRANSITION_ENABLED] ?: false }.distinctUntilChanged()
+        .map { preferences -> preferences[KEY_CARD_TRANSITION_ENABLED] ?: DEFAULT_CARD_TRANSITION_ENABLED }.distinctUntilChanged()
 
     suspend fun setCardTransitionEnabled(context: Context, value: Boolean) {
         context.settingsDataStore.edit { preferences -> preferences[KEY_CARD_TRANSITION_ENABLED] = value }
@@ -2782,6 +2784,17 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     suspend fun setLiveDanmakuEnabled(context: Context, value: Boolean) {
         context.settingsDataStore.edit { preferences ->
             preferences[KEY_LIVE_DANMAKU_ENABLED] = value
+        }
+    }
+
+    fun getBlockLiveImageOnlyDanmaku(context: Context): Flow<Boolean> =
+        context.settingsDataStore.data
+            .map { preferences -> preferences[KEY_BLOCK_LIVE_IMAGE_ONLY_DANMAKU] ?: false }
+            .distinctUntilChanged()
+
+    suspend fun setBlockLiveImageOnlyDanmaku(context: Context, value: Boolean) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[KEY_BLOCK_LIVE_IMAGE_ONLY_DANMAKU] = value
         }
     }
 
@@ -6729,7 +6742,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
 
     fun getVideoDetailChromeScrollHideEnabled(context: Context): Flow<Boolean> =
         context.settingsDataStore.data.map { preferences ->
-            preferences[KEY_VIDEO_DETAIL_CHROME_SCROLL_HIDE_ENABLED] ?: false
+            preferences[KEY_VIDEO_DETAIL_CHROME_SCROLL_HIDE_ENABLED] ?: true
         }.distinctUntilChanged()
 
     suspend fun setVideoDetailChromeScrollHideEnabled(context: Context, enabled: Boolean) {
@@ -7302,7 +7315,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     ): PortraitPlayerCollapseMode {
         return rawMode?.let(PortraitPlayerCollapseMode::fromValue)
             ?: legacySwipeHide?.let(PortraitPlayerCollapseMode::fromLegacySwipeHide)
-            ?: PortraitPlayerCollapseMode.PAUSED_ONLY
+            ?: PortraitPlayerCollapseMode.BOTH
     }
 
     internal fun resolveSwipeHidePlayerEnabledPreference(
@@ -7321,20 +7334,25 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
             )
         }.distinctUntilChanged()
 
-    suspend fun setPortraitPlayerCollapseMode(
+    suspend fun setPlayerCollapseRule(
         context: Context,
-        mode: PortraitPlayerCollapseMode
+        isVerticalVideo: Boolean,
+        rule: PlayerCollapseRule,
     ) {
         context.settingsDataStore.edit { preferences ->
+            val mode = resolvePortraitPlayerCollapseModePreference(
+                preferences[KEY_PORTRAIT_PLAYER_COLLAPSE_MODE],
+                preferences[KEY_SWIPE_HIDE_PLAYER],
+            ).withRule(isVerticalVideo, rule)
             preferences[KEY_PORTRAIT_PLAYER_COLLAPSE_MODE] = mode.value
             preferences[KEY_SWIPE_HIDE_PLAYER] = mode != PortraitPlayerCollapseMode.OFF
         }
     }
 
-    // --- 播放器缩小后自动暂停（默认开启） ---
+    // --- 播放器缩小后自动暂停（默认关闭） ---
     fun getPauseOnPlayerCollapseEnabled(context: Context): Flow<Boolean> =
         context.settingsDataStore.data.map { preferences ->
-            preferences[KEY_PAUSE_ON_PLAYER_COLLAPSE] ?: true
+            preferences[KEY_PAUSE_ON_PLAYER_COLLAPSE] ?: false
         }.distinctUntilChanged()
 
     suspend fun setPauseOnPlayerCollapseEnabled(context: Context, value: Boolean) {

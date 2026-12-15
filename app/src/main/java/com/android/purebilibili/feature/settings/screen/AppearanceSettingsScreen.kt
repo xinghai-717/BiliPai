@@ -113,6 +113,7 @@ import com.android.purebilibili.core.ui.animation.EntranceGroup
 import com.android.purebilibili.core.ui.animation.entrance
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.android.purebilibili.core.ui.AppStatusPillBus
+import com.android.purebilibili.core.ui.AppDialogAction
 
 /**
  *  外观设置二级页面
@@ -199,7 +200,7 @@ fun AppearanceSettingsScreen(
             title = { AppText(restartDialogTitle) },
             text = { AppText(restartDialogMessage) },
             confirmButton = {
-                AppTextButton(
+                AppDialogAction(
                     onClick = {
                         pendingLanguageRestart = null
                         coroutineScope.launch {
@@ -215,7 +216,7 @@ fun AppearanceSettingsScreen(
                 }
             },
             dismissButton = {
-                AppTextButton(onClick = { pendingLanguageRestart = null }) {
+                AppDialogAction(onClick = { pendingLanguageRestart = null }) {
                     AppText(stringResource(R.string.common_cancel))
                 }
             }
@@ -480,6 +481,7 @@ fun AppearanceSettingsContent(
     val homeWallpaperEffectScopeOptions = remember {
         listOf(
             AppSegmentOption(HomeWallpaperEffectScope.HOME_ONLY, context.getString(R.string.appearance_wallpaper_scope_home)),
+            AppSegmentOption(HomeWallpaperEffectScope.BROWSING, context.getString(R.string.appearance_wallpaper_scope_browsing)),
             AppSegmentOption(HomeWallpaperEffectScope.GLOBAL, context.getString(R.string.appearance_wallpaper_scope_global))
         )
     }
@@ -2417,6 +2419,11 @@ fun AppearanceSettingsContent(
                                         title = settingItemTitle("appearance.home_wallpaper_effect_scope"),
                                         subtitle = when (homeWallpaperEffectScope) {
                                             HomeWallpaperEffectScope.HOME_ONLY -> context.getString(R.string.appearance_wallpaper_scope_home_summary)
+                                            HomeWallpaperEffectScope.BROWSING -> if (homeWallpaperIsStatic) {
+                                                context.getString(R.string.appearance_wallpaper_scope_browsing_summary)
+                                            } else {
+                                                context.getString(R.string.appearance_wallpaper_motion_summary)
+                                            }
                                             HomeWallpaperEffectScope.GLOBAL -> if (
                                                 homeWallpaperIsStatic
                                             ) {

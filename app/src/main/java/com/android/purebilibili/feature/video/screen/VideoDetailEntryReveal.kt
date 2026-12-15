@@ -29,13 +29,18 @@ internal fun rememberVideoDetailInlineExpandedHeight(
     targetHeight: Dp,
     defaultPreviewHeight: Dp?,
     animationEnabled: Boolean = true,
+    windowWidth: Dp = Dp.Unspecified,
+    windowHeight: Dp = Dp.Unspecified,
 ): State<Dp> {
     val reducedMotion = rememberSystemReduceMotion()
     val animate = animationEnabled && LocalComponentMotionEnabled.current && !reducedMotion
     val immediateHeight = rememberUpdatedState(targetHeight)
-    val height = remember(bvid) {
+    val firstPlacement = remember(bvid) { booleanArrayOf(true) }
+    androidx.compose.runtime.SideEffect { firstPlacement[0] = false }
+    val height = remember(bvid, windowWidth, windowHeight) {
+        val usePreview = animate && firstPlacement[0]
         Animatable(
-            initialValue = if (animate) defaultPreviewHeight ?: targetHeight else targetHeight,
+            initialValue = if (usePreview) defaultPreviewHeight ?: targetHeight else targetHeight,
             typeConverter = Dp.VectorConverter,
         )
     }
@@ -53,6 +58,7 @@ internal fun rememberVideoDetailFirstFrameReveal(
     bvid: String,
     cid: Long,
     hasRenderedFirstFrame: Boolean,
+    entryCover: com.android.purebilibili.feature.video.VideoDetailEntryCover?,
     playerMediaReady: () -> Boolean,
     enabled: Boolean,
 ): State<Float> {
@@ -65,13 +71,15 @@ internal fun rememberVideoDetailFirstFrameReveal(
     val latestFirstFrame = rememberUpdatedState(hasRenderedFirstFrame)
     // 一旦开始交接，后续的缓冲或换源不能把旧封面停在半透明状态。
     LaunchedEffect(reveal, playerMediaReady, animate, reduceMotion) {
-        if (reveal.value >= 1f) return@LaunchedEffect
-        if (animate) {
-            revealVideoDetailFirstFrame(reveal, { latestFirstFrame.value && playerMediaReady() }, reduceMotion)
-        } else {
-            snapshotFlow { latestFirstFrame.value }.first { it }
-            reveal.snapTo(1f)
+        if (reveal.value < 1f) {
+            if (animate) {
+                revealVideoDetailFirstFrame(reveal, { latestFirstFrame.value && playerMediaReady() }, reduceMotion)
+            } else {
+                snapshotFlow { latestFirstFrame.value }.first { it }
+                reveal.snapTo(1f)
+            }
         }
+        entryCover?.reportReveal()
     }
     return reveal.asState()
 }
@@ -107,17 +115,24 @@ internal fun rememberVideoDetailLateContentReveal(
     contentVisible: Boolean = true,
 ): State<Float> {
     val reduceMotion = rememberSystemReduceMotion()
-    val reveal = remember { Animatable(if (!animateOnMount && contentVisible) 1f else 0f) }
-    LaunchedEffect(reveal, reduceMotion, contentVisible) {
+    val componentMotionEnabled = LocalComponentMotionEnabled.current
+    val reveal = remember {
+        Animatable(if ((!animateOnMount || !componentMotionEnabled) && contentVisible) 1f else 0f)
+    }
+    LaunchedEffect(reveal, reduceMotion, componentMotionEnabled, contentVisible) {
         if (contentVisible && reveal.value < 1f) {
-            reveal.animateTo(
-                1f,
-                tween(
-                    durationMillis = if (reduceMotion) VIDEO_DETAIL_REDUCED_REVEAL_DURATION_MS
-                    else VIDEO_DETAIL_ENTRY_REVEAL_DURATION_MS,
-                    easing = AppMotionEasing.Md3StandardDecelerate,
-                ),
-            )
+            if (!componentMotionEnabled) {
+                reveal.snapTo(1f)
+            } else {
+                reveal.animateTo(
+                    1f,
+                    tween(
+                        durationMillis = if (reduceMotion) VIDEO_DETAIL_REDUCED_REVEAL_DURATION_MS
+                        else VIDEO_DETAIL_ENTRY_REVEAL_DURATION_MS,
+                        easing = AppMotionEasing.Md3StandardDecelerate,
+                    ),
+                )
+            }
         }
     }
     return reveal.asState()

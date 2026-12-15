@@ -55,6 +55,7 @@ import com.android.purebilibili.core.util.ShareUtils
 import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.android.purebilibili.core.ui.AdaptiveLoadingIndicator
+import com.android.purebilibili.core.ui.AppDialogAction
 
 private enum class BlockedListTab { LOCAL, BILIBILI }
 
@@ -241,7 +242,7 @@ fun BlockedListContent(
                 )
             },
             confirmButton = {
-                AppTextButton(
+                AppDialogAction(
                     onClick = {
                         onImportBlockedList(importText)
                         showImportDialog = false
@@ -253,7 +254,7 @@ fun BlockedListContent(
                 }
             },
             dismissButton = {
-                AppTextButton(onClick = { showImportDialog = false }) {
+                AppDialogAction(onClick = { showImportDialog = false }) {
                     AppText(stringResource(R.string.w8s_action_cancel))
                 }
             }
@@ -376,7 +377,7 @@ private fun BlockedListActions(
         modifier = modifier
             .fillMaxWidth()
             .clip(AppShapes.container(ContainerLevel.Card))
-            .background(AppSurfaceTokens.cardContainer())
+            .background(com.android.purebilibili.core.ui.components.adaptivePreferenceGroupContainerColor())
             .padding(12.dp)
     ) {
         AppButton(
@@ -488,7 +489,7 @@ private fun BlockedUpItem(
         modifier = Modifier
             .fillMaxWidth()
             .clip(AppShapes.container(ContainerLevel.Card))
-            .background(AppSurfaceTokens.cardContainer())
+            .background(com.android.purebilibili.core.ui.components.adaptivePreferenceGroupContainerColor())
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

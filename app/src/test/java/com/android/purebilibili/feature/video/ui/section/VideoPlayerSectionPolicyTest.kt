@@ -1,5 +1,6 @@
 package com.android.purebilibili.feature.video.ui.section
 
+import androidx.compose.ui.unit.IntSize
 import androidx.lifecycle.Lifecycle
 import androidx.media3.common.Player
 import androidx.media3.common.PlaybackParameters
@@ -392,6 +393,62 @@ class VideoPlayerSectionPolicyTest {
                 gestureSensitivity = 1.0f
             )
         )
+    }
+
+    @Test
+    fun incrementalLevelGestureValue_tracksContinuouslyAndReversesImmediatelyAtBounds() {
+        val pushedPastMax = resolveIncrementalLevelGestureValue(
+            currentFraction = 0.90f,
+            dragDeltaY = -500f,
+            gestureHeightPx = 1_000f,
+            gestureSensitivity = 1.0f,
+        )
+        assertEquals(1f, pushedPastMax, 0.0001f)
+
+        // Reversing downward from 100% responds immediately with zero dead air.
+        val reversedDown = resolveIncrementalLevelGestureValue(
+            currentFraction = pushedPastMax,
+            dragDeltaY = 20f,
+            gestureHeightPx = 1_000f,
+            gestureSensitivity = 1.0f,
+        )
+        assertEquals(0.98f, reversedDown, 0.0001f)
+
+        val pushedPastMin = resolveIncrementalLevelGestureValue(
+            currentFraction = 0.05f,
+            dragDeltaY = 400f,
+            gestureHeightPx = 1_000f,
+            gestureSensitivity = 1.0f,
+        )
+        assertEquals(0f, pushedPastMin, 0.0001f)
+
+        val reversedUp = resolveIncrementalLevelGestureValue(
+            currentFraction = pushedPastMin,
+            dragDeltaY = -15f,
+            gestureHeightPx = 1_000f,
+            gestureSensitivity = 1.0f,
+        )
+        assertEquals(0.015f, reversedUp, 0.0001f)
+    }
+
+    @Test
+    fun continuousVolumeFraction_alignsMuteIconZeroAndAudibleOnePercent() {
+        assertEquals(0, resolveVolumeStreamStepFromContinuousFraction(0f, maxVolumeStep = 15))
+        assertEquals(0, resolveVolumeStreamStepFromContinuousFraction(0.004f, maxVolumeStep = 15))
+        assertEquals(1, resolveVolumeStreamStepFromContinuousFraction(0.006f, maxVolumeStep = 15))
+        assertEquals(10, resolveVolumeStreamStepFromContinuousFraction(0.65f, maxVolumeStep = 15))
+        assertEquals(15, resolveVolumeStreamStepFromContinuousFraction(1f, maxVolumeStep = 15))
+        assertEquals(0, resolveVolumeStreamStepFromContinuousFraction(0.65f, maxVolumeStep = 0))
+    }
+
+    @Test
+    fun brightnessWriteGate_throttlesNoiseButAlwaysCommitsZeroAndFullEndpoints() {
+        assertFalse(shouldApplyGestureBrightnessUpdate(targetFraction = 0.504f, lastAppliedFraction = 0.50f))
+        assertTrue(shouldApplyGestureBrightnessUpdate(targetFraction = 0.511f, lastAppliedFraction = 0.50f))
+        assertTrue(shouldApplyGestureBrightnessUpdate(targetFraction = 0f, lastAppliedFraction = 0.004f))
+        assertFalse(shouldApplyGestureBrightnessUpdate(targetFraction = 0f, lastAppliedFraction = 0f))
+        assertTrue(shouldApplyGestureBrightnessUpdate(targetFraction = 1f, lastAppliedFraction = 0.996f))
+        assertFalse(shouldApplyGestureBrightnessUpdate(targetFraction = 1f, lastAppliedFraction = 1f))
     }
 
     @Test
@@ -2073,6 +2130,70 @@ class VideoPlayerSectionPolicyTest {
                 isLandscape = true,
             )
         )
+    }
+
+    @Test
+    fun `companion fullscreen and return reject the previous host even when it has a nonzero size`() {
+        val pane = IntSize(1024, 658)
+        val window = IntSize(1893, 1280)
+        for (entering in listOf(true, false)) {
+            val oldSize = if (entering) pane else window
+            val target = if (entering) window else pane
+            val pending = PlayerViewportPlacement(
+                resolvePlayerViewportSource(
+                    isFullscreen = entering,
+                    companionFillsWindow = !entering,
+                    usePlacedLandscapeViewport = true,
+                )
+            )
+            assertEquals(PlayerViewportSource.AwaitingPane, pending.source)
+            pending.onPlaced(oldSize)
+            assertEquals(IntSize.Zero, pending.size)
+
+            val settled = PlayerViewportPlacement(
+                resolvePlayerViewportSource(
+                    isFullscreen = entering,
+                    companionFillsWindow = entering,
+                    usePlacedLandscapeViewport = false,
+                )
+            )
+            assertEquals(PlayerViewportSource.Placed, settled.source)
+            settled.onPlaced(IntSize(0, target.height))
+            assertEquals(IntSize.Zero, settled.size)
+            settled.onPlaced(target)
+            pending.onPlaced(oldSize)
+            assertEquals(target, settled.size)
+            val resized = IntSize(target.width - 80, target.height)
+            settled.onPlaced(resized)
+            assertEquals(resized, settled.size)
+        }
+    }
+
+    @Test
+    fun `single portrait fullscreen waits for the new viewport and releases it on exit`() {
+        fun source(fullscreen: Boolean, companion: Boolean? = null) = resolvePlayerViewportSource(
+            isFullscreen = fullscreen,
+            companionFillsWindow = companion,
+            usePlacedLandscapeViewport = false,
+            usePlacedPortraitViewport = true,
+        )
+        assertEquals(PlayerViewportSource.Native, source(false))
+        assertEquals(PlayerViewportSource.AwaitingPane, source(true, false))
+        val viewport = PlayerViewportPlacement(source(true))
+        assertEquals(PlayerViewportSource.Placed, viewport.source)
+        viewport.onPlaced(IntSize(922, 0))
+        assertEquals(IntSize.Zero, viewport.size)
+        viewport.onPlaced(IntSize(922, 2048))
+        assertEquals(IntSize(922, 2048), viewport.size)
+        viewport.onPlaced(IntSize(922, 1840))
+        assertEquals(IntSize(922, 1840), viewport.size)
+    }
+
+    @Test
+    fun `landscape placement remains limited to eligible fullscreen hosts`() {
+        assertEquals(PlayerViewportSource.Native, resolvePlayerViewportSource(false, null, true))
+        assertEquals(PlayerViewportSource.Native, resolvePlayerViewportSource(true, null, false))
+        assertEquals(PlayerViewportSource.Placed, resolvePlayerViewportSource(true, null, true))
     }
 
     @Test

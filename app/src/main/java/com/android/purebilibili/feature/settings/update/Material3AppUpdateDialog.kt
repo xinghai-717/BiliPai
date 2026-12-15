@@ -36,6 +36,7 @@ import com.android.purebilibili.core.ui.ContainerLevel
 import com.android.purebilibili.R
 import com.android.purebilibili.core.util.localizedString
 import androidx.compose.ui.res.stringResource
+import com.android.purebilibili.core.ui.AppDialogAction
 
 /** Material 3 renderer: native AlertDialog hierarchy and standard action buttons. */
 @Composable
@@ -83,11 +84,9 @@ internal fun Material3AppUpdateDialog(
         text = {
             Material3UpdateContent(state = state, actions = actions, scrollState = contentScrollState)
         },
-        confirmButton = if (!state.showPrimaryAction) {
-            null
-        } else {
-            {
-                Button(
+        confirmButton = {
+            if (state.showPrimaryAction) {
+                AppDialogAction(
                     onClick = actions.onPrimaryAction,
                     enabled = !isDownloading,
                     modifier = Modifier.appElasticPress(enabled = !isDownloading),

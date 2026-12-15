@@ -88,6 +88,7 @@ import com.android.purebilibili.core.util.FormatUtils
 import com.android.purebilibili.core.util.resolveSingleColumnFeedMaxWidth
 import com.android.purebilibili.core.util.responsiveContentWidth
 import com.android.purebilibili.core.ui.AppStatusPillBus
+import com.android.purebilibili.core.ui.AppDialogAction
 
 /**
  * 会话行的 lazy item 身份。骨架行与真实会话行共用同一个 contentType，加载完成时
@@ -373,7 +374,11 @@ fun InboxScreen(
                                                 }
                                             }
                                         },
-                                        onAvatarClick = viewModel.entry(session)?.profileMid?.takeIf { it > 0L }?.let { mid -> { onOpenLink("bilibili://space/$mid") } },
+                                        onAvatarClick = imEntry
+                                            ?.takeIf { it.isPrivate }
+                                            ?.profileMid
+                                            ?.takeIf { mid -> mid > 0L && userInfo?.hasSpaceProfile != false }
+                                            ?.let { mid -> { onOpenLink("bilibili://space/$mid") } },
                                         onRemove = { pendingRemoveSession = session },
                                         onMarkRead = { viewModel.markRead(session) },
                                         isPrivate = imEntry?.isPrivate == true,
@@ -442,7 +447,7 @@ fun InboxScreen(
             title = { AppText(stringResource(R.string.pm_msg_delete_session_title)) },
             text = { AppText(stringResource(R.string.pm_msg_delete_session_msg)) },
             confirmButton = {
-                AppTextButton(
+                AppDialogAction(
                     onClick = {
                         viewModel.removeSession(session)
                         pendingRemoveSession = null
@@ -452,7 +457,7 @@ fun InboxScreen(
                 }
             },
             dismissButton = {
-                AppTextButton(onClick = { pendingRemoveSession = null }) {
+                AppDialogAction(onClick = { pendingRemoveSession = null }) {
                     AppText(stringResource(R.string.common_cancel))
                 }
             }
@@ -541,7 +546,7 @@ private fun MessageCenterShortcutCard(
 }
 
 @Composable
-private fun MessageUnreadBadge(
+internal fun MessageUnreadBadge(
     text: String,
     modifier: Modifier = Modifier,
     isDot: Boolean = false
@@ -567,6 +572,7 @@ private fun MessageUnreadBadge(
     ) {
         AppText(
             text = text,
+            tapToCopyEnabled = false,
             color = AppContentColors.onAccent(),
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold

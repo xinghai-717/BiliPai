@@ -62,50 +62,93 @@ class PlaybackServicePolicyTest {
     }
 
     @Test
-    fun `unexpected foreground service destroy dismisses active local playback`() {
-        assertTrue(
-            shouldDismissPlaybackOnUnexpectedServiceDestroy(
-                wasForegroundStarted = true,
-                isMiniPlayerActive = true,
-                isRemoteAudioActive = false,
-                isPlayerActive = true,
+    fun `service loss restores only ongoing local playback with a pending request`() {
+        fun restore(requested: Boolean = true, active: Boolean = true, remote: Boolean = false,
+                    playing: Boolean = true, state: Int = androidx.media3.common.Player.STATE_READY) =
+            shouldRestorePlaybackService(requested, active, remote, playing, state)
+
+        assertTrue(restore())
+        assertTrue(restore(state = androidx.media3.common.Player.STATE_BUFFERING))
+        assertFalse(restore(requested = false))
+        assertFalse(restore(active = false))
+        assertFalse(restore(remote = true))
+        assertFalse(restore(playing = false))
+        assertFalse(restore(state = androidx.media3.common.Player.STATE_ENDED))
+        assertFalse(restore(state = androidx.media3.common.Player.STATE_IDLE))
+    }
+
+    @Test
+    fun `media3 self-intent does not kill an active or requested foreground playback service`() {
+        assertEquals(
+            PlaybackServiceSelfIntentAction.IGNORE_ALREADY_FOREGROUND,
+            resolvePlaybackServiceSelfIntentAction(
+                action = null,
+                hasMedia3SelfIntentUid = true,
+                isForegroundStarted = true,
+                playbackServiceRequested = true,
+            )
+        )
+        assertEquals(
+            PlaybackServiceSelfIntentAction.PROMOTE_ACTIVE_PLAYBACK,
+            resolvePlaybackServiceSelfIntentAction(
+                action = null,
+                hasMedia3SelfIntentUid = true,
+                isForegroundStarted = false,
+                playbackServiceRequested = true,
+            )
+        )
+        assertEquals(
+            PlaybackServiceSelfIntentAction.STOP_STALE_SELF_INTENT,
+            resolvePlaybackServiceSelfIntentAction(
+                action = null,
+                hasMedia3SelfIntentUid = true,
+                isForegroundStarted = false,
+                playbackServiceRequested = false,
+            )
+        )
+        assertEquals(
+            PlaybackServiceSelfIntentAction.DELEGATE_TO_SUPER,
+            resolvePlaybackServiceSelfIntentAction(
+                action = android.content.Intent.ACTION_MEDIA_BUTTON,
+                hasMedia3SelfIntentUid = false,
+                isForegroundStarted = false,
+                playbackServiceRequested = false,
             )
         )
     }
 
     @Test
-    fun `intentional stop or remote handoff does not dismiss on service destroy`() {
-        assertFalse(
-            shouldDismissPlaybackOnUnexpectedServiceDestroy(
-                wasForegroundStarted = false,
-                isMiniPlayerActive = true,
-                isRemoteAudioActive = false,
-                isPlayerActive = true,
-            )
+    fun `rapid destroy restore guard caps repeated restarts inside the cooldown window`() {
+        val first = resolvePlaybackServiceRestoreAttempt(
+            nowMs = 1_000L,
+            windowStartMs = 0L,
+            attemptsInWindow = 0,
         )
-        assertFalse(
-            shouldDismissPlaybackOnUnexpectedServiceDestroy(
-                wasForegroundStarted = true,
-                isMiniPlayerActive = true,
-                isRemoteAudioActive = true,
-                isPlayerActive = true,
-            )
+        assertTrue(first.allowRestore)
+        assertEquals(1, first.nextAttemptsInWindow)
+
+        val second = resolvePlaybackServiceRestoreAttempt(
+            nowMs = 1_030L,
+            windowStartMs = first.nextWindowStartMs,
+            attemptsInWindow = first.nextAttemptsInWindow,
         )
-        assertFalse(
-            shouldDismissPlaybackOnUnexpectedServiceDestroy(
-                wasForegroundStarted = true,
-                isMiniPlayerActive = false,
-                isRemoteAudioActive = false,
-                isPlayerActive = true,
-            )
+        assertTrue(second.allowRestore)
+        assertEquals(2, second.nextAttemptsInWindow)
+
+        val suppressed = resolvePlaybackServiceRestoreAttempt(
+            nowMs = 1_060L,
+            windowStartMs = second.nextWindowStartMs,
+            attemptsInWindow = second.nextAttemptsInWindow,
         )
-        assertFalse(
-            shouldDismissPlaybackOnUnexpectedServiceDestroy(
-                wasForegroundStarted = true,
-                isMiniPlayerActive = true,
-                isRemoteAudioActive = false,
-                isPlayerActive = false,
-            )
+        assertFalse(suppressed.allowRestore)
+        assertEquals(2, suppressed.nextAttemptsInWindow)
+
+        val afterWindow = resolvePlaybackServiceRestoreAttempt(
+            nowMs = 1_000L + PLAYBACK_SERVICE_RESTORE_WINDOW_MS,
+            windowStartMs = suppressed.nextWindowStartMs,
+            attemptsInWindow = suppressed.nextAttemptsInWindow,
         )
+        assertTrue(afterWindow.allowRestore)
+        assertEquals(1, afterWindow.nextAttemptsInWindow)
     }
 }

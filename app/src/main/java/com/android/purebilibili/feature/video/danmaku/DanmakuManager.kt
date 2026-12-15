@@ -39,6 +39,7 @@ import com.android.purebilibili.danmaku.engine.DanmakuEngine
 import com.android.purebilibili.danmaku.engine.DanmakuItem
 import com.android.purebilibili.danmaku.engine.DanmakuMaskFrame
 import com.android.purebilibili.danmaku.engine.DanmakuRenderConfig
+import com.android.purebilibili.danmaku.engine.DanmakuRenderLoad
 import com.android.purebilibili.danmaku.engine.DanmakuRenderView
 import com.android.purebilibili.danmaku.engine.DanmakuWindow
 import com.android.purebilibili.data.repository.DanmakuRepository
@@ -52,6 +53,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
@@ -121,6 +123,8 @@ class DanmakuManager private constructor(
     
     // 视图和控制器
     private var danmakuView: DanmakuRenderView? = null
+    internal var danmakuRenderLoad by mutableStateOf<StateFlow<DanmakuRenderLoad>?>(null)
+        private set
     private val renderTargets = LinkedHashSet<DanmakuRenderView>()
     private val viewCoordinates = java.util.WeakHashMap<DanmakuRenderView, androidx.compose.ui.layout.LayoutCoordinates>()
     private val renderPauseState = DanmakuRenderPauseState<DanmakuRenderView>()
@@ -146,6 +150,7 @@ class DanmakuManager private constructor(
             stopDriftSync()
         } else if (isRenderingEnabled) {
             view.visibility = android.view.View.VISIBLE
+            if (reloadReleasedDanmakuForForeground()) return
             requestWebMask()
             softResyncDanmakuTimeline(
                 positionMs = player?.currentPosition ?: 0L,
@@ -226,7 +231,7 @@ class DanmakuManager private constructor(
     private var specialWindowStartMs = Long.MIN_VALUE
     private var specialWindowEndMs = Long.MIN_VALUE
     private var specialLoadingPausedForBackground = false
-    private var releasedParsedDataForBackground = false
+    private var pendingReload: DanmakuReloadSource? = null
     private val specialWindowMutex = Mutex()
     private val cacheUpdateMutex = Mutex()
     private var localSegmentPaths: List<String> = emptyList()
@@ -1493,6 +1498,7 @@ class DanmakuManager private constructor(
             previousController?.setPlaybackPositionProvider(null)
         }
         danmakuView = view
+        danmakuRenderLoad = view.danmakuRenderLoad
         controller = view.engine
         controller?.setPlaybackPositionProvider(if (player != null) playbackPositionProvider else null)
         controller?.upOwnerUserHash = pendingUpOwnerUserHash
@@ -1651,6 +1657,7 @@ class DanmakuManager private constructor(
         controller = null
         view.releaseRenderer()
         danmakuView = null
+        danmakuRenderLoad = null
         renderTargets.lastOrNull()?.let { attachView(it) }
     }
     
@@ -2049,7 +2056,7 @@ class DanmakuManager private constructor(
         isLoading = true
         isPreparingSegmentWindow = true
         isSeekScrubbing = false
-        releasedParsedDataForBackground = false
+        pendingReload = null
         cachedCid = cid
         cachedAid = aid
         cachedBvid = bvid
@@ -2073,6 +2080,7 @@ class DanmakuManager private constructor(
         pendingSegmentIndices = emptyList()
         clearSpecialDanmakuWindow()
         localSegmentPaths = emptyList()
+        localSpecialSegmentPaths = emptyList()
         isLocalSegmentSession = false
         clearWebMaskSource()
         _advancedDanmakuFlow.value = emptyList()
@@ -2478,7 +2486,7 @@ class DanmakuManager private constructor(
         force: Boolean = false,
         refreshSource: Boolean = false,
     ) {
-        if (isPreparingSegmentWindow) return
+        if (isPreparingSegmentWindow || pendingReload != null) return
         cancelObsoleteWindowRequest(positionMs)
         val requestedSegments = segmentWindowForPosition(positionMs, totalSegmentCount)
         val hasMissingSegments = !isLocalSegmentSession && loadJob?.isActive != true &&
@@ -2811,7 +2819,7 @@ class DanmakuManager private constructor(
         isPlaying = false
         isLoading = true
         isSeekScrubbing = false
-        releasedParsedDataForBackground = false
+        pendingReload = null
         cachedCid = cid
         cachedAid = 0L
         cachedBvid = ""
@@ -2946,6 +2954,7 @@ class DanmakuManager private constructor(
         isPlaying = false
         isLoading = false
         loadGeneration++
+        pendingReload = null
         cachedCid = 0L
         cachedAid = 0L
         cachedBvid = ""
@@ -2956,6 +2965,7 @@ class DanmakuManager private constructor(
         pendingSegmentIndices = emptyList()
         clearSpecialDanmakuWindow()
         localSegmentPaths = emptyList()
+        localSpecialSegmentPaths = emptyList()
         isLocalSegmentSession = false
         cachedDanmakuList = null
         hotDanmakuIndex = null
@@ -3097,9 +3107,9 @@ class DanmakuManager private constructor(
     }
 
     private fun reloadReleasedDanmakuForForeground(): Boolean {
-        if (!releasedParsedDataForBackground || cachedCid <= 0L || isLoading) return false
-        releasedParsedDataForBackground = false
-        if (isLocalSegmentSession && localSegmentPaths.isNotEmpty()) {
+        val source = pendingReload ?: return false
+        if (cachedCid <= 0L || isLoading || BackgroundManager.isInBackground) return false
+        if (source == DanmakuReloadSource.LOCAL) {
             loadLocalDanmaku(
                 cid = cachedCid,
                 standardSegmentPaths = localSegmentPaths,
@@ -3269,6 +3279,7 @@ class DanmakuManager private constructor(
         renderTargets.clear()
         renderPauseState.clear()
         danmakuView = null
+        danmakuRenderLoad = null
         
         //  [修复] 重置尺寸记录
         lastAppliedWidth = 0
@@ -3300,26 +3311,26 @@ class DanmakuManager private constructor(
 
     fun trimCachesForBackground(releaseParsedData: Boolean = false) {
         Log.d(TAG, " trimCachesForBackground: pausing drawing and prefetch (releaseParsedData=$releaseParsedData)")
-        specialLoadingPausedForBackground = true
         windowLoadJob?.cancel()
         windowLoadJob = null
         ++windowGeneration
         pendingSegmentIndices = emptyList()
         configRebuildJob?.cancel()
-        ++specialWindowGeneration
-        specialWindowLoadJob?.cancel()
-        specialWindowLoadJob = null
-        specialWindowStartMs = Long.MIN_VALUE
-        specialWindowEndMs = Long.MIN_VALUE
-        specialDanmaku = ParsedDanmaku(emptyList(), emptyList())
         if (releaseParsedData) {
-            val wasLoading = isLoading
+            pendingReload = pendingDanmakuReload(
+                previous = pendingReload,
+                cid = cachedCid,
+                local = isLocalSegmentSession,
+                hadDataOrLoad = isLoading || cachedDanmakuList != null ||
+                    parsedSegments.isNotEmpty() || specialWindow != null,
+            )
+            ++loadGeneration
             loadJob?.cancel()
             loadJob = null
             isLoading = false
-            ++loadGeneration
-            val hadLoadedVideo = cachedCid > 0L &&
-                (wasLoading || cachedDanmakuList != null || parsedSegments.isNotEmpty())
+            isPreparingSegmentWindow = false
+            // 仅清除已解析程序仍会保留全部索引和源文件引用。
+            clearSpecialDanmakuWindow()
             parsedSegments.clear()
             activeSegmentIndices = emptyList()
             cachedDanmakuList = null
@@ -3330,14 +3341,20 @@ class DanmakuManager private constructor(
             mergedAdvancedDanmakuList = emptyList()
             bpxExternalDanmakuList = emptyList()
             updateHotDanmakuPresentation(emptyList())
-            releasedParsedDataForBackground = hadLoadedVideo
         } else {
+            ++specialWindowGeneration
+            specialWindowLoadJob?.cancel()
+            specialWindowLoadJob = null
+            specialWindowStartMs = Long.MIN_VALUE
+            specialWindowEndMs = Long.MIN_VALUE
+            specialDanmaku = ParsedDanmaku(emptyList(), emptyList())
             sourceAdvancedDanmakuList = activeSegmentIndices.mapNotNull(parsedSegments::get).flatMap { it.advancedList }
             sourceBasDanmakuList = activeSegmentIndices.mapNotNull(parsedSegments::get).flatMap { it.basList }
         }
         _advancedDanmakuFlow.value = emptyList()
         _basDanmakuFlow.value = emptyList()
         _commandDanmakuFlow.value = emptyList()
+        specialLoadingPausedForBackground = true
         val window = specialWindow
         if (window != null) scope.launch { specialWindowMutex.withLock { window.clearPrograms() } }
         clearWebMaskSource()
@@ -3488,6 +3505,7 @@ class DanmakuManager private constructor(
         _advancedDanmakuFlow.value = emptyList()
         _basDanmakuFlow.value = emptyList()
         _commandDanmakuFlow.value = emptyList()
+        pendingReload = null
         cachedCid = 0L
         cachedAid = 0L
         cachedBvid = ""
@@ -3498,6 +3516,7 @@ class DanmakuManager private constructor(
         pendingSegmentIndices = emptyList()
         clearSpecialDanmakuWindow()
         localSegmentPaths = emptyList()
+        localSpecialSegmentPaths = emptyList()
         isLocalSegmentSession = false
         clearExplicitSeekResyncMarker()
         scope.coroutineContext[Job]?.cancel()

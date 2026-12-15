@@ -918,6 +918,17 @@ class MiniPlayerManager private constructor(private val context: Context) :
     private var sleepTimerFinishedSeq = 0L
     private val sleepVolumeFadeController = com.android.purebilibili.feature.audio.player.PlayerVolumeFadeController()
     private var sleepTimerJob: Job? = null
+    private var sleepTimerActivityRef = java.lang.ref.WeakReference<android.app.Activity>(null)
+    internal var sleepTimerExitApp: Boolean = false
+
+    internal fun attachSleepTimerActivity(activity: android.app.Activity?) {
+        sleepTimerActivityRef = java.lang.ref.WeakReference(activity)
+    }
+
+    internal fun triggerSleepAfterCurrentNow(target: ExoPlayer) {
+        setSleepTimer(target, null)
+        pauseForSleepTimer(target, wasAfterCurrent = true)
+    }
 
     internal fun sleepTimerFor(target: ExoPlayer): PlaybackSleepTimer? =
         _sleepTimer.value?.takeIf { it.player === target }?.timer
@@ -1037,6 +1048,10 @@ class MiniPlayerManager private constructor(private val context: Context) :
     private fun pauseForSleepTimer(target: ExoPlayer, wasAfterCurrent: Boolean) {
         if (backgroundOptimizationPlayer === target) foregroundResumeIntent = false
         PlayerBackgroundPlaybackSessions.pauseForSleepTimer(target)
+        if (sleepTimerExitApp) {
+            sleepTimerActivityRef.get()?.finishAndRemoveTask()
+            return
+        }
         val isLateNight = com.android.purebilibili.feature.audio.player.isCurrentlyLateNightForSleepSuggestion()
         val message = com.android.purebilibili.feature.audio.player.resolveSleepTimerWindDownMessage(
             wasAfterCurrent = wasAfterCurrent,
@@ -1638,14 +1653,14 @@ class MiniPlayerManager private constructor(private val context: Context) :
     }
 
     private fun optimizeReplacementPlayerIfInBackground() {
-        if (BackgroundManager.isInBackground && backgroundOptimizationPlayer !== player) {
+        if (BackgroundManager.isInBackground && (!isLowMemoryMode || backgroundOptimizationPlayer !== player)) {
             onEnterBackground()
         }
     }
 
     override fun onEnterBackground() {
         if (remoteAudio.active) return
-        if (isLiveMode && shouldKeepPlaybackForPipTransition()) return
+        if (shouldKeepPlaybackForPipTransition()) return
         tryTransferDetachedAudio()
         if (!isActive) return
         val currentPlayer = player ?: return
@@ -1782,6 +1797,7 @@ class MiniPlayerManager private constructor(private val context: Context) :
             com.android.purebilibili.app.PureApplicationRuntimeConfig
                 .shouldRequestIdlePlaybackReleaseOnTrimLevel(level)
     ) {
+        if (shouldKeepPlaybackForPipTransition() || remoteAudio.active) return
         val forceDueToMemoryPressure = shouldForceHeavyBackgroundVideoOptimizationOnTrimLevel(level)
         val shouldKeepBackgroundAudio = shouldContinueBackgroundAudio()
         val activePlayer = player
@@ -1959,6 +1975,7 @@ class MiniPlayerManager private constructor(private val context: Context) :
         requestIdlePlaybackRelease: Boolean = false
     ) {
         if (player !== currentPlayer || backgroundOptimizationPlayer !== currentPlayer) return
+        if (shouldKeepPlaybackForPipTransition() || remoteAudio.active) return
         if (savedTrackParams == null) {
             savedTrackParams = currentPlayer.trackSelectionParameters
         }
@@ -2194,7 +2211,44 @@ class MiniPlayerManager private constructor(private val context: Context) :
         private set
 
     @Volatile
-    private var playbackServiceRequested = false
+    internal var playbackServiceRequested = false
+        private set
+
+    private var consecutiveServiceDestroyRestores = 0
+    private var serviceDestroyRestoreWindowStartMs = 0L
+
+    internal fun onPlaybackServiceDestroyed() {
+        val requested = playbackServiceRequested
+        playbackServiceRequested = false
+        val target = player ?: return
+        if (!shouldRestorePlaybackService(
+                requested, isActive, isRemoteAudioActive, target.playWhenReady, target.playbackState
+            )
+        ) {
+            consecutiveServiceDestroyRestores = 0
+            serviceDestroyRestoreWindowStartMs = 0L
+            return
+        }
+        if (BackgroundManager.isInBackground) {
+            consecutiveServiceDestroyRestores = 0
+            serviceDestroyRestoreWindowStartMs = 0L
+            target.pause()
+        } else {
+            val decision = resolvePlaybackServiceRestoreAttempt(
+                nowMs = SystemClock.elapsedRealtime(),
+                windowStartMs = serviceDestroyRestoreWindowStartMs,
+                attemptsInWindow = consecutiveServiceDestroyRestores,
+            )
+            serviceDestroyRestoreWindowStartMs = decision.nextWindowStartMs
+            consecutiveServiceDestroyRestores = decision.nextAttemptsInWindow
+            if (!decision.allowRestore) {
+                Logger.w(TAG, "Suppressed rapid PlaybackService restore loop (${decision.nextAttemptsInWindow} attempts)")
+                return
+            }
+            requestForegroundServiceIfNeeded()
+        }
+    }
+
     @Volatile
     private var lastForegroundStartAtMs = 0L
     @Volatile
@@ -2975,7 +3029,17 @@ class MiniPlayerManager private constructor(private val context: Context) :
     }
 
     fun updatePlaybackRoutePipRequest(shouldTriggerPip: Boolean) {
+        val wasPending = pendingPlaybackRoutePip
         pendingPlaybackRoutePip = shouldTriggerPip
+        if (wasPending && !shouldTriggerPip) resumeTrimAfterPip()
+    }
+
+    private fun resumeTrimAfterPip() {
+        if (BackgroundManager.isInBackground && !shouldKeepPlaybackForPipTransition()) {
+            // 进入后台时若仍有画中画请求，播放器尚未开始后台回收。
+            optimizeReplacementPlayerIfInBackground()
+            (context as? com.android.purebilibili.app.PureApplication)?.onBackgroundPipEnded()
+        }
     }
 
     fun updateSystemPipActive(isActive: Boolean) {
@@ -2983,7 +3047,8 @@ class MiniPlayerManager private constructor(private val context: Context) :
         isSystemPipActive = isActive
         if (isActive) {
             pendingPlaybackRoutePip = false
-        } else if (wasActive && com.android.purebilibili.core.lifecycle.BackgroundManager.isInBackground) {
+        } else if (wasActive && BackgroundManager.isInBackground && !pendingPlaybackRoutePip) {
+            resumeTrimAfterPip()
             onMemoryPressureTrim(
                 level = android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND,
                 requestIdlePlaybackRelease = !shouldContinueBackgroundAudio(),
@@ -3612,6 +3677,8 @@ class MiniPlayerManager private constructor(private val context: Context) :
     }
 
     private fun clearPlaybackNotificationArtifacts(stopServiceDirectly: Boolean = false) {
+        consecutiveServiceDestroyRestores = 0
+        serviceDestroyRestoreWindowStartMs = 0L
         videoPlaybackContinuation = null
         notificationMetadataJob?.cancel()
         notificationMetadataJob = null
@@ -3835,6 +3902,12 @@ class MiniPlayerManager private constructor(private val context: Context) :
     /** 是否正在由独立后台音频进程接管播放（纯听模式后台播放）。 */
     internal val isRemoteAudioActive: Boolean
         get() = remoteAudio.active
+
+    internal fun needsPlaybackConnections(): Boolean {
+        if (shouldKeepPlaybackForPipTransition() || isRemoteAudioActive) return true
+        val current = player ?: return false
+        return current.isPlaying || isPlayerStartingPlayback(current.playWhenReady, current.playbackState)
+    }
 
     /** 当前活跃的 Media3 Player 句柄：优先返回后台纯听进程的远程控制器，否则返回本进程 ExoPlayer。 */
     internal val activeMediaPlayer: Player?
@@ -4632,7 +4705,13 @@ class MiniPlayerManager private constructor(private val context: Context) :
             action = PlaybackService.ACTION_START_FOREGROUND
         }
         try {
-            androidx.core.content.ContextCompat.startForegroundService(context, serviceIntent)
+            // 可见页面的暂停、恢复和切集可能紧接着停止服务。普通启动也由
+            // ACTION_START_FOREGROUND 立即提升，避免在销毁中的实例上挂起新的前台启动期限。
+            if (BackgroundManager.isInBackground) {
+                androidx.core.content.ContextCompat.startForegroundService(context, serviceIntent)
+            } else {
+                context.startService(serviceIntent)
+            }
             playbackServiceRequested = true
             lastForegroundStartAtMs = now
         } catch (e: Exception) {

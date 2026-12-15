@@ -40,6 +40,16 @@ internal fun resolvePlayerInteractionIdentity(
 enum class VideoGestureMode { None, Brightness, Volume, Seek, SwipeToFullscreen }
 
 private const val PLAYBACK_STALL_LOG_THRESHOLD_MS = 700L
+
+internal enum class OpeningCoverLoad {
+    Loading, Decoded, Failed;
+
+    fun keepPreview(imageAlpha: Float): Boolean = this != Decoded || imageAlpha < 1f
+
+    fun usePlayButtonAsFallback(hasRequest: Boolean, hasPreview: Boolean): Boolean =
+        !hasPreview && (!hasRequest || this == Failed)
+}
+
 private const val VIDEO_PLAYER_COVER_FADE_ENTER_DURATION_MILLIS = 200
 // 封面退出时长不再固定：由 surface 淡入时长派生，保证两者同一条时间轴（见
 // resolveVideoPlayerCoverMotionSpec）。历史上这里是 300ms，比 surface 的 140ms 慢，
@@ -369,6 +379,57 @@ fun resolveAppVolumeFromGesture(
     val delta = -totalDragDistanceY / screenHeightPx * gestureSensitivity
     return (startVolume + delta).coerceIn(0f, 1f)
 }
+
+/**
+ * Incremental vertical drag level update clamped to 0..1 on every frame so brightness/volume
+ * starts without a post-slop jump and reverses immediately at 0% / 100% with no dead zone.
+ */
+internal fun resolveIncrementalLevelGestureValue(
+    currentFraction: Float,
+    dragDeltaY: Float,
+    gestureHeightPx: Float,
+    gestureSensitivity: Float,
+): Float {
+    val clampedCurrent = currentFraction.coerceIn(0f, 1f)
+    if (gestureHeightPx <= 0f || !dragDeltaY.isFinite() || !gestureSensitivity.isFinite()) {
+        return clampedCurrent
+    }
+    val deltaFraction = -dragDeltaY / gestureHeightPx * gestureSensitivity
+    return (clampedCurrent + deltaFraction).coerceIn(0f, 1f)
+}
+
+/**
+ * Maps a continuous 0..1 UI volume fraction to Android's discrete stream step while keeping
+ * displayed 0% strictly muted (step 0) and displayed 1%..100% strictly audible (>= step 1).
+ */
+internal fun resolveVolumeStreamStepFromContinuousFraction(
+    volumeFraction: Float,
+    maxVolumeStep: Int,
+): Int {
+    if (maxVolumeStep <= 0) return 0
+    val clamped = volumeFraction.coerceIn(0f, 1f)
+    val displayedPercent = (clamped * 100f).roundToInt().coerceIn(0, 100)
+    if (displayedPercent == 0) return 0
+    return (clamped * maxVolumeStep).roundToInt().coerceIn(1, maxVolumeStep)
+}
+
+/**
+ * Gates window/system brightness writes so the HUD tracks continuously at 120Hz while
+ * avoiding redundant WindowManager IPC and still guaranteeing exact 0% / 100% endpoints.
+ */
+internal fun shouldApplyGestureBrightnessUpdate(
+    targetFraction: Float,
+    lastAppliedFraction: Float,
+    minDelta: Float = 0.01f,
+): Boolean {
+    val clamped = targetFraction.coerceIn(0f, 1f)
+    if (!lastAppliedFraction.isFinite() || lastAppliedFraction < 0f) return true
+    if ((clamped == 0f && lastAppliedFraction > 0f) || (clamped == 1f && lastAppliedFraction < 1f)) {
+        return true
+    }
+    return abs(clamped - lastAppliedFraction) >= minDelta
+}
+
 internal fun shouldTriggerPinchExitFullscreen(
     isFullscreen: Boolean,
     isScreenLocked: Boolean,
@@ -494,7 +555,8 @@ internal fun resolveVerticalGestureMode(
     rightZoneStart: Float,
     portraitSwipeToFullscreenEnabled: Boolean,
     centerSwipeToFullscreenEnabled: Boolean,
-    slideVolumeBrightnessEnabled: Boolean = true
+    slideVolumeBrightnessEnabled: Boolean = true,
+    reverseGesture: Boolean = false,
 ): VideoGestureMode {
     if (!slideVolumeBrightnessEnabled && startX < leftZoneEnd) {
         return VideoGestureMode.None
@@ -502,12 +564,13 @@ internal fun resolveVerticalGestureMode(
     if (!slideVolumeBrightnessEnabled && startX > rightZoneStart) {
         return VideoGestureMode.None
     }
+    val matchesPortraitFullscreenDirection = if (reverseGesture) !isSwipeUp else isSwipeUp
     return when {
         startX < leftZoneEnd -> VideoGestureMode.Brightness
         startX > rightZoneStart -> VideoGestureMode.Volume
         else -> if (
             centerSwipeToFullscreenEnabled ||
-            (!isFullscreen && portraitSwipeToFullscreenEnabled && isSwipeUp)
+            (!isFullscreen && portraitSwipeToFullscreenEnabled && matchesPortraitFullscreenDirection)
         ) {
             VideoGestureMode.SwipeToFullscreen
         } else {
@@ -515,6 +578,15 @@ internal fun resolveVerticalGestureMode(
         }
     }
 }
+
+/**
+ * Use the live player viewport height (floored to a sensible minimum baseline) so inline portrait,
+ * split-screen, and fullscreen brightness/volume drags stay evenly responsive.
+ */
+internal fun resolveVerticalLevelGestureHeightPx(
+    containerHeightPx: Float,
+    minBaselinePx: Float,
+): Float = maxOf(containerHeightPx, minBaselinePx).coerceAtLeast(1f)
 
 /** Inline ambient capture stops while portrait fullscreen owns playback. */
 internal fun shouldCaptureInlineStatusBarAmbientFrame(
@@ -714,7 +786,7 @@ internal const val LONG_PRESS_CONTINUOUS_SPEED_MIN = 0.5f
 internal const val LONG_PRESS_CONTINUOUS_SPEED_MAX = 5.0f
 internal const val LONG_PRESS_CONTINUOUS_SPEED_STEP = 0.1f
 internal const val LONG_PRESS_CONTINUOUS_SPEED_DEADZONE_DP = 18f
-internal const val LONG_PRESS_CONTINUOUS_SPEED_STEP_DP = 14f
+internal const val LONG_PRESS_CONTINUOUS_SPEED_STEP_DP = 6f
 internal const val LONG_PRESS_CONTINUOUS_SPEED_APPLY_THROTTLE_MS = 55L
 internal const val LONG_PRESS_CONTINUOUS_SPEED_HAPTIC_THROTTLE_MS = 45L
 
@@ -891,6 +963,20 @@ internal fun shouldTriggerPortraitSwipeDownMinimize(
     return totalDragDistanceY >= thresholdPx
 }
 
+internal fun resolvePortraitSwipeDownMinimizeHintFraction(
+    enabled: Boolean,
+    isFullscreen: Boolean,
+    isPortraitFullscreen: Boolean,
+    isInPipMode: Boolean,
+    reverseGesture: Boolean,
+    totalDragDistanceY: Float,
+    thresholdPx: Float,
+): Float {
+    if (!enabled || isFullscreen || isPortraitFullscreen || isInPipMode || reverseGesture) return 0f
+    if (thresholdPx <= 0f || totalDragDistanceY <= 0f) return 0f
+    return (totalDragDistanceY / thresholdPx).coerceIn(0f, 1f)
+}
+
 /** 上滑/下滑触发全屏的拖动阈值；跟随提示与松手判定共用同一距离。 */
 internal val SwipeToFullscreenDragThresholdDp = 50.dp
 internal fun shouldTriggerFullscreenBySwipe(
@@ -908,6 +994,14 @@ internal fun shouldTriggerFullscreenBySwipe(
         if (reverseGesture) isSwipeUp else isSwipeDown
     }
 }
+
+/** 竖屏视频在竖屏内嵌态通过上滑手势进入竖屏全屏；横屏视频或横屏态仍走常规全屏切换。 */
+internal fun shouldEnterPortraitFullscreenBySwipe(
+    isFullscreen: Boolean,
+    isPortraitFullscreen: Boolean,
+    isVerticalVideo: Boolean,
+    isPortraitOrientation: Boolean,
+): Boolean = !isFullscreen && !isPortraitFullscreen && isVerticalVideo && isPortraitOrientation
 
 /**
  * 拖动跟随提示进度 0..1，方向判定与 [shouldTriggerFullscreenBySwipe] 一致：
@@ -1135,8 +1229,9 @@ internal fun resolveGestureLevelOverlayVisualPolicy(
 internal fun resolveNavigationLiveSurfaceTextureEnabled(
     cardTransitionEnabled: Boolean,
     liveSurfaceCardTransitionEnabled: Boolean,
+    sharedContainerActive: Boolean = false,
 ): Boolean {
-    return cardTransitionEnabled && liveSurfaceCardTransitionEnabled
+    return liveSurfaceCardTransitionEnabled && (cardTransitionEnabled || sharedContainerActive)
 }
 
 /**
@@ -1708,6 +1803,22 @@ internal fun shouldRebindInlineSurfaceAfterPortraitFullscreenExit(
     hasPlayerView: Boolean,
 ): Boolean = wasPortraitFullscreen && !isPortraitFullscreen &&
     shouldBindInlinePlayerView && hasPlayerView
+
+internal enum class PlayerViewportSource { Native, AwaitingPane, Placed }
+
+/** 详情先切换播放模式，外层伴随面板下一次布局才展开或收回，期间的非零尺寸仍属于旧宿主。 */
+internal fun resolvePlayerViewportSource(
+    isFullscreen: Boolean,
+    companionFillsWindow: Boolean?,
+    usePlacedLandscapeViewport: Boolean,
+    usePlacedPortraitViewport: Boolean = false,
+): PlayerViewportSource = when {
+    companionFillsWindow != null && companionFillsWindow != isFullscreen -> PlayerViewportSource.AwaitingPane
+    // 竖向单视频全屏复用详情播放器，窗口方向不变，原生子视图可能仍保留内嵌高度。
+    companionFillsWindow != null || (isFullscreen && (usePlacedLandscapeViewport || usePlacedPortraitViewport)) ->
+        PlayerViewportSource.Placed
+    else -> PlayerViewportSource.Native
+}
 
 /** 大屏横屏全屏直接使用新宿主尺寸；手机旋转和分屏继续等待原生布局。 */
 internal fun shouldUsePlacedLandscapeFullscreenViewport(

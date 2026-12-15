@@ -24,7 +24,13 @@ internal data class NavigationBlurBlendFrame(
     val alpha: Float,
     val contentScale: Float = 1f,
     val scrimAlpha: Float = 0f,
+    val pivotFraction: Offset = Offset(0.5f, 0.5f),
 )
+
+private fun navigationBlurSmoothstep(value: Float): Float {
+    val u = value.coerceIn(0f, 1f)
+    return u * u * (3f - 2f * u)
+}
 
 /**
  * 按屏幕密度换算最大半径，并在超过最小量化步长后以 alpha=1f 绘制真半径模糊，
@@ -38,6 +44,8 @@ internal fun resolveQuantizedNavigationBlurBlendFrame(
     sdkInt: Int = Build.VERSION.SDK_INT,
     contentScale: Float = 1f,
     scrimAlpha: Float = 0f,
+    pivotFraction: Offset = Offset(0.5f, 0.5f),
+    radiusScale: Float = 1f,
 ): NavigationBlurBlendFrame {
     val clampedProgress = if (progress.isFinite()) progress.coerceIn(0f, 1f) else 0f
     val safeDensity = if (density.isFinite()) density.coerceAtLeast(1f) else 1f
@@ -46,13 +54,21 @@ internal fun resolveQuantizedNavigationBlurBlendFrame(
     } else {
         QUANTIZED_NAVIGATION_BLUR_MAX_DP_DARK
     }
-    val maxBlurRadiusPx = (maxBlurRadiusDp * safeDensity).coerceAtMost(QUANTIZED_NAVIGATION_BLUR_MAX_PX)
+    val maxBlurRadiusPx = (maxBlurRadiusDp * safeDensity * radiusScale)
+        .coerceIn(4f, QUANTIZED_NAVIGATION_BLUR_MAX_PX)
     val blurQuantumPx = (QUANTIZED_NAVIGATION_BLUR_QUANTUM_DP * safeDensity).coerceIn(4f, maxBlurRadiusPx)
     val rawRadiusPx = maxBlurRadiusPx * clampedProgress
-    val radiusPx = if (rawRadiusPx <= 0.01f) 0f else {
-        (round(rawRadiusPx / blurQuantumPx) * blurQuantumPx).coerceIn(blurQuantumPx, maxBlurRadiusPx)
+    // 将最大半径均分为整数档，避免自定义强度在满糊端点跳到另一档。
+    val step = if (radiusScale == 1f) blurQuantumPx else {
+        maxBlurRadiusPx / (maxBlurRadiusPx / blurQuantumPx).roundToInt().coerceAtLeast(1)
     }
-    val blurAlpha = if (radiusPx == 0f) 0f else (rawRadiusPx / blurQuantumPx).coerceAtMost(1f)
+    val radiusPx = if (rawRadiusPx <= 0.01f) 0f else {
+        (round(rawRadiusPx / step) * step).coerceIn(step, maxBlurRadiusPx)
+    }
+    val blurAlpha = if (radiusPx == 0f) 0f else {
+        val ratio = (rawRadiusPx / step).coerceIn(0f, 1f)
+        if (ratio < 1f) navigationBlurSmoothstep(ratio) else 1f
+    }
     return resolveNavigationBlurBlendFrame(
         progress = blurAlpha,
         motionTier = motionTier,
@@ -61,6 +77,7 @@ internal fun resolveQuantizedNavigationBlurBlendFrame(
         maxBlurRadiusPx = radiusPx,
         contentScale = contentScale,
         scrimAlpha = scrimAlpha,
+        pivotFraction = pivotFraction,
     )
 }
 
@@ -73,15 +90,22 @@ internal fun resolveNavigationBlurBlendFrame(
     maxBlurRadiusPx: Float = resolvePredictiveBackMaxBlurRadiusPx(isLightBackground),
     contentScale: Float = 1f,
     scrimAlpha: Float = 0f,
+    pivotFraction: Offset = Offset(0.5f, 0.5f),
 ): NavigationBlurBlendFrame {
     val alpha = if (sdkInt >= Build.VERSION_CODES.S && motionTier != MotionTier.Reduced && progress.isFinite()) {
         progress.coerceIn(0f, 1f)
     } else 0f
+    val safePivot = if (motionTier == MotionTier.Reduced || !pivotFraction.x.isFinite() || !pivotFraction.y.isFinite()) {
+        Offset(0.5f, 0.5f)
+    } else {
+        Offset(pivotFraction.x.coerceIn(0f, 1f), pivotFraction.y.coerceIn(0f, 1f))
+    }
     return NavigationBlurBlendFrame(
         radiusPx = if (alpha > 0f && maxBlurRadiusPx.isFinite()) maxBlurRadiusPx.coerceAtLeast(0f) else 0f,
         alpha = alpha,
         contentScale = if (motionTier == MotionTier.Reduced || !contentScale.isFinite()) 1f else contentScale.coerceAtLeast(1f),
         scrimAlpha = if (scrimAlpha.isFinite()) scrimAlpha.coerceIn(0f, 1f) else 0f,
+        pivotFraction = safePivot,
     )
 }
 
@@ -145,7 +169,11 @@ internal fun Modifier.navigationBlurBlend(
             if (zoom) {
                 canvas.save()
                 canvas.clipRect(0f, 0f, size.width, size.height)
-                drawContext.transform.scale(frame.contentScale, frame.contentScale, center)
+                val zoomPivot = Offset(
+                    size.width * frame.pivotFraction.x,
+                    size.height * frame.pivotFraction.y,
+                )
+                drawContext.transform.scale(frame.contentScale, frame.contentScale, zoomPivot)
             }
             try {
                 if (useBlur) {

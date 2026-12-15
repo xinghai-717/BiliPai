@@ -2,7 +2,10 @@ package com.android.purebilibili.feature.video.ui.overlay
 
 import com.android.purebilibili.core.ui.components.appGlassMenuSource
 import android.content.res.Configuration
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.ViewList
@@ -230,6 +233,7 @@ fun BottomControlBar(
     progressProvider: () -> PlayerProgress = { progress },
     onFloatingPanelVisibilityChange: (Boolean) -> Unit = {},
     simplifiedPortrait: Boolean = false,
+    portraitFullscreenChrome: Boolean = isFullscreen && simplifiedPortrait,
     menuRequest: PlayerControlAnchor? = null,
     onMenuRequestConsumed: () -> Unit = {},
     showPlayPauseButton: Boolean = false,
@@ -287,53 +291,53 @@ fun BottomControlBar(
             onActionSourceChanged(action, menuSources.getValue(action))
         }.appGlassMenuSource(menuSources.getValue(action))
     val density = LocalDensity.current
-    // 竖屏全屏使用独立布局；内嵌与横屏保留原有参数、槽位与菜单行为。
-    if (isFullscreen && simplifiedPortrait) {
-        // 竖屏底部始终使用原生控件；顶部与弹出菜单保留各自的玻璃配置。
+    // 竖屏全屏使用独立布局；内嵌、横屏与小窗竖向全屏保留原有参数、槽位与菜单行为。
+    if (portraitFullscreenChrome) {
+        // 进度条继承播放器采样许可，按钮行仍沿用竖屏原生布局。
         val portraitControlsTheme = com.android.purebilibili.core.ui.LocalAppThemeConfig.current
-        CompositionLocalProvider(
-            com.android.purebilibili.core.ui.LocalAppThemeConfig provides portraitControlsTheme.copy(liquidGlassEnabled = false),
-            LocalPlayerControlGlassEnabled provides false,
+        Column(
+            modifier = modifier
+                .fillMaxWidth()
+                .semantics { testTagsAsResourceId = true }
+                .windowInsetsPadding(playerControlHorizontalInsets(true, true))
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
+                .padding(horizontal = 4.dp, vertical = 8.dp),
         ) {
-            Column(
-                modifier = modifier
-                    .fillMaxWidth()
-                    .semantics { testTagsAsResourceId = true }
-                    .windowInsetsPadding(playerControlHorizontalInsets(true, true))
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
-                    .padding(horizontal = 4.dp, vertical = 8.dp),
+            Box(modifier = Modifier.fillMaxWidth().height(40.dp)) {
+                PlayerControlProgressBar(
+                    progressProvider = progressProvider,
+                    displayPositionProvider = displayPosition,
+                    isSeekScrubbing = isSeekScrubbing,
+                    layoutPolicy = progressLayout.copy(
+                        trackHeightDp = if (isSeekScrubbing) 5f else 2f,
+                        thumbIdleSizeDp = 0,
+                        thumbDraggingSizeDp = 12,
+                    ),
+                    seekAreaHeight = 40.dp,
+                    horizontalSeekOnly = true,
+                    onSeek = onSeek,
+                    onSeekStart = onSeekStart,
+                    onSeekDragStart = onSeekDragStart,
+                    onSeekDragUpdate = onSeekDragUpdate,
+                    onSeekDragCancel = onSeekDragCancel,
+                    videoshotData = videoshotData,
+                    viewPoints = if (showViewPoints) viewPoints else emptyList(),
+                    sponsorMarkers = sponsorMarkers,
+                    pbpRidgeSamples = if (heatmapEnabled) pbpRidgeSamples else emptyList(),
+                    abLoopPointAMs = abLoopPointAMs,
+                    abLoopPointBMs = abLoopPointBMs,
+                    currentChapterProvider = { null },
+                    onChapterClick = onChapterClick,
+                    modifier = Modifier
+                        .align(androidx.compose.ui.Alignment.BottomCenter)
+                        .testTag("player_progress")
+                        .wrapContentHeight(androidx.compose.ui.Alignment.Bottom, unbounded = true),
+                )
+            }
+            CompositionLocalProvider(
+                com.android.purebilibili.core.ui.LocalAppThemeConfig provides portraitControlsTheme.copy(liquidGlassEnabled = false),
+                LocalPlayerControlGlassEnabled provides false,
             ) {
-                Box(modifier = Modifier.fillMaxWidth().height(40.dp)) {
-                    PlayerControlProgressBar(
-                        progressProvider = progressProvider,
-                        displayPositionProvider = displayPosition,
-                        isSeekScrubbing = isSeekScrubbing,
-                        layoutPolicy = progressLayout.copy(
-                            trackHeightDp = if (isSeekScrubbing) 5f else 2f,
-                            thumbIdleSizeDp = 0,
-                            thumbDraggingSizeDp = 12,
-                        ),
-                        seekAreaHeight = 40.dp,
-                        horizontalSeekOnly = true,
-                        onSeek = onSeek,
-                        onSeekStart = onSeekStart,
-                        onSeekDragStart = onSeekDragStart,
-                        onSeekDragUpdate = onSeekDragUpdate,
-                        onSeekDragCancel = onSeekDragCancel,
-                        videoshotData = videoshotData,
-                        viewPoints = if (showViewPoints) viewPoints else emptyList(),
-                        sponsorMarkers = sponsorMarkers,
-                        pbpRidgeSamples = if (heatmapEnabled) pbpRidgeSamples else emptyList(),
-                        abLoopPointAMs = abLoopPointAMs,
-                        abLoopPointBMs = abLoopPointBMs,
-                        currentChapterProvider = { null },
-                        onChapterClick = onChapterClick,
-                        modifier = Modifier
-                            .align(androidx.compose.ui.Alignment.BottomCenter)
-                            .testTag("player_progress")
-                            .wrapContentHeight(androidx.compose.ui.Alignment.Bottom, unbounded = true),
-                    )
-                }
                 PortraitPlaybackControls(
                     isPlaying = isPlaying,
                     onPlayPause = onPlayPauseClick,
@@ -359,6 +363,17 @@ fun BottomControlBar(
     } else {
         // Reference player chrome uses fixed 13sp labels; menus still respect system font scaling.
         CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1f)) {
+            var fineScrubbingActive by remember { mutableStateOf(false) }
+            LaunchedEffect(isSeekScrubbing) {
+                if (!isSeekScrubbing) fineScrubbingActive = false
+            }
+            val reducedMotion = com.android.purebilibili.core.ui.motion.rememberSystemReduceMotion()
+            val bottomControlsAlpha by animateFloatAsState(
+                targetValue = if (fineScrubbingActive) 0f else 1f,
+                animationSpec = tween(durationMillis = if (reducedMotion) 0 else 130),
+                label = "bottom_controls_fine_scrub_alpha",
+            )
+            val progressGapDp = if (compactInline) 2 else PILI_PLAYER_PROGRESS_GAP_DP
             Column(
                 modifier = modifier.fillMaxWidth()
                     .semantics { testTagsAsResourceId = true }
@@ -376,7 +391,7 @@ fun BottomControlBar(
                 val chapterTop = (seekAreaHeightDp - progressSlotHeight).coerceAtLeast(0)
                 Box(
                     Modifier.windowInsetsPadding(seekInsets)
-                        .padding(bottom = (if (compactInline) 2 else PILI_PLAYER_PROGRESS_GAP_DP).dp)
+                        .padding(bottom = progressGapDp.dp)
                         .height(progressSlotHeight.dp),
                 ) {
                     PlayerControlProgressBar(
@@ -385,6 +400,8 @@ fun BottomControlBar(
                         isSeekScrubbing = isSeekScrubbing,
                         layoutPolicy = progressLayout,
                         seekAreaHeight = seekAreaHeightDp.dp,
+                        fineScrubBottomOffsetDp = (PILI_PLAYER_BOTTOM_ROW_HEIGHT_DP + progressGapDp).dp,
+                        onFineScrubbingChanged = { fineScrubbingActive = it },
                         onSeek = onSeek,
                         onSeekStart = onSeekStart,
                         onSeekDragStart = onSeekDragStart,
@@ -427,7 +444,10 @@ fun BottomControlBar(
                     // 竖屏按时间与工具分组收口，两种材质均不将空隙摊到每个按钮之间。
                     distributeActions = !isFullscreen && !compactInline,
                     onBottomActionOverflow = onBottomActionOverflow,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(PILI_PLAYER_BOTTOM_ROW_HEIGHT_DP.dp)
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(horizontal = 10.dp)
+                        .height(PILI_PLAYER_BOTTOM_ROW_HEIGHT_DP.dp)
+                        .graphicsLayer { alpha = bottomControlsAlpha }
                         .testTag("player_control_row"),
                     left = {
                         if (showPlayPauseButton) {
@@ -521,7 +541,7 @@ fun BottomControlBar(
                                 modifier = anchor(PlayerControlAnchor.TRANSLATION, "player_translation_action"),
                             )
                         }
-                        if ((!simplifiedPortrait || !isFullscreen) && subtitleControlState.trackAvailable) {
+                        if ((!simplifiedPortrait || !portraitFullscreenChrome) && subtitleControlState.trackAvailable) {
                             PlayerControlIconAction(
                                 icon = if (subtitleControlState.enabled) Icons.Filled.ClosedCaption else Icons.Outlined.ClosedCaptionOff,
                                 description = stringResource(R.string.w9v_entry_subtitles), width = slotWidth, height = 30.dp,
@@ -568,7 +588,12 @@ fun BottomControlBar(
                                 modifier = Modifier.testTag("player_theater_toggle"),
                             )
                         }
-                        if (!isFullscreen || viewportIsLandscape) {
+                        if (shouldShowBottomFullscreenToggle(
+                                isFullscreen = isFullscreen,
+                                viewportIsLandscape = viewportIsLandscape,
+                                portraitFullscreenChrome = portraitFullscreenChrome,
+                            )
+                        ) {
                             PlayerControlIconAction(
                                 icon = if (isFullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
                                 description = stringResource(if (isFullscreen) R.string.w9v_fs_exit else R.string.w9v_fs_enter),

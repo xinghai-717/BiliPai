@@ -174,6 +174,7 @@ import com.android.purebilibili.feature.video.ui.section.rememberVideoPlayerDesk
 import com.android.purebilibili.feature.video.ui.section.withBasicDesktopPlayerPointerInteractions
 import com.android.purebilibili.feature.video.ui.section.PlayerPageBackdropCapture
 import com.android.purebilibili.feature.video.ui.section.PlayerPageBackdropCaptureEffect
+import com.android.purebilibili.feature.video.ui.section.PlayerSurfaceGlassLayer
 import com.android.purebilibili.feature.video.ui.section.playerOutputViewport
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.AnimatedVisibility
@@ -217,6 +218,7 @@ import androidx.lifecycle.compose.currentStateAsState
 import com.android.purebilibili.feature.video.playback.session.PlaybackWindowLifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.android.purebilibili.core.util.localizedString
+import com.android.purebilibili.core.ui.AppDialogAction
 
 private const val TAG = "LivePlayerScreen"
 
@@ -403,6 +405,9 @@ private fun LiveRoomScreen(
     val fullscreenGestureReverse by remember(context) {
         SettingsManager.getFullscreenGestureReverse(context)
     }.collectAsStateWithLifecycle(initialValue = false)
+    val slideVolumeBrightnessEnabled by remember(context) {
+        SettingsManager.getSlideVolumeBrightnessEnabled(context)
+    }.collectAsStateWithLifecycle(initialValue = true)
     var didAutoEnterFullscreen by rememberSaveable(roomId, siteId) { mutableStateOf(false) }
     var shutdownAtMillis by rememberSaveable(roomId, siteId) { mutableStateOf<Long?>(null) }
     var shutdownMinutes by rememberSaveable(roomId, siteId) { mutableStateOf<Int?>(null) }
@@ -575,6 +580,12 @@ private fun LiveRoomScreen(
     val liveDanmakuEnabledPreference by remember(context) {
         SettingsManager.getLiveDanmakuEnabled(context)
     }.collectAsStateWithLifecycle(initialValue = true)
+    val blockLiveImageOnlyDanmaku by remember(context) {
+        SettingsManager.getBlockLiveImageOnlyDanmaku(context)
+    }.collectAsStateWithLifecycle(initialValue = false)
+    LaunchedEffect(blockLiveImageOnlyDanmaku) {
+        viewModel.setBlockImageOnlyDanmaku(blockLiveImageOnlyDanmaku)
+    }
     val pipNoDanmaku by remember(context) {
         SettingsManager.getPipNoDanmakuEnabled(context)
     }.collectAsStateWithLifecycle(initialValue = false)
@@ -729,7 +740,13 @@ private fun LiveRoomScreen(
                     showLiveFeedback(event.message)
                 }
                 is LivePlayerEvent.LikeFeedback -> {
-                    likeBulletinController.showOrToast(context, event.message)
+                    likeBulletinController.showOrToast(
+                        context = context,
+                        message = event.message,
+                        tone = com.android.purebilibili.core.ui.components.AppBulletinTone.Success,
+                        compact = true,
+                        durationMs = 1_200L,
+                    )
                 }
                 is LivePlayerEvent.DanmakuSent -> {
                     if (danmakuDraft.text.trim() == event.message) {
@@ -820,15 +837,11 @@ private fun LiveRoomScreen(
         player = exoPlayer,
     )
     val liveHdrSurfaceRequired = com.android.purebilibili.feature.video.ui.components.rememberVideoSurfaceHdrRequired(exoPlayer)
-    // 横竖屏播放器共用玻璃采样与纹理请求；关闭玻璃后不改变原生控件布局。
+    // 横竖屏播放器共用玻璃采样；关闭玻璃后不改变原生控件布局。
     val livePageGlassSupported =
         com.android.purebilibili.core.ui.LocalAppThemeConfig.current.liquidGlassEnabled &&
             com.android.purebilibili.core.ui.blur.shouldAllowHomeChromeLiquidGlass(android.os.Build.VERSION.SDK_INT) &&
             !liveHdrSurfaceRequired && !isLiveAudioOnly && !pipPresentation
-    var retainedLiveGlassTexture by remember(roomId, siteId) { mutableStateOf(false) }
-    LaunchedEffect(livePageGlassSupported) {
-        if (livePageGlassSupported) retainedLiveGlassTexture = true
-    }
     val liveHostLifecycleState by lifecycleOwner.lifecycle.currentStateAsState()
     LaunchedEffect(liveHostLifecycleState, pipPresentation, exoPlayer) {
         // 从系统小窗直接关闭时，页面已经暂停，需在窗口结束后重新应用后台播放开关。
@@ -864,8 +877,6 @@ private fun LiveRoomScreen(
         }
     }
     val useTextureSurfaceForLivePlayer = com.android.purebilibili.feature.video.ui.section.shouldUsePlayerPageTexture(
-        glassSupported = livePageGlassSupported,
-        retainedGlassTexture = retainedLiveGlassTexture,
         hdr = liveHdrSurfaceRequired,
         existingTextureRequest = shouldUseTextureSurfaceForLivePlayer(
             hasSharedTransitionScope = sharedTransitionScope != null,
@@ -878,7 +889,7 @@ private fun LiveRoomScreen(
     val hasLiveTextureView = playerViewRef?.videoSurfaceView is android.view.TextureView
     PlayerPageBackdropCaptureEffect(
         capture = livePlayerBackdrop,
-        glassSupported = livePageGlassSupported && hasLiveTextureView,
+        glassSupported = livePageGlassSupported,
         visualWorkActive = liveVisualWorkActive,
         miniMode = miniPlayerManager.isMiniMode,
         overlaysSuppressed = liveTransitionCapturePaused || !sharedSurfaceVisible ||
@@ -929,6 +940,19 @@ private fun LiveRoomScreen(
     var liveReadySourceKey by remember(exoPlayer) { mutableStateOf<Pair<String, Long>?>(null) }
     val hasPlaybackReadyForCurrentSource =
         !playUrl.isNullOrEmpty() && liveReadySourceKey == (playUrl to currentPlaybackRevision)
+    com.android.purebilibili.feature.video.ambient.rememberStandaloneAmbientPresentation(
+        player = exoPlayer,
+        playerView = playerViewRef,
+        identity = liveReadySourceKey ?: roomId,
+        quality = 0,
+        width = liveVideoSize.width,
+        height = liveVideoSize.height,
+        enabled = false,
+        firstFrameReady = hasPlaybackReadyForCurrentSource,
+        hdr = liveHdrSurfaceRequired,
+        anime4k = false,
+        glassFrame = livePlayerBackdrop.surfaceFrame,
+    )
 
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
@@ -1288,6 +1312,7 @@ private fun LiveRoomScreen(
                     .then(livePlayerBackdrop.videoModifier),
                 contentAlignment = if (liveLayoutMode == LiveRoomLayoutMode.PortraitVerticalOverlay && !isFullscreen) Alignment.TopCenter else Alignment.Center
             ) {
+                PlayerSurfaceGlassLayer(livePlayerBackdrop)
                 val viewportAspectRatio = videoAspectRatio
                 val displayVideoSize = remember(liveVideoSize) {
                     androidx.media3.common.VideoSize(
@@ -1369,13 +1394,7 @@ private fun LiveRoomScreen(
                 val useIndependentLiveDanmakuSurface = shouldUseIndependentDanmakuSurface(
                     useTextureVideoSurface = useTextureSurfaceForLivePlayer,
                     anime4kActive = false,
-                    capturePlayerPage = livePageGlassSupported,
                     isInPipMode = liveDanmakuInPip,
-                )
-                val liveDanmakuTargetFrameRateHz = rememberPlayerDanmakuTargetFrameRateHz(
-                    player = exoPlayer,
-                    isPlaying = isPlaying && liveDanmakuActive,
-                    videoSurfaceView = playerViewRef?.videoSurfaceView,
                 )
                 // 隐藏时保留渲染器并暂停，恢复后跟随直播时间；画中画沿用弹幕显示偏好。
                 LiveDanmakuOverlay(
@@ -1395,7 +1414,14 @@ private fun LiveRoomScreen(
                     danmakuSettings = liveDanmakuSettings,
                     useIndependentSurface = useIndependentLiveDanmakuSurface,
                     surfaceVisible = showLiveDanmakuOverlay,
-                    targetFrameRateHz = liveDanmakuTargetFrameRateHz,
+                    targetFrameRate = { view ->
+                        rememberPlayerDanmakuTargetFrameRateHz(
+                            player = exoPlayer,
+                            isPlaying = isPlaying && liveDanmakuActive,
+                            videoSurfaceView = playerViewRef?.videoSurfaceView,
+                            danmakuRenderLoad = view?.danmakuRenderLoad,
+                        )
+                    },
                     modifier = Modifier.fillMaxSize()
                         .then(livePlayerBackdrop.danmakuModifier)
                         .graphicsLayer {
@@ -1452,11 +1478,13 @@ private fun LiveRoomScreen(
                 LivePlayerControls(
                     glassEnabled = livePageGlassSupported,
                     onBackdropRequiredChange = { liveBackdropRequired = it },
+                    gestureGlassVisible = livePlayerBackdrop.gestureGlassVisible,
                     isPlaying = exoPlayer.playWhenReady,
                     isFullscreen = isFullscreen,
                     gesturePolicy = playerGesturePolicy,
                     fullscreenRequested = fullscreenRequested,
                     fullscreenGestureReverse = fullscreenGestureReverse,
+                    slideVolumeBrightnessEnabled = slideVolumeBrightnessEnabled,
                     captureDanmakuTap = { captureLiveDanmakuTap?.invoke(it) },
                     onDanmakuInteractionEnabledChange = { liveDanmakuInteractionEnabled = it },
                     showTopBar = shouldShowLivePlayerControlsTopBar(
@@ -1959,6 +1987,11 @@ private fun LiveRoomScreen(
         showLiveFeedback = showLiveFeedback,
         showBlockDialogState = showBlockDialogState,
         reportTargetState = reportTargetState,
+        blockImageOnlyDanmaku = blockLiveImageOnlyDanmaku,
+        onBlockImageOnlyDanmakuChange = { enabled ->
+            viewModel.setBlockImageOnlyDanmaku(enabled)
+            coroutineScope.launch { SettingsManager.setBlockLiveImageOnlyDanmaku(context, enabled) }
+        },
         showPlayerInfoDialog = showPlayerInfoDialog,
         onDismissPlayerInfoDialog = { showPlayerInfoDialog = false },
         bilibiliRoomId = bilibiliRoomId,
@@ -2173,6 +2206,8 @@ private fun LiveRoomSettingsAndSheetDialogsHost(
     showLiveFeedback: (String) -> Unit,
     showBlockDialogState: MutableState<Boolean>,
     reportTargetState: MutableState<LiveDanmakuItem?>,
+    blockImageOnlyDanmaku: Boolean,
+    onBlockImageOnlyDanmakuChange: (Boolean) -> Unit,
     showPlayerInfoDialog: Boolean,
     onDismissPlayerInfoDialog: () -> Unit,
     bilibiliRoomId: Long,
@@ -2330,6 +2365,8 @@ private fun LiveRoomSettingsAndSheetDialogsHost(
         viewModel = viewModel,
         showBlockDialogState = showBlockDialogState,
         reportTargetState = reportTargetState,
+        blockImageOnlyDanmaku = blockImageOnlyDanmaku,
+        onBlockImageOnlyDanmakuChange = onBlockImageOnlyDanmakuChange,
     )
 
     if (showPlayerInfoDialog) {
@@ -2941,7 +2978,7 @@ private fun LivePlayerInfoDialog(
             }
         },
         confirmButton = {
-            AppTextButton(onClick = onDismiss) { AppText(stringResource(R.string.common_close)) }
+            AppDialogAction(onClick = onDismiss) { AppText(stringResource(R.string.common_close)) }
         }
     )
 }
@@ -3041,12 +3078,12 @@ private fun LiveShutdownTimerDialog(
         },
         confirmButton = {
             if (editingCustomTime) {
-                AppTextButton(enabled = customMinutes > 0, onClick = { onSetMinutes(customMinutes) }) {
+                AppDialogAction(enabled = customMinutes > 0, onClick = { onSetMinutes(customMinutes) }) {
                     AppText(stringResource(R.string.sm_live_apply))
                 }
             }
         },
-        dismissButton = { AppTextButton(onClick = onDismiss) { AppText(stringResource(R.string.common_close)) } },
+        dismissButton = { AppDialogAction(onClick = onDismiss) { AppText(stringResource(R.string.common_close)) } },
     )
 }
 
@@ -3214,8 +3251,8 @@ private fun LivePlaybackDialogs(
         if (showError) AppAlertDialog(
             onDismissRequest = { showError = false },
             title = { AppText(error) },
-            confirmButton = { AppTextButton(onClick = { showError = false; exitLiveRoom() }) { AppText(stringResource(R.string.sm_live_exit_room)) } },
-            dismissButton = { AppTextButton(onClick = { showError = false }) { AppText(stringResource(R.string.common_close)) } },
+            confirmButton = { AppDialogAction(onClick = { showError = false; exitLiveRoom() }) { AppText(stringResource(R.string.sm_live_exit_room)) } },
+            dismissButton = { AppDialogAction(onClick = { showError = false }) { AppText(stringResource(R.string.common_close)) } },
         )
     }
 
@@ -3240,7 +3277,7 @@ private fun LivePlaybackDialogs(
                     com.android.purebilibili.core.player.PlayerVolumeController.setVolume(liveVolumeContext, it)
                 }, valueRange = 0f..1f)
             },
-            confirmButton = { AppTextButton(onClick = { showVolumeDialog = false }) { AppText(stringResource(R.string.common_done)) } },
+            confirmButton = { AppDialogAction(onClick = { showVolumeDialog = false }) { AppText(stringResource(R.string.common_done)) } },
         )
     }
 }
@@ -3250,6 +3287,8 @@ private fun LiveModerationDialogs(
     viewModel: LivePlayerViewModel,
     showBlockDialogState: MutableState<Boolean>,
     reportTargetState: MutableState<LiveDanmakuItem?>,
+    blockImageOnlyDanmaku: Boolean,
+    onBlockImageOnlyDanmakuChange: (Boolean) -> Unit,
 ) {
     var showBlockDialog by showBlockDialogState
     var reportTarget by reportTargetState
@@ -3267,6 +3306,8 @@ private fun LiveModerationDialogs(
             onUnblockUser = { user -> viewModel.unshieldUser(user.uid) },
             onSetRule = viewModel::setSilentRule,
             onSetGlobalEnabled = viewModel::setGlobalShieldEnabled,
+            blockImageOnlyDanmaku = blockImageOnlyDanmaku,
+            onBlockImageOnlyDanmakuChange = onBlockImageOnlyDanmakuChange,
             onDismiss = { showBlockDialog = false }
         )
     }

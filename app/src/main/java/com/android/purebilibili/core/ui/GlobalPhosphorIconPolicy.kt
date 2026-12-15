@@ -64,6 +64,7 @@ internal fun resolveGlobalPhosphorDrawableRes(
     "PlayCircleOutline" -> R.drawable.ph_play_circle_24
     "Pause" -> if (filled) R.drawable.ph_pause_fill_24 else R.drawable.ph_pause_24
     "StopCircle" -> R.drawable.ph_stop_circle_24
+    "SkipPrevious" -> R.drawable.ph_skip_back_24
     "SkipNext" -> R.drawable.ph_skip_forward_24
     "Shuffle" -> R.drawable.ph_shuffle_24
     "VolumeUp" -> R.drawable.ph_speaker_high_24
@@ -72,7 +73,7 @@ internal fun resolveGlobalPhosphorDrawableRes(
     "MicOff" -> R.drawable.ph_microphone_slash_24
     "MusicNote" -> R.drawable.ph_music_note_24
     "LibraryMusic" -> if (filled) R.drawable.ph_music_notes_fill_24 else R.drawable.ph_music_notes_24
-    "PlaylistPlay", "QueueMusic" -> R.drawable.ph_playlist_24
+    "QueueMusic" -> R.drawable.ph_playlist_24
     "Cast" -> R.drawable.ph_screencast_24
     "LiveTv", "Tv" -> if (filled) R.drawable.ph_broadcast_fill_24 else R.drawable.ph_broadcast_24
     "PictureInPicture", "PictureInPictureAlt" -> R.drawable.ph_picture_in_picture_24

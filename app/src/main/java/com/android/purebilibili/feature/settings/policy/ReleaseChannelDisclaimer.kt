@@ -17,6 +17,7 @@ import com.android.purebilibili.core.ui.components.AppTextButton
 import com.android.purebilibili.R
 import com.android.purebilibili.core.util.localizedString
 import androidx.compose.ui.res.stringResource
+import com.android.purebilibili.core.ui.AppDialogAction
 
 /** 本 fork 的仓库主页；关于页、免责声明与新手上路统一从这里打开。 */
 const val OFFICIAL_GITHUB_URL = "https://github.com/xinghai-717/BiliPai/"
@@ -64,7 +65,7 @@ fun ReleaseChannelDisclaimerDialog(
             }
         },
         confirmButton = {
-            AppTextButton(onClick = onDismiss) {
+            AppDialogAction(onClick = onDismiss) {
                 AppText(localizedString(R.string.onboarding_acknowledge, "我已知晓"), maxLines = 1, softWrap = false)
             }
         },
