@@ -763,7 +763,7 @@ internal fun BangumiPlayerView(
                                         .resolveAppVolumeFromGesture(
                                             startVolume = startVolumeValue,
                                             totalDragDistanceY = totalVolumeDragDistanceY,
-                                            screenHeightPx = screenHeight,
+                                            screenHeightPx = context.resources.displayMetrics.heightPixels.toFloat(),
                                             gestureSensitivity = 1.0f
                                         )
                                     com.android.purebilibili.core.player.PlayerVolumeController

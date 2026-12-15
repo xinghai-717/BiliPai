@@ -420,6 +420,7 @@ fun LivePlayerControls(
                             // 使用 Float 累积变化量，解决"不跟手"问题
                             var brightnessAccumulator = 0f
                             var lastAppliedBrightness = -1f
+                            var volumeAccumulator = 0f
                             var centerDragAccumulator = 0f
                             var centerDragResolved = false
 
@@ -535,8 +536,11 @@ fun LivePlayerControls(
                                         }
                                         LiveGestureZone.Volume -> {
                                             // 调节应用内音量（0f..1f），不触碰系统音量
-                                            val targetVolume = (volumeAccumulator + delta * 1.2f)
-                                                .coerceIn(0f, 1f)
+                                            // 上滑（dragAmount < 0）增大音量：按容器高度归一化，和亮度手势同一手感
+                                            val targetVolume = (
+                                                volumeAccumulator -
+                                                    dragAmount / sensitivity * latestGestureSensitivity
+                                                ).coerceIn(0f, 1f)
                                             volumeAccumulator = targetVolume
 
                                             com.android.purebilibili.core.player.PlayerVolumeController
