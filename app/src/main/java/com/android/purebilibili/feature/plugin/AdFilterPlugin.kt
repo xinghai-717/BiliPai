@@ -557,6 +557,8 @@ class AdFilterPlugin : BuiltinPlugin, FeedPlugin<VideoItem> {
         var showAddUpDialog by remember { mutableStateOf(false) }
         var showAddTagKeywordDialog by remember { mutableStateOf(false) }
         var showAddUpTagRuleDialog by remember { mutableStateOf(false) }
+        var editingUpTagRule by remember { mutableStateOf<UpTagRule?>(null) }
+        var upTagPresetName by remember { mutableStateOf("") }
         var inputText by remember { mutableStateOf("") }
         var upTagTargetInput by remember { mutableStateOf("") }
         var upTagTagsInput by remember { mutableStateOf("") }
@@ -564,6 +566,21 @@ class AdFilterPlugin : BuiltinPlugin, FeedPlugin<VideoItem> {
         fun persistConfig(updatedConfig: AdFilterConfig) {
             config = updatedConfig
             scope.launch { PluginStore.setConfigJson(context, id, Json.encodeToString(updatedConfig)) }
+        }
+
+        // 打开规则编辑器：rule 非空是编辑已有规则，否则新增；presetMid/presetName 供 UP 主页入口带入身份。
+        fun openUpTagRuleEditor(rule: UpTagRule?, presetMid: Long = 0L, presetName: String = "") {
+            editingUpTagRule = rule
+            upTagTargetInput = when {
+                rule != null && rule.mid > 0L -> rule.mid.toString()
+                rule != null -> rule.upName
+                presetMid > 0L -> presetMid.toString()
+                else -> ""
+            }
+            upTagTagsInput = rule?.tags?.joinToString(", ").orEmpty()
+            upTagWhitelistMode = rule?.mode == UpTagRuleMode.WHITELIST
+            upTagPresetName = rule?.displayName ?: presetName.trim()
+            showAddUpTagRuleDialog = true
         }
 
         // 加载配置
@@ -584,6 +601,14 @@ class AdFilterPlugin : BuiltinPlugin, FeedPlugin<VideoItem> {
                 blockedUpNames = blockedUpNames,
                 cachedUpProfiles = cachedUpProfiles
             )
+            // 从 UP 主页「推流管理」进来的：直接打开该 UP 的规则编辑（已有规则就进编辑态）。
+            AdFilterUpTagShortcut.consume()?.let { request ->
+                openUpTagRuleEditor(
+                    rule = upTagRules.firstOrNull { it.mid == request.mid && it.mid > 0L },
+                    presetMid = request.mid,
+                    presetName = request.upName,
+                )
+            }
         }
         val insightSummary = remember(insightRecords, blockedUpNames, cachedUpProfiles) {
             resolveAdFilterInsightSummary(
@@ -703,7 +728,8 @@ class AdFilterPlugin : BuiltinPlugin, FeedPlugin<VideoItem> {
                 addButtonText = stringResource(R.string.w15_ad_add_up_tag_rule),
                 expanded = upTagRuleListExpanded,
                 onExpandedChange = { upTagRuleListExpanded = it },
-                onAddClick = { showAddUpTagRuleDialog = true },
+                onAddClick = { openUpTagRuleEditor(null) },
+                onEdit = { rule -> openUpTagRuleEditor(rule) },
                 onRemove = { rule ->
                     upTagRules = upTagRules - rule
                     persistConfig(config.copy(upTagRules = upTagRules))
@@ -809,28 +835,80 @@ class AdFilterPlugin : BuiltinPlugin, FeedPlugin<VideoItem> {
             )
         }
 
-        // 按 UP 主标签规则：一次配一个 UP 主 + 一组标签 + 白/黑名单模式。
+        // 按 UP 主标签规则：一次配一个 UP 主 + 一组标签 + 白/黑名单模式；编辑已有规则时锁定 UP 身份。
         if (showAddUpTagRuleDialog) {
+            val editingRule = editingUpTagRule
             fun dismissUpTagRuleDialog() {
                 showAddUpTagRuleDialog = false
+                editingUpTagRule = null
+                upTagPresetName = ""
                 upTagTargetInput = ""
                 upTagTagsInput = ""
                 upTagWhitelistMode = false
             }
-            val parsedTags = parseUpTagKeywords(upTagTagsInput)
+            fun saveUpTagRule() {
+                val target = upTagTargetInput.trim()
+                val tags = parseUpTagKeywords(upTagTagsInput)
+                if (target.isNotEmpty() && tags.isNotEmpty()) {
+                    val mid = target.toLongOrNull()?.takeIf { it > 0L } ?: 0L
+                    val newRule = UpTagRule(
+                        mid = mid,
+                        upName = if (mid > 0L) "" else target,
+                        mode = if (upTagWhitelistMode) UpTagRuleMode.WHITELIST else UpTagRuleMode.BLACKLIST,
+                        tags = tags,
+                    )
+                    upTagRules = upsertUpTagRule(upTagRules, newRule, replacing = editingRule)
+                    persistConfig(config.copy(upTagRules = upTagRules))
+                }
+                dismissUpTagRuleDialog()
+            }
             AppAlertDialog(
                 onDismissRequest = ::dismissUpTagRuleDialog,
-                title = { AppText(stringResource(R.string.w15_ad_add_up_tag_rule)) },
+                title = {
+                    AppText(
+                        stringResource(
+                            if (editingRule != null) {
+                                R.string.w15_ad_edit_up_tag_rule
+                            } else {
+                                R.string.w15_ad_add_up_tag_rule
+                            }
+                        )
+                    )
+                },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        AppOutlinedTextField(
-                            value = upTagTargetInput,
-                            onValueChange = { upTagTargetInput = it },
-                            label = { AppText(stringResource(R.string.w15_ad_up_tag_target_label)) },
-                            placeholder = { AppText(stringResource(R.string.w15_ad_up_tag_target_hint)) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        if (editingRule != null) {
+                            AppText(
+                                text = editingRule.displayName,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = AppContentColors.primaryText()
+                            )
+                            AppText(
+                                text = if (editingRule.mid > 0L) {
+                                    "UID ${editingRule.mid}"
+                                } else {
+                                    stringResource(R.string.w15_ad_up_tag_match_by_name)
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AppContentColors.secondaryText()
+                            )
+                        } else {
+                            AppOutlinedTextField(
+                                value = upTagTargetInput,
+                                onValueChange = { upTagTargetInput = it },
+                                label = { AppText(stringResource(R.string.w15_ad_up_tag_target_label)) },
+                                placeholder = { AppText(stringResource(R.string.w15_ad_up_tag_target_hint)) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            if (upTagPresetName.isNotBlank()) {
+                                AppText(
+                                    text = upTagPresetName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = AppContentColors.secondaryText()
+                                )
+                            }
+                        }
                         AppOutlinedTextField(
                             value = upTagTagsInput,
                             onValueChange = { upTagTagsInput = it },
@@ -859,29 +937,9 @@ class AdFilterPlugin : BuiltinPlugin, FeedPlugin<VideoItem> {
                     }
                 },
                 confirmButton = {
-                    AppTextButton(
-                        onClick = {
-                            val target = upTagTargetInput.trim()
-                            if (target.isNotEmpty() && parsedTags.isNotEmpty()) {
-                                val mid = target.toLongOrNull()?.takeIf { it > 0L } ?: 0L
-                                val upName = if (mid > 0L) "" else target
-                                val newRule = UpTagRule(
-                                    mid = mid,
-                                    upName = upName,
-                                    mode = if (upTagWhitelistMode) UpTagRuleMode.WHITELIST else UpTagRuleMode.BLACKLIST,
-                                    tags = parsedTags,
-                                )
-                                val existingIndex = upTagRules.indexOfFirst { it.mid == newRule.mid && it.displayName == newRule.displayName }
-                                upTagRules = if (existingIndex >= 0) {
-                                    upTagRules.toMutableList().apply { set(existingIndex, newRule) }
-                                } else {
-                                    upTagRules + newRule
-                                }
-                                persistConfig(config.copy(upTagRules = upTagRules))
-                            }
-                            dismissUpTagRuleDialog()
-                        }
-                    ) { AppText(stringResource(R.string.w15_add)) }
+                    AppTextButton(onClick = ::saveUpTagRule) {
+                        AppText(stringResource(if (editingRule != null) R.string.w15_save else R.string.w15_add))
+                    }
                 },
                 dismissButton = {
                     AppTextButton(onClick = ::dismissUpTagRuleDialog) { AppText(stringResource(R.string.w15_cancel)) }
@@ -897,6 +955,33 @@ internal fun parseUpTagKeywords(text: String): List<String> =
         .map(String::trim)
         .filter(String::isNotEmpty)
         .distinctBy { it.lowercase() }
+
+/**
+ * 写入一条 UP 主标签规则。
+ *
+ * [replacing] 非空表示编辑已有规则：先按原身份移除该条，再按新身份插入，
+ * 这样改名或改 UID 都不会留下旧条目；同身份重复保存则原地替换，保持列表顺序。
+ */
+internal fun upsertUpTagRule(
+    rules: List<UpTagRule>,
+    newRule: UpTagRule,
+    replacing: UpTagRule? = null,
+): List<UpTagRule> {
+    val base = if (replacing == null || replacing.sameUpTagTarget(newRule)) {
+        rules
+    } else {
+        rules.filterNot { it.sameUpTagTarget(replacing) }
+    }
+    val index = base.indexOfFirst { it.sameUpTagTarget(newRule) }
+    return if (index >= 0) {
+        base.toMutableList().apply { set(index, newRule) }
+    } else {
+        base + newRule
+    }
+}
+
+private fun UpTagRule.sameUpTagTarget(other: UpTagRule): Boolean =
+    mid == other.mid && displayName == other.displayName
 
 private suspend fun refreshMissingAdFilterUpProfiles(
     context: Context,
@@ -1504,6 +1589,7 @@ private fun AdFilterUpTagRuleSection(
     expanded: Boolean,
     onExpandedChange: (Boolean) -> Unit,
     onAddClick: () -> Unit,
+    onEdit: (UpTagRule) -> Unit,
     onRemove: (UpTagRule) -> Unit,
 ) {
     val summary = remember(rules, emptyText) {
@@ -1602,6 +1688,8 @@ private fun AdFilterUpTagRuleSection(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(AppShapes.container(ContainerLevel.Pill))
+                            .clickable { onEdit(rule) }
                             .padding(vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {

@@ -89,6 +89,8 @@
     <string name="w15_ad_up_tag_rules">依 UP 主標籤篩選</string>
     <string name="w15_ad_no_up_tag_rules">尚無依 UP 主標籤規則</string>
     <string name="w15_ad_add_up_tag_rule">新增 UP 主標籤規則</string>
+    <string name="w15_ad_edit_up_tag_rule">編輯 UP 主標籤規則</string>
+    <string name="w15_ad_up_tag_match_by_name">依暱稱符合（無 UID）</string>
     <string name="w15_ad_up_tag_note">對指定 UP 主依視訊實際標籤篩選：白名單只保留符合標籤的視訊，黑名單隱藏符合標籤的視訊。標籤取得失敗或逾時的視訊一律保留；白名單預設也保留未標籤的視訊。</string>
     <string name="w15_ad_up_tag_mode_whitelist">白名單</string>
     <string name="w15_ad_up_tag_mode_blacklist">黑名單</string>

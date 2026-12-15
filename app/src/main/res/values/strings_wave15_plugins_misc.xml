@@ -93,6 +93,8 @@
     <string name="w15_ad_up_tag_rules">按 UP 主标签过滤</string>
     <string name="w15_ad_no_up_tag_rules">暂无按 UP 主标签规则</string>
     <string name="w15_ad_add_up_tag_rule">添加 UP 主标签规则</string>
+    <string name="w15_ad_edit_up_tag_rule">编辑 UP 主标签规则</string>
+    <string name="w15_ad_up_tag_match_by_name">按昵称匹配（无 UID）</string>
     <string name="w15_ad_up_tag_note">对指定 UP 主按视频实际标签筛选：白名单只保留命中标签的视频，黑名单隐藏命中标签的视频。标签拉取失败或超时的视频一律保留；白名单默认也保留未打标签的视频。</string>
     <string name="w15_ad_up_tag_mode_whitelist">白名单</string>
     <string name="w15_ad_up_tag_mode_blacklist">黑名单</string>

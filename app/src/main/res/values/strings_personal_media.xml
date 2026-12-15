@@ -307,6 +307,7 @@
     <string name="pm_spc_copy_url">复制空间链接</string>
     <string name="pm_spc_url_label">空间链接</string>
     <string name="pm_spc_copy_uid">复制 UID</string>
+    <string name="pm_spc_up_tag_rule_manage">推流管理</string>
     <string name="pm_spc_share_space">分享空间</string>
     <string name="pm_spc_removing">移除中…</string>
     <string name="pm_spc_remove_fan">移除粉丝</string>

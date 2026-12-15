@@ -3641,6 +3641,14 @@ fun AppNavigation(
                                 com.android.purebilibili.feature.space.SpaceAccountPage.PRIVACY -> BiliPaiNavKey.SpacePrivacySettings
                             })
                         },
+                        onOpenAdFilterUpTagRule = { upMid, upName ->
+                            com.android.purebilibili.feature.plugin.AdFilterUpTagShortcut.request(upMid, upName)
+                            pushNavigation3Key(
+                                BiliPaiNavKey.BuiltinPluginSettings(
+                                    com.android.purebilibili.core.plugin.BuiltinPluginIds.AD_FILTER
+                                )
+                            )
+                        },
                         onWebClick = { url, title ->
                             navigateToSystemCardWindowOrPush(BiliPaiNavKey.Web(url = url, title = title))
                         },

@@ -307,6 +307,7 @@
     <string name="pm_spc_copy_url">Copy Space Link</string>
     <string name="pm_spc_url_label">Space link</string>
     <string name="pm_spc_copy_uid">Copy UID</string>
+    <string name="pm_spc_up_tag_rule_manage">Feed rules</string>
     <string name="pm_spc_share_space">Share Space</string>
     <string name="pm_spc_removing">Removing…</string>
     <string name="pm_spc_remove_fan">Remove Follower</string>

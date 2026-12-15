@@ -99,4 +99,30 @@ class UpTagRulePolicyTest {
             )
         )
     }
+
+    @Test
+    fun editingRuleReplacesItInPlace() {
+        val other = rule(mid = 200L, tags = listOf("其他"))
+        val old = rule(mid = 100L, tags = listOf("广告"))
+        val edited = old.copy(tags = listOf("原神"), mode = UpTagRuleMode.WHITELIST)
+
+        assertEquals(listOf(other, edited), upsertUpTagRule(listOf(other, old), edited, replacing = old))
+    }
+
+    @Test
+    fun savingSameTargetOverwritesWithoutDuplicating() {
+        val old = rule(mid = 100L, tags = listOf("广告"))
+        val updated = old.copy(tags = listOf("原神"))
+
+        assertEquals(listOf(updated), upsertUpTagRule(listOf(old), updated))
+    }
+
+    @Test
+    fun editingToAnotherTargetDropsTheOldEntry() {
+        val old = rule(mid = 100L)
+        val other = rule(mid = 200L, tags = listOf("其他"))
+        val moved = rule(mid = 300L)
+
+        assertEquals(listOf(other, moved), upsertUpTagRule(listOf(old, other), moved, replacing = old))
+    }
 }

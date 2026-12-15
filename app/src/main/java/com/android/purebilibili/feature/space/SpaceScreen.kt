@@ -18,6 +18,7 @@ import com.android.purebilibili.feature.home.gridColumnPinchEnabled
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.compose.material.icons.outlined.PersonRemove
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.WorkspacePremium
 import androidx.compose.material.icons.outlined.Stars
@@ -357,6 +358,7 @@ fun SpaceScreen(
     onUpowerRankClick: ((Long, String, Long) -> Unit)? = null,
     onMemberGuardClick: ((Long, String, Long) -> Unit)? = null,
     onAccountPageClick: (SpaceAccountPage) -> Unit = {},
+    onOpenAdFilterUpTagRule: ((Long, String) -> Unit)? = null,
     viewModel: SpaceViewModel = viewModel(),
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
@@ -820,12 +822,9 @@ fun SpaceScreen(
                                             })
                                         }
                                         if (queryAicu != null && mid > 0) {
-                                            add(listOf(AppWindowAction(
-                                                label = context.getString(R.string.pm_spc_comment_danmaku_query),
-                                                icon = Icons.Outlined.Search,
-                                                onClick = { queryAicu(mid) },
-                                            )))
+                                            add(listOf(AppWindowAction(label = context.getString(R.string.pm_spc_comment_danmaku_query), icon = Icons.Outlined.Search, onClick = { queryAicu(mid) })))
                                         }
+                                        addAll(buildUpTagRuleMenuGroups(context, mid, profile?.userInfo?.name, onOpenAdFilterUpTagRule))
                                         add(
                                             listOf(
                                                 AppWindowAction(
@@ -7123,4 +7122,28 @@ private fun localizedSpaceMetricLabel(raw: String): String = when (raw) {
     "获赞" -> stringResource(R.string.pm_spc_stat_likes)
     "播放" -> stringResource(R.string.pm_spc_stat_plays)
     else -> raw
+}
+
+/**
+ * UP 主页三点菜单的「推流管理」入口。
+ *
+ * 只对真实 UP（mid > 0）且宿主提供了回调时出现；返回分组结构方便直接 addAll，
+ * 未启用时返回空列表，不影响菜单分组。点击后自动把该 UP 的 mid 与昵称带给规则编辑页。
+ */
+private fun buildUpTagRuleMenuGroups(
+    context: android.content.Context,
+    mid: Long,
+    upName: String?,
+    onOpenAdFilterUpTagRule: ((Long, String) -> Unit)?,
+): List<List<AppWindowAction>> {
+    if (mid <= 0L || onOpenAdFilterUpTagRule == null) return emptyList()
+    return listOf(
+        listOf(
+            AppWindowAction(
+                label = context.getString(R.string.pm_spc_up_tag_rule_manage),
+                icon = Icons.Outlined.Tune,
+                onClick = { onOpenAdFilterUpTagRule(mid, upName.orEmpty()) },
+            )
+        )
+    )
 }

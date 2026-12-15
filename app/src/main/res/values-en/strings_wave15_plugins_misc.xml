@@ -89,6 +89,8 @@
     <string name="w15_ad_up_tag_rules">Per-Creator Tag Filter</string>
     <string name="w15_ad_no_up_tag_rules">No per-creator tag rules</string>
     <string name="w15_ad_add_up_tag_rule">Add Creator Tag Rule</string>
+    <string name="w15_ad_edit_up_tag_rule">Edit Creator Tag Rule</string>
+    <string name="w15_ad_up_tag_match_by_name">Matched by creator name (no UID)</string>
     <string name="w15_ad_up_tag_note">Filters one creator\'s videos by their real tags. Whitelist keeps only videos with matching tags; blacklist hides matching videos. Videos whose tags fail to load or time out are always kept, and whitelist keeps untagged videos by default.</string>
     <string name="w15_ad_up_tag_mode_whitelist">Whitelist</string>
     <string name="w15_ad_up_tag_mode_blacklist">Blacklist</string>
