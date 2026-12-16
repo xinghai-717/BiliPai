@@ -197,11 +197,8 @@ class AdFilterPlugin : BuiltinPlugin, FeedPlugin<VideoItem> {
     private var config: AdFilterConfig = AdFilterConfig()
     private val filteredCount = java.util.concurrent.atomic.AtomicInteger(0)
     private val videoTagFilter = VideoTagFilter(
-        loadTags = { bvid ->
-            val response = NetworkModule.api.getVideoTags(bvid)
-            check(response.code == 0) { response.message.ifBlank { localizedString(R.string.w15_ad_tag_load_failed_fmt, localizedString(R.string.w15_ad_tag_load_failed_fmt, localizedString(R.string.w15_ad_tag_load_failed_fmt, localizedString(R.string.w15_ad_tag_load_failed_fmt, localizedString(R.string.w15_ad_tag_load_failed_fmt, localizedString(R.string.w15_ad_tag_load_failed_fmt, localizedString(R.string.w15_ad_tag_load_failed_fmt, localizedString(R.string.w15_ad_tag_load_failed_fmt, "标签加载失败(${response.code})", response.code), response.code), response.code), response.code), response.code), response.code), response.code), response.code) } }
-            response.data.orEmpty().map { it.tag_name }
-        },
+        // 与「获取视频标签」共用同一条取标签链路：详情接口优先，标签接口兜底
+        loadTags = { bvid -> VideoTagBlockService.loadTags(bvid).getOrThrow() },
         onFailure = { bvid, error -> Logger.w(TAG, "视频 $bvid 标签加载失败，保留条目: ${error.message}") },
     )
 

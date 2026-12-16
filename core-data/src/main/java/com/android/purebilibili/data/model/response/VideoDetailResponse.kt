@@ -51,6 +51,8 @@ data class ViewInfo(
     val owner: Owner = Owner(),
     val stat: Stat = Stat(),
     val pages: List<Page> = emptyList(),
+    // 详情接口顺带返回的标签，可省掉一次 x/tag/archive/tags 请求（那个接口风控更严）
+    val tags: List<VideoTag> = emptyList(),
     @SerialName("is_stein_gate")
     val isSteinGate: Int = 0,
     val dimension: Dimension? = null,  //  视频尺寸信息

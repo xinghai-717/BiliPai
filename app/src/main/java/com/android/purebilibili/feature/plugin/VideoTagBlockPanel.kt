@@ -50,7 +50,7 @@ internal fun VideoTagBlockPanel(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var loading by remember(bvid) { mutableStateOf(true) }
-    var failed by remember(bvid) { mutableStateOf(false) }
+    var failureReason by remember(bvid) { mutableStateOf<String?>(null) }
     var tags by remember(bvid) { mutableStateOf<List<String>>(emptyList()) }
     var reloadKey by remember(bvid) { mutableStateOf(0) }
     var blockedTags by remember(bvid) { mutableStateOf<Set<String>>(emptySet()) }
@@ -58,10 +58,10 @@ internal fun VideoTagBlockPanel(
 
     LaunchedEffect(bvid, reloadKey) {
         loading = true
-        failed = false
+        failureReason = null
         VideoTagBlockService.loadTags(bvid)
             .onSuccess { tags = it }
-            .onFailure { failed = true }
+            .onFailure { failureReason = it.message.orEmpty().ifBlank { "unknown" } }
         loading = false
     }
 
@@ -71,8 +71,11 @@ internal fun VideoTagBlockPanel(
                 text = stringResource(R.string.w15_ad_video_tags_loading),
                 showSpinner = true,
             )
-            failed -> VideoTagStatusRow(
-                text = stringResource(R.string.w15_ad_video_tags_failed),
+            failureReason != null -> VideoTagStatusRow(
+                text = stringResource(
+                    R.string.w15_ad_video_tags_failed,
+                    failureReason.orEmpty().take(64),
+                ),
                 onClick = { reloadKey += 1 },
             )
             tags.isEmpty() -> VideoTagStatusRow(text = stringResource(R.string.w15_ad_video_tags_empty))
