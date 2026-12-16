@@ -87,6 +87,7 @@ jobs:
           TARGET_SHA: ${{ github.sha }}
           TARGET_NAME: ${{ steps.version.outputs.name }}
           TARGET_CODE: ${{ steps.version.outputs.code }}
+          TARGET_TAG: ${{ steps.version.outputs.tag }}
           BUILD_RUN_ID: ${{ inputs.build_run_id }}
         run: |
           echo "hit=false" >> "$GITHUB_OUTPUT"
@@ -112,13 +113,28 @@ jobs:
           else
             # 同一次发布不编译两遍：等同一提交的 Build 把签好名的 release APK 传上来，直接复用。
             # tag 推送时 Build 与 Release 同时起跑，所以先给 Build 一点注册时间（3 次查询 ≈ 3 分钟）。
+            # 同一提交往往同时存在分支 push 的 Build 与 tag push 的 Build：分支那次走 gradle
+            # 基线版本（0.13.9 / 677），版本号必然对不上，若直接取"最新的成功 run"就会选中
+            # 分支包、被下面的版本校验挡掉并退回本地编译。因此 tag 发布时只认 headBranch
+            # 等于本次 tag 的那一次运行。
             MISSES=0
             for attempt in $(seq 1 40); do
-              RUNS=$(gh run list --workflow=Build --commit "$TARGET_SHA" --limit 10 \
-                --json databaseId,status,conclusion,createdAt 2>/dev/null || echo '[]')
-              PICK=$(echo "$RUNS" | jq -r '[.[] | select(.status=="completed" and .conclusion=="success")] | sort_by(.createdAt) | reverse | .[0].databaseId // empty')
-              PENDING=$(echo "$RUNS" | jq -r '[.[] | select(.status!="completed")] | length')
+              RUNS=$(gh run list --workflow=Build --commit "$TARGET_SHA" --limit 20 \
+                --json databaseId,status,conclusion,createdAt,headBranch 2>/dev/null || echo '[]')
+              if [ -n "${TARGET_TAG}" ]; then
+                PICK=$(echo "$RUNS" | jq -r --arg tag "${TARGET_TAG}" '[.[] | select(.headBranch==$tag and .status=="completed" and .conclusion=="success")] | sort_by(.createdAt) | reverse | .[0].databaseId // empty')
+                PENDING=$(echo "$RUNS" | jq -r --arg tag "${TARGET_TAG}" '[.[] | select(.headBranch==$tag and .status!="completed")] | length')
+                FAILED_TAG=$(echo "$RUNS" | jq -r --arg tag "${TARGET_TAG}" '[.[] | select(.headBranch==$tag and .status=="completed" and .conclusion!="success")] | length')
+              else
+                PICK=$(echo "$RUNS" | jq -r '[.[] | select(.status=="completed" and .conclusion=="success")] | sort_by(.createdAt) | reverse | .[0].databaseId // empty')
+                PENDING=$(echo "$RUNS" | jq -r '[.[] | select(.status!="completed")] | length')
+                FAILED_TAG=0
+              fi
               if [ -n "$PICK" ]; then break; fi
+              if [ "$PENDING" = "0" ] && [ "$FAILED_TAG" != "0" ]; then
+                echo "tag ${TARGET_TAG} 对应的 Build 运行失败，回退到本流水线编译"
+                exit 0
+              fi
               if [ "$PENDING" = "0" ]; then
                 MISSES=$(( MISSES + 1 ))
                 if [ "$MISSES" -ge 3 ]; then
