@@ -1055,7 +1055,15 @@ object VideoRepository {
                     "VideoRepo",
                     " App feed fallback: code=${signedResponse.code}, msg=${signedResponse.message}",
                 )
-                return fetchMobileFeed(idx, flush, hdFeedIndex, wideMobileCovers, allowAnonymous = true)
+                return fetchMobileFeed(
+                    idx = idx,
+                    columns = mobileFeedCoverColumn(wideMobileCovers),
+                    flush = flush,
+                    hdFeedIndex = hdFeedIndex,
+                    wideMobileCovers = wideMobileCovers,
+                    allowAnonymous = true,
+                    refreshCount = com.android.purebilibili.core.store.DEFAULT_HOME_REFRESH_COUNT,
+                )
             }
             val list = toVideos(signedResponse)
             com.android.purebilibili.core.util.Logger.d("VideoRepo", " App推荐(签名兜底): total=${list.size}")
@@ -1064,7 +1072,15 @@ object VideoRepository {
             throw e
         } catch (e: Exception) {
             com.android.purebilibili.core.util.Logger.d("VideoRepo", " App feed exception: ${e.message}")
-            fetchMobileFeed(idx, flush, hdFeedIndex, wideMobileCovers, allowAnonymous = true)
+            fetchMobileFeed(
+                idx = idx,
+                columns = mobileFeedCoverColumn(wideMobileCovers),
+                flush = flush,
+                hdFeedIndex = hdFeedIndex,
+                wideMobileCovers = wideMobileCovers,
+                allowAnonymous = true,
+                refreshCount = com.android.purebilibili.core.store.DEFAULT_HOME_REFRESH_COUNT,
+            )
         }
     }
 

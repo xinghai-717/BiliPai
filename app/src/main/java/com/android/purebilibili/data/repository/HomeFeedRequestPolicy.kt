@@ -402,7 +402,7 @@ internal fun buildFallbackIdentityFeedParams(
     buildSignedHomeHdCredentialFeedParams(
         pageIndex = idx,
         accessToken = null,
-        wideMobileCovers = wideMobileCovers,
+        columns = mobileFeedCoverColumn(wideMobileCovers),
     )
 } else {
     buildSignedHomeAppFeedParams(
