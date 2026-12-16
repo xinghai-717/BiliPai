@@ -34,6 +34,7 @@ import com.android.purebilibili.core.ui.AppSpacingTokens
 import com.android.purebilibili.core.ui.AppStatusPillBus
 import com.android.purebilibili.core.ui.components.AppIcon
 import com.android.purebilibili.core.ui.components.AppText
+import com.android.purebilibili.core.ui.rememberAppVisibilityOffIcon
 import kotlinx.coroutines.launch
 
 /**
@@ -181,6 +182,7 @@ private fun VideoTagChip(
     onClick: () -> Unit,
 ) {
     val accent = if (blocked) AppContentColors.error() else AppContentColors.accent()
+    val blockedIcon = rememberAppVisibilityOffIcon()
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(percent = 50))
@@ -195,7 +197,7 @@ private fun VideoTagChip(
     ) {
         if (blocked) {
             AppIcon(
-                imageVector = androidx.compose.material.icons.Icons.Rounded.Check,
+                imageVector = blockedIcon,
                 contentDescription = null,
                 tint = accent,
                 modifier = Modifier.size(14.dp),
