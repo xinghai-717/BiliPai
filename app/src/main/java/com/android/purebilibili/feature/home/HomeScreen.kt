@@ -972,6 +972,9 @@ internal fun HomeScreen(
         displayMode = displayMode,
         cardWidthPreset = homeSettings.homeFeedCardWidthPreset,
     )
+    LaunchedEffect(effectiveGridColumns) {
+        viewModel.updateFeedGridColumns(effectiveGridColumns)
+    }
     val haptic = com.android.purebilibili.core.ui.rememberAppHapticFeedback(com.android.purebilibili.core.ui.AppHapticScene.ADJUSTMENT)
 
 
@@ -1333,7 +1336,7 @@ internal fun HomeScreen(
         videoCardTransitionBackgroundState = videoCardTransitionBackgroundState,
         reuseJustRecordedSourceForHandoff =
             (homeWallpaperUri.isBlank() || homeWallpaperIsStatic) &&
-                !homeSettings.homeHeroCarouselAutoplayEnabled,
+                !(homeSettings.homeHeroCarouselEnabled && homeSettings.homeHeroCarouselAutoplayEnabled),
     )
     val videoCardClock = LocalVideoCardTransitionClock.current
     val videoCardSettleState = videoCardClock?.settleState

@@ -237,6 +237,7 @@ import com.android.purebilibili.feature.video.player.resolveHandleAudioFocusByPo
 import com.android.purebilibili.feature.video.ui.section.FOREGROUND_SURFACE_RECOVERY_DELAY_MS
 import com.android.purebilibili.feature.video.ui.section.resolveLongPressPlaybackParameters
 import com.android.purebilibili.feature.video.ui.section.rebindPlayerSurfaceIfNeeded
+import com.android.purebilibili.feature.video.ui.section.recoverPausedVideoOutput
 import com.android.purebilibili.feature.video.ui.section.resolveRelativeSeekTargetPosition
 import com.android.purebilibili.feature.video.ui.section.shouldKickPlaybackAfterSurfaceRecovery
 import com.android.purebilibili.feature.video.viewmodel.PlaybackEndAction
@@ -341,6 +342,7 @@ fun PortraitVideoPager(
     onLoadMoreRecommendations: () -> Unit = {},
     onlyVerticalRecommendations: Boolean = true,
     isActive: Boolean = true,
+    collectDanmakuReceipts: Boolean = true,
     entryTransitionInProgress: Boolean = false,
     ownsSystemBars: Boolean = true,
     onBack: () -> Unit,
@@ -1885,15 +1887,9 @@ fun PortraitVideoPager(
         }
     }
 
-    LaunchedEffect(viewModel, danmakuManager) {
-        viewModel.danmakuSentEvent.collect { danmakuData ->
-            danmakuManager.addLocalDanmaku(
-                text = danmakuData.text,
-                color = danmakuData.color,
-                mode = danmakuData.mode,
-                fontSize = danmakuData.fontSize,
-                isVipGradualColor = danmakuData.isVipGradualColor,
-            )
+    if (isActive && collectDanmakuReceipts) {
+        com.android.purebilibili.feature.video.screen.LocalDanmakuSentEffect(viewModel, danmakuManager) {
+            currentPlayingCid
         }
     }
 
@@ -3144,11 +3140,20 @@ private fun VideoPageItem(
     } else {
         0L
     }
+    com.android.purebilibili.feature.video.ui.section.PortraitExitSource(
+        view = playerViewRef.takeIf {
+            isCurrentPage && isPlayerReadyForThisVideo && enhancement.hasRenderedOutputFrame &&
+                !surfaceHdrRequired && !enhancement.pipelineActive && !isInPipMode && !isAudioOnly
+        },
+        bvid = bvid,
+        cid = snapshotCid,
+    )
     val activeAid = resolvePortraitActiveAid(
         isPlayerReadyForThisVideo = isPlayerReadyForThisVideo,
         itemAid = itemAid,
         currentPlayingAid = currentPlayingAid
     )
+    val currentComposerCid by rememberUpdatedState(snapshotCid.takeIf { isCurrentPage })
     var portraitComposerVisible by rememberSaveable(bvid, snapshotCid) { mutableStateOf(false) }
     var portraitComposerSending by remember(bvid, snapshotCid) { mutableStateOf(false) }
     var portraitComposerText by rememberSaveable(bvid, snapshotCid) { mutableStateOf("") }
@@ -3189,6 +3194,7 @@ private fun VideoPageItem(
         rebindPlayerSurfaceIfNeeded(playerView = view, player = exoPlayer)
     }
 
+    val directPortraitVideo by rememberUpdatedState(!isInPipMode && !isAudioOnly && !enhancement.pipelineActive)
     DisposableEffect(
         lifecycleOwner,
         danmakuManager,
@@ -3223,10 +3229,27 @@ private fun VideoPageItem(
                 return@LifecycleEventObserver
             }
 
+            recoveryJob?.cancel()
+            if (view != null && directPortraitVideo && !exoPlayer.playWhenReady) {
+                danmakuManager.recoverAfterForeground(
+                    positionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
+                    playWhenReady = false,
+                    playbackState = exoPlayer.playbackState,
+                    preserveTimeline = true,
+                )
+                recoveryJob = scope.launch {
+                    recoverPausedVideoOutput(
+                        player = exoPlayer,
+                        view = view,
+                        active = { directPortraitVideo && playerViewRef === view },
+                        rebind = { rebindPlayerSurfaceIfNeeded(view, exoPlayer) },
+                    )
+                }
+                return@LifecycleEventObserver
+            }
             view?.let { playerView ->
                 rebindPlayerSurfaceIfNeeded(playerView = playerView, player = exoPlayer)
             }
-            recoveryJob?.cancel()
             recoveryJob = scope.launch {
                 delay(FOREGROUND_SURFACE_RECOVERY_DELAY_MS)
                 val retryView = playerViewRef ?: return@launch
@@ -4937,6 +4960,7 @@ private fun VideoPageItem(
                 },
                 onSendDanmakuComposer = { message, color, mode, fontSize, attention ->
                     if (!portraitComposerSending && isCurrentPage && snapshotCid > 0L) {
+                        val sendAccount = TokenManager.accountIdentity.value
                         val requestCid = snapshotCid
                         val requestAid = activeAid
                         val positionMs = exoPlayer.currentPosition
@@ -4962,11 +4986,15 @@ private fun VideoPageItem(
                                         colorful = gradual,
                                     ).map { Unit }
                                 }
+                                if (sendAccount != TokenManager.accountIdentity.value ||
+                                    currentComposerCid != requestCid ||
+                                    exoPlayer.currentMediaItem?.mediaId != requestMediaId
+                                ) return@launch
                                 result.onSuccess {
                                     portraitComposerText = ""
                                     portraitComposerAttention = false
                                     portraitComposerVisible = false
-                                    if (!attention && exoPlayer.currentMediaItem?.mediaId == requestMediaId) {
+                                    if (!attention) {
                                         danmakuManager.addLocalDanmaku(
                                             text = message, color = actualColor, mode = mode,
                                             fontSize = fontSize, isVipGradualColor = gradual,

@@ -5,9 +5,38 @@ import androidx.compose.ui.unit.IntSize
 import com.android.purebilibili.core.ui.adaptive.MotionTier
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class NavigationBlurBlendTest {
+    @Test
+    fun smallRadiusPreviewUsesHalfSizeUntilTheFinalTwoPixels() {
+        val viewport = Size(1081f, 2401f)
+        val scales = listOf(8f, 6f, 2.5f, 2f, 1f, 2f, 2.5f, 6f, 8f).map {
+            navigationBlurRasterScale(it, viewport, preview = true)
+        }
+        assertEquals(listOf(0.5f, 0.5f, 0.5f, 1f, 1f, 1f, 0.5f, 0.5f, 0.5f), scales)
+        assertEquals(1f, navigationBlurRasterScale(6f, viewport, preview = false))
+    }
+
+    @Test
+    fun freeDragShrinksTheRadiusAndOnlyFadesBelowOnePixel() {
+        fun at(step: Int) = resolveQuantizedNavigationBlurBlendFrame(
+            progress = step / 108f, density = 3f, sdkInt = 35, fineRadiusSteps = true,
+        )
+        val frames = (108 downTo 0).map { at(it) }
+        assertEquals(54f, frames.first().radiusPx)
+        assertEquals(27f, at(54).radiusPx)
+        assertEquals(26.5f, at(53).radiusPx)
+        assertEquals(1f, at(2).radiusPx)
+        assertTrue(frames.dropLast(2).all { it.alpha == 1f })
+        assertTrue(at(1).alpha in 0.49f..0.51f)
+        assertEquals(0f, frames.last().radiusPx)
+        assertEquals(0f, frames.last().alpha)
+        assertTrue(frames.zipWithNext().all { (a, b) -> a.radiusPx >= b.radiusPx })
+        assertEquals(frames.reversed(), (0..108).map { at(it) })
+    }
+
     @Test
     fun subtleBlurReversesWithTheSamePivotAndReachesTheConfiguredPeak() {
         val pivot = androidx.compose.ui.geometry.Offset(0.15f, 0.8f)
@@ -122,5 +151,59 @@ class NavigationBlurBlendTest {
         )
         assertEquals(0f, reduced.alpha)
         assertEquals(0f, reduced.radiusPx)
+    }
+
+    @Test
+    fun opaqueMidFlightFrozenSourceSkipsRedundantRecordingUntilTailOrViewportChange() {
+        // Default live mode always records.
+        assertTrue(
+            shouldRecordNavigationBlurSourceFrame(
+                hasSourceSnapshot = true,
+                hasFullAlphaSnapshot = true,
+                frameAlpha = 1f,
+                viewportChanged = false,
+                freezeOpaqueSource = false,
+            ),
+        )
+        // First opaque frame records once.
+        assertTrue(
+            shouldRecordNavigationBlurSourceFrame(
+                hasSourceSnapshot = false,
+                hasFullAlphaSnapshot = false,
+                frameAlpha = 1f,
+                viewportChanged = false,
+                freezeOpaqueSource = true,
+            ),
+        )
+        // Subsequent full-alpha frames skip re-recording while viewport is unchanged.
+        assertFalse(
+            shouldRecordNavigationBlurSourceFrame(
+                hasSourceSnapshot = true,
+                hasFullAlphaSnapshot = true,
+                frameAlpha = 1f,
+                viewportChanged = false,
+                freezeOpaqueSource = true,
+            ),
+        )
+        // Viewport resize invalidates frozen snapshot.
+        assertTrue(
+            shouldRecordNavigationBlurSourceFrame(
+                hasSourceSnapshot = true,
+                hasFullAlphaSnapshot = true,
+                frameAlpha = 1f,
+                viewportChanged = true,
+                freezeOpaqueSource = true,
+            ),
+        )
+        // Near-clear reveal tail refreshes live content.
+        assertTrue(
+            shouldRecordNavigationBlurSourceFrame(
+                hasSourceSnapshot = true,
+                hasFullAlphaSnapshot = true,
+                frameAlpha = 0.65f,
+                viewportChanged = false,
+                freezeOpaqueSource = true,
+            ),
+        )
     }
 }

@@ -75,6 +75,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -1435,6 +1436,8 @@ fun rememberVideoPlayerState(
         }
     }
 
+    val homeFeedScrollInProgress = com.android.purebilibili.feature.home.LocalHomeFeedScrollInProgress.current
+
     DisposableEffect(player, holder) {
         miniPlayerManager.retainPlayerForPage(player)
         holder.attachPlayerListeners()
@@ -1462,7 +1465,10 @@ fun rememberVideoPlayerState(
                 player.pause()
                 val appContext = context.applicationContext
                 val windowView = context.findActivity()?.window?.decorView
-                schedulePlaybackRelease(windowView) {
+                schedulePlaybackRelease(
+                    windowView = windowView,
+                    isInteractionBusy = { homeFeedScrollInProgress.value },
+                ) {
                     if (miniPlayerManager.hasDetailPlayerOwner(player)) return@schedulePlaybackRelease
                     com.android.purebilibili.core.ui.transition.VideoCardTransitionDiagnostics.measureWork(
                         "player_release",
@@ -1652,12 +1658,14 @@ fun rememberVideoPlayerState(
         }
         fun scheduleRecovery(
             error: androidx.media3.common.PlaybackException,
+            delayMs: Long = 0L,
             recover: () -> Unit,
         ) {
             cancelRecovery()
             val ticket = viewModel.playbackRecoveryGeneration
             val mediaItem = player.currentMediaItem
             recoveryJob = scope.launch {
+                if (delayMs > 0L) delay(delayMs)
                 if (!recoverySessionActive ||
                     ticket != viewModel.playbackRecoveryGeneration ||
                     player.currentMediaItem !== mediaItem ||
@@ -1707,7 +1715,13 @@ fun rememberVideoPlayerState(
                         causeClassName = causeName,
                         errorCode = error.errorCode,
                     ),
-                    isPremiumAudioFailure = isPremiumAudioFailure
+                    isPremiumAudioFailure = isPremiumAudioFailure,
+                    isPlayerTimeoutFailure = isPlayerTimeoutFailure(
+                        errorMessage = error.message,
+                        causeClassName = causeName,
+                        causeMessage = error.cause?.message,
+                        errorCode = error.errorCode,
+                    ),
                 )
 
                 when (action) {
@@ -1726,6 +1740,19 @@ fun rememberVideoPlayerState(
                         )
                         scheduleRecovery(error) {
                             viewModel.retryWithCodecFallback()
+                        }
+                    }
+
+                    PlayerErrorRecoveryAction.RETRY_PLAYER_TIMEOUT -> {
+                        retryCountRef.count++
+                        com.android.purebilibili.core.util.Logger.w(
+                            "VideoPlayerState",
+                            "🛟 Player timeout error ($errorCodeName), scheduling delayed playback reload"
+                        )
+                        // ExoPlayer 超时时已将自身停至 IDLE；先留出解码器/Surface 退出窗口，再重载播放，
+                        // 避免立即重绑或清空 Surface 触发连续 detachSurfaceTimeoutMs 主线程阻塞。
+                        scheduleRecovery(error, delayMs = 350L) {
+                            viewModel.retry()
                         }
                     }
 

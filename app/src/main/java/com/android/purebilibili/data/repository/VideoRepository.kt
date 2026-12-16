@@ -480,6 +480,7 @@ object VideoRepository {
                     getHomeVideosInternal(
                         idx = 0,
                         refreshCount = com.android.purebilibili.core.store.DEFAULT_HOME_REFRESH_COUNT,
+                        columns = DEFAULT_HOME_FEED_COLUMNS,
                         flush = HOME_FEED_FLUSH_DEFAULT,
                         wideMobileCovers = wideMobileCovers,
                         orderedSources = feedSources.toHomeFeedSources(),
@@ -688,6 +689,7 @@ object VideoRepository {
     internal suspend fun getHomeFeed(
         idx: Int = 0,
         refreshCount: Int = com.android.purebilibili.core.store.DEFAULT_HOME_REFRESH_COUNT,
+        columns: Int = DEFAULT_HOME_FEED_COLUMNS,
         flush: Int = HOME_FEED_FLUSH_DEFAULT,
         hdFeedIndex: Int = idx,
         sourceCursors: HomeFeedSourceCursors? = null,
@@ -727,6 +729,7 @@ object VideoRepository {
             result = getHomeVideosInternal(
                 idx = idx,
                 refreshCount = refreshCount,
+                columns = columns,
                 flush = flush,
                 wideMobileCovers = wideMobileCovers,
                 orderedSources = session.feedSources.toHomeFeedSources(),
@@ -747,6 +750,7 @@ object VideoRepository {
     private suspend fun getHomeVideosInternal(
         idx: Int,
         refreshCount: Int,
+        columns: Int,
         flush: Int,
         wideMobileCovers: Boolean,
         orderedSources: List<HomeFeedSource>,
@@ -793,13 +797,24 @@ object VideoRepository {
                         if (preloading) ensurePlaybackBuvid()
                         val mobileResult = fetchMobileFeed(
                             idx = sourceIdx,
+                            columns = columns,
                             flush = flush,
                             hdFeedIndex = mobileIndex,
                             wideMobileCovers = wideMobileCovers,
                             allowAnonymous = true,
+                            refreshCount = refreshCount,
                         )
                         if (mobileResult.getOrNull()?.isNotEmpty() == true) {
-                            Result.success(HomeFeedPage(mobileResult.getOrThrow(), setOf(HomeFeedSource.MOBILE)))
+                            val videos = mobileResult.getOrThrow()
+                            Result.success(
+                                HomeFeedPage(
+                                    videos = videos,
+                                    sources = setOf(HomeFeedSource.MOBILE),
+                                    nextSourceCursors = resolveNextHomeFeedCursor(HomeFeedSource.MOBILE, videos)
+                                        ?.let { mapOf(HomeFeedSource.MOBILE to it) }
+                                        .orEmpty(),
+                                )
+                            )
                         } else {
                             fetchWebFeed(idx, refreshCount).map {
                                 HomeFeedPage(
@@ -831,10 +846,12 @@ object VideoRepository {
                         if (preloading) ensurePlaybackBuvid()
                         fetchMobileFeed(
                             idx = sourceIdx,
+                            columns = columns,
                             flush = flush,
                             hdFeedIndex = mobileHdIdx,
                             wideMobileCovers = wideMobileCovers,
                             allowAnonymous = true,
+                            refreshCount = refreshCount,
                         )
                     }
                 }
@@ -1083,10 +1100,12 @@ object VideoRepository {
     // 推荐凭证在签名前固定；查询参数与账号身份使用同一会话。
     private suspend fun fetchMobileFeed(
         idx: Int,
+        columns: Int,
         flush: Int,
         hdFeedIndex: Int,
         wideMobileCovers: Boolean,
         allowAnonymous: Boolean,
+        refreshCount: Int,
     ): Result<List<VideoItem>> {
         TokenManager.awaitRestore()
         val account = try {
@@ -1107,13 +1126,13 @@ object VideoRepository {
         }
         if (token == null) {
             return if (allowAnonymous) {
-                fetchHdMobileFeed(hdFeedIndex, null, session, wideMobileCovers)
+                fetchHdMobileFeed(hdFeedIndex, null, session, columns, flush)
             } else {
                 Result.failure(IllegalStateException(localizedString(R.string.w17_rec_need_mob_tok, "推荐账号需要移动端登录凭证，可重新登录或使用网页推荐")))
             }
         }
         if (platform == TokenManager.ACCESS_TOKEN_PLATFORM_ANDROID_HD) {
-            return fetchHdMobileFeed(hdFeedIndex, token, session, wideMobileCovers)
+            return fetchHdMobileFeed(hdFeedIndex, token, session, columns, flush)
         }
         return try {
             var response = api.getMobileFeed(
@@ -1121,8 +1140,8 @@ object VideoRepository {
                     idx = idx,
                     accessToken = token,
                     platform = platform,
+                    columns = columns,
                     flush = flush,
-                    wideMobileCovers = wideMobileCovers,
                 ),
                 session,
             )
@@ -1140,8 +1159,8 @@ object VideoRepository {
                                 idx = idx,
                                 accessToken = refreshedToken,
                                 platform = platform,
+                                columns = columns,
                                 flush = flush,
-                                wideMobileCovers = wideMobileCovers,
                             ),
                             session,
                         )
@@ -1164,10 +1183,13 @@ object VideoRepository {
         pageIndex: Int,
         accessToken: String?,
         session: AccountCookieSession,
-        wideMobileCovers: Boolean,
+        columns: Int,
+        flush: Int,
     ): Result<List<VideoItem>> {
         try {
-            val params = buildSignedHomeHdCredentialFeedParams(pageIndex, accessToken, wideMobileCovers = wideMobileCovers)
+            val params = buildSignedHomeHdCredentialFeedParams(
+                pageIndex, accessToken, columns = columns, flush = flush
+            )
             val feedResp = api.getMobileFeedEncoded(params, session)
 
             if (feedResp.code != 0) {

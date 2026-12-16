@@ -647,6 +647,18 @@ fun PartitionContent(
     }
     val activeListState = if (state.selectedPartition.id == 0) listState
         else rankingListStates.getValue(state.selectedPartition.id)
+    val feedScrollInProgress = com.android.purebilibili.feature.home.LocalHomeFeedScrollInProgress.current
+    LaunchedEffect(activeListState, pageWorkActive, feedScrollInProgress) {
+        if (!pageWorkActive) return@LaunchedEffect
+        snapshotFlow { activeListState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collect { scrolling -> feedScrollInProgress.value = scrolling }
+    }
+    DisposableEffect(pageWorkActive, feedScrollInProgress) {
+        onDispose {
+            if (pageWorkActive) feedScrollInProgress.value = false
+        }
+    }
 
     LaunchedEffect(scrollToTopRequestId) {
         if (scrollToTopRequestId <= 0) return@LaunchedEffect
@@ -1001,7 +1013,7 @@ internal fun PartitionSideRail(
             useMiuixIndicatorMotion = liquidGlassIndicatorEnabled && animate,
             animateGestureFeedback = animate,
             canDrag = { offset ->
-                if (!railGate.active) return@DampedDragAnimation false
+                if (!railGate.interactiveVisible) return@DampedDragAnimation false
                 val animation = holder.instance ?: return@DampedDragAnimation true
                 if (holder.itemSlotHeightPx <= 0f) return@DampedDragAnimation false
                 val indicatorY = railOffset(animation.value)
@@ -1056,8 +1068,9 @@ internal fun PartitionSideRail(
     }
 
     val visualWorkActive = railGate.active
-    LaunchedEffect(dampedDragAnimation, visualWorkActive, railHighlight) {
-        if (!visualWorkActive) {
+    val dragInteractionActive = railGate.interactiveVisible
+    LaunchedEffect(dampedDragAnimation, dragInteractionActive, railHighlight) {
+        if (!dragInteractionActive) {
             dampedDragAnimation.cancelDrag(resetIdleFeedback = true)
             dampedDragAnimation.snapTo(selectedIndexLatest.toFloat())
             holder.dragCenterY = Float.NaN
@@ -1067,10 +1080,10 @@ internal fun PartitionSideRail(
     }
     val edgeSizePx = with(density) { 56.dp.toPx() }
     val maximumScrollSpeedPx = with(density) { DockDragEdgeScrollSpeed.toPx() }
-    // 只有实际拖动到边缘才创建逐帧任务；隐藏、失焦、退到后台或减少动态效果时取消。
-    LaunchedEffect(dampedDragAnimation, listState, visualWorkActive, animate, edgeSizePx, maximumScrollSpeedPx) {
+    // 只有实际拖动到边缘才创建逐帧任务；隐藏、退到后台或减少动态效果时取消。
+    LaunchedEffect(dampedDragAnimation, listState, dragInteractionActive, animate, edgeSizePx, maximumScrollSpeedPx) {
         snapshotFlow {
-            if (!visualWorkActive || !animate || !dampedDragAnimation.isDragging) 0f else {
+            if (!dragInteractionActive || !animate || !dampedDragAnimation.isDragging) 0f else {
                 resolvePartitionRailEdgeScrollFraction(
                     holder.dragCenterY, holder.totalHeightPx, edgeSizePx,
                     listState.canScrollBackward, listState.canScrollForward,
@@ -1095,9 +1108,9 @@ internal fun PartitionSideRail(
             }
         }
     }
-    // 点击、拖动松手及外部选择都把目标完整带回可视范围；减少动态效果时直接滚动。
-    LaunchedEffect(selectedIndex, dampedDragAnimation.isDragging, visualWorkActive, animate) {
-        if (!visualWorkActive || dampedDragAnimation.isDragging) return@LaunchedEffect
+    // 点击、拖动松手及外部选择都把目标完整带回可视范围；减少动态效果或失焦时直接滚动。
+    LaunchedEffect(selectedIndex, dampedDragAnimation.isDragging, dragInteractionActive, visualWorkActive, animate) {
+        if (!dragInteractionActive || dampedDragAnimation.isDragging) return@LaunchedEffect
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.isNotEmpty() }.first { it }
         val top = railOffset(selectedIndex.toFloat())
         val inset = holder.contentTopPaddingPx
@@ -1109,7 +1122,7 @@ internal fun PartitionSideRail(
             else -> 0f
         }
         if (delta != 0f) {
-            if (animate) listState.animateScrollBy(delta) else listState.scrollBy(delta)
+            if (animate && visualWorkActive) listState.animateScrollBy(delta) else listState.scrollBy(delta)
         }
     }
 
@@ -1220,6 +1233,8 @@ internal fun PartitionSideRail(
             panelOffsetDp = 0f,
             dragScaleTarget = railDragScaleTarget,
         ).dp
+        val globalDragFeedbackEnabled =
+            com.android.purebilibili.core.ui.LocalAppThemeConfig.current.globalDragFeedbackEnabled
         // 扩大滚动效果的横向绘制边界，再还原内部布局宽度；玻璃关闭时保持原生边界。
         Box(
             modifier = Modifier
@@ -1238,7 +1253,7 @@ internal fun PartitionSideRail(
                     else Modifier
                 )
                 .then(
-                    if (liquidGlassIndicatorEnabled && railHighlight != null) {
+                    if (liquidGlassIndicatorEnabled && railHighlight != null && globalDragFeedbackEnabled) {
                         Modifier.graphicsLayer {
                             translationX = resolveDockDragTranslationPx(
                                 crossAxisExtentPx = size.width,
@@ -1251,11 +1266,24 @@ internal fun PartitionSideRail(
             val recordGlass = liquidGlassIndicatorEnabled &&
                 com.android.purebilibili.core.ui.blur.LocalChromeBackdropRecordingAllowed.current &&
                 !com.android.purebilibili.core.ui.performance.isLowBlurBudgetForced()
+            val sideRailIndicatorActive by remember(dampedDragAnimation, animate, visualWorkActive) {
+                derivedStateOf(structuralEqualityPolicy()) {
+                    animate && visualWorkActive && (
+                        dampedDragAnimation.isDragging ||
+                            dampedDragAnimation.pressProgress > 0.001f ||
+                            abs(dampedDragAnimation.velocity) > 0.01f ||
+                            abs(dampedDragAnimation.value - dampedDragAnimation.targetValue) > 0.01f
+                        )
+                }
+            }
             val glassPageSource = if (recordGlass) {
                 rememberChromeBackdropSource(drawContentToScreen = false)
             } else null
             val glassContentSource = if (recordGlass) {
-                rememberChromeBackdropSource(drawContentToScreen = false)
+                rememberChromeBackdropSource(
+                    drawContentToScreen = false,
+                    recordingEnabled = sideRailIndicatorActive,
+                )
             } else null
             val globalWallpaperSource = LocalGlobalWallpaperBackdropSource.current
             val globalWallpaperVisible = LocalGlobalWallpaperBackdropVisible.current
@@ -1267,7 +1295,7 @@ internal fun PartitionSideRail(
             // Only wallpaper/background siblings are safe sources: the enclosing page records
             // this indicator too. Keep the original native capture path when glass is disabled.
             val sampledPageBackdrop = wallpaperBackdrop ?: glassPageSource?.backdrop
-            val sampledContentBackdrop = glassContentSource?.backdrop
+            val sampledContentBackdrop = if (sideRailIndicatorActive) glassContentSource?.backdrop else null
             val combinedBackdrop = if (sampledPageBackdrop != null && sampledContentBackdrop != null) {
                 rememberCombinedBackdrop(sampledPageBackdrop, sampledContentBackdrop)
             } else null
@@ -1321,7 +1349,7 @@ internal fun PartitionSideRail(
                 // 与顶部标签栏保持一致：隐藏采样带按完整侧栏宽度录制玻璃、文字与高光，
                 // 避免指示器横向缩放时在左右边沿采到壳外暗缝；条目内边距与可见列表 1:1 对齐。
                 // 此层不显示到屏幕，也不回采可见外壳或移动指示器。
-                if (glassContentSource != null && sampledPageBackdrop != null) Column(
+                if (glassContentSource != null && sampledPageBackdrop != null && sideRailIndicatorActive) Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .wrapContentHeight(align = Alignment.Top, unbounded = true)

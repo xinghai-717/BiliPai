@@ -632,6 +632,8 @@
     <string name="animation_exit_direction_summary">Only used with the Scale style</string>
     <string name="animation_fullscreen_swipe_back_on">Swipe right from the middle of lists and settings pages to go back</string>
     <string name="animation_fullscreen_swipe_back_off">Use the system back gesture from the screen edge</string>
+    <string name="animation_video_free_drag_return_on">Swipe sideways outside the player, pull down at the top, or use the system back gesture. Drag video, live, or bangumi pages in any direction and release to return to the card.</string>
+    <string name="animation_video_free_drag_return_off">Use the standard card zoom return path</string>
     <string name="animation_video_speed_summary">Transition speed when opening or leaving a detail page</string>
     <string name="animation_custom_duration_title">Custom duration</string>
     <string name="animation_custom_duration_summary">Higher values make video transitions slower</string>
@@ -673,6 +675,7 @@
     <string name="animation_title_transition_blur">Blur background during transitions</string>
     <string name="animation_title_back_blur">Blur background while returning</string>
     <string name="animation_title_fullscreen_swipe_back">Swipe back from anywhere</string>
+    <string name="animation_title_video_free_drag_return">360° free-drag video return</string>
     <string name="animation_title_video_speed">Video transition speed</string>
     <string name="animation_title_skeleton">Loading placeholder animation</string>
     <string name="animation_title_header_blur">Top bar blur</string>
@@ -1654,6 +1657,8 @@
     <string name="settings_full_disclaimer">Full notice</string>
     <string name="feed_incremental_timeline_summary">Pull-to-refresh only prepends new posts without reordering seen items</string>
     <string name="feed_dynamic_comment_preview_summary">Show top comment snippets inside dynamic feed cards</string>
+    <string name="feed_dynamic_up_update_red_dot_title">Creator update red dots</string>
+    <string name="feed_dynamic_up_update_red_dot_summary">Show unread update red dots on creator avatars in Dynamics; turning off hides dots only without changing sort order</string>
     <string name="feed_dynamic_image_preview_text_summary">Show caption text below images in viewer by default; toggle via top-right eye icon</string>
     <string name="feed_dynamic_detail_image_title">Dynamic detail image layout</string>
     <string name="feed_dynamic_detail_image_summary">Thumbnails show comments sooner; toggle temporarily from detail top-right</string>

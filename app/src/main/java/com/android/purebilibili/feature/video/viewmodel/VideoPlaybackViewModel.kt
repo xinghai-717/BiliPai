@@ -1874,6 +1874,20 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
                 )
                 return
             }
+            if (
+                com.android.purebilibili.core.player.isPlayerTimeoutFailure(
+                    errorMessage = error.message,
+                    causeClassName = error.cause?.javaClass?.name,
+                    causeMessage = error.cause?.message,
+                    errorCode = error.errorCode,
+                )
+            ) {
+                Logger.w(
+                    "PlayerVM",
+                    "Player timeout error (${error.errorCodeName}: ${error.cause?.message ?: error.message}), skipping CDN fallback"
+                )
+                return
+            }
             if (com.android.purebilibili.core.player.isNetworkPlaybackError(error.errorCode)) {
                 recoverPlaybackSource(error)
             } else {
@@ -4913,6 +4927,7 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
             color == com.android.purebilibili.feature.video.ui.components.DANMAKU_SEND_VIP_GRADUAL_COLOR
         val actualColor = if (isVipGradualColor) 16777215 else color
         
+        val sendAccount = TokenManager.accountIdentity.value
         _isSendingDanmaku.value = true
         viewModelScope.launch {
             val outcome = try {
@@ -4941,7 +4956,7 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
                 }
                 result
                     .onSuccess {
-                        if (currentCid != requestCid) return@onSuccess
+                        if (currentCid != requestCid || sendAccount != TokenManager.accountIdentity.value) return@onSuccess
                         toast(w10bStr(R.string.w10b_send_success, "发送成功"))
                         if (onResult == null) {
                             hideDanmakuSendDialog()
@@ -4954,7 +4969,9 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
                         // 注意：这需要在 Composable 中通过 DanmakuManager 调用
                         // 这里只发送事件通知
                         if (!attentionCommand) {
-                            _danmakuSentEvent.trySend(DanmakuSentData(message, actualColor, mode, fontSize, isVipGradualColor))
+                            _danmakuSentEvent.trySend(
+                                DanmakuSentData(requestCid, sendAccount, message, actualColor, mode, fontSize, isVipGradualColor)
+                            )
                         }
                     }
                     .onFailure { error ->
@@ -4970,6 +4987,8 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
     
     // 弹幕发送成功事件（用于本地显示）
     data class DanmakuSentData(
+        val cid: Long,
+        val account: AccountSessionIdentity,
         val text: String,
         val color: Int,
         val mode: Int,
