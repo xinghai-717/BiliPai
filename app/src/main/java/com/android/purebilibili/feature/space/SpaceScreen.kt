@@ -5021,6 +5021,8 @@ private fun SpaceHomeVideoCard(
     }
     val cardCornerRadiusDp = AppShapes.containerCornerDp(ContainerLevel.Card).value.roundToInt()
     val coverShape = AppShapes.borderedMediaCover()
+    // 长按投稿视频弹出「获取视频标签」菜单。
+    var tagSheetVisible by remember { mutableStateOf(false) }
     val coverOverlayTextStyle = remember {
         androidx.compose.ui.text.TextStyle(
             shadow = resolveVideoCardCoverOverlayTextShadow()
@@ -5074,7 +5076,7 @@ private fun SpaceHomeVideoCard(
             .onGloballyPositioned { coordinates ->
                 cardBoundsRef.value = coordinates
             }
-            .appActionClickable spaceCardClick@{
+            .appActionClickable(onLongClick = { tagSheetVisible = true }) spaceCardClick@{
                 if (CardPositionManager.isVideoNavigationDebounceActive()) {
                     // 防抖窗口内的点击注定被导航层拒绝；不得覆写在飞转场的全局记录与冻结像素。
                     return@spaceCardClick
@@ -5245,6 +5247,14 @@ private fun SpaceHomeVideoCard(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
+    }
+
+    if (tagSheetVisible) {
+        SpaceVideoTagSheet(
+            bvid = video.bvid,
+            videoTitle = video.title,
+            onDismiss = { tagSheetVisible = false },
+        )
     }
 }
 

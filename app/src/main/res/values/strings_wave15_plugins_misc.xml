@@ -1594,4 +1594,12 @@ https://meta.appinn.net/t/topic/85526</string>
     <string name="w15_ch_push_reply_desc">来自自建推送服务器的互动回复与私信提醒</string>
     <string name="w15_ch_push_test_name">自建推送 · 测试通知</string>
     <string name="w15_ch_push_test_desc">用于验证自建推送链路与加解密的测试通知</string>
+    <string name="w15_ad_get_video_tags">获取视频标签</string>
+    <string name="w15_ad_video_tags_hint">点击标签加入「视频标签屏蔽词」，屏蔽后不再推荐含该标签的视频</string>
+    <string name="w15_ad_video_tags_loading">正在获取视频标签…</string>
+    <string name="w15_ad_video_tags_empty">这个视频没有标签</string>
+    <string name="w15_ad_video_tags_failed">标签获取失败，点击重试</string>
+    <string name="w15_ad_video_tags_blocked_fmt">已加入视频标签屏蔽词：%1$s</string>
+    <string name="w15_ad_video_tags_exists_fmt">该标签已在屏蔽词中：%1$s</string>
+    <string name="w15_ad_video_tags_write_failed">写入屏蔽词失败</string>
 </resources>

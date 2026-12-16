@@ -7,6 +7,7 @@ import com.android.purebilibili.core.player.withAppVideoDecoderDiagnostics
 import com.android.purebilibili.core.player.withAppVideoDecoderPreference
 import com.android.purebilibili.core.player.withDynamicScheduling
 import com.android.purebilibili.feature.video.state.withCompactPreviewLoadControl
+import com.android.purebilibili.feature.plugin.VideoTagBlockPanel
 
 import com.android.purebilibili.core.ui.AppContentColors
 
@@ -92,6 +93,7 @@ import androidx.media3.ui.PlayerView
 import androidx.media3.common.Player
 
 import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.CollectionsBookmark
 import com.android.purebilibili.core.ui.blur.unifiedBlur
 import com.android.purebilibili.core.ui.blur.shouldAllowRenderEffectBackedHazeEffect
 import com.android.purebilibili.core.ui.performance.isLowBlurBudgetForced
@@ -139,6 +141,8 @@ fun VideoPreviewDialog(
     val previewBackState = remember(video.bvid) { AppDialogBackState() }
     val menuAnchors = remember(video.bvid) { LinkedHashMap<String, PreviewMenuAnchor>() }
     var hoveredMenuId by remember(video.bvid) { mutableStateOf<String?>(null) }
+    // 「获取视频标签」面板接管菜单区后，立即播放以下的选项全部让位给标签列表。
+    var tagPanelVisible by remember(video.bvid) { mutableStateOf(false) }
     val latestMenuRichHaptic by androidx.compose.runtime.rememberUpdatedState(menuRichHaptic)
     LaunchedEffect(video.bvid, reducedMotion, uiStyle) {
         if (reducedMotion) {
@@ -200,6 +204,7 @@ fun VideoPreviewDialog(
     val watchLaterIcon = rememberAppWatchLaterIcon()
     val downloadIcon = com.android.purebilibili.core.ui.rememberAppDownloadIcon()
     val batchDownloadIcon = com.android.purebilibili.core.ui.rememberAppCollectionIcon()
+    val tagIcon = Icons.Rounded.CollectionsBookmark
     val safeDrawingPadding = WindowInsets.safeDrawing.asPaddingValues()
     val bottomBarPadding = maxOf(
         LocalBottomBarContentPadding.current,
@@ -480,6 +485,7 @@ fun VideoPreviewDialog(
 
                             MenuDivider()
 
+                            if (!tagPanelVisible) {
                             PreviewMenuItem(
                                 itemId = "watch_later",
                                 text = stringResource(R.string.bottom_nav_watch_later_desc),
@@ -541,6 +547,20 @@ fun VideoPreviewDialog(
                             MenuDivider()
 
                             PreviewMenuItem(
+                                itemId = "video_tags",
+                                text = stringResource(R.string.w15_ad_get_video_tags),
+                                icon = tagIcon,
+                                isHovered = hoveredMenuId == "video_tags",
+                                onRegisterAnchor = registerMenuAnchor,
+                                onClick = {
+                                    haptic(HapticType.LIGHT)
+                                    tagPanelVisible = true
+                                }
+                            )
+
+                            MenuDivider()
+
+                            PreviewMenuItem(
                                 itemId = "share",
                                 text = stringResource(R.string.common_share),
                                 icon = shareIcon,
@@ -585,6 +605,10 @@ fun VideoPreviewDialog(
                                         if (!keepOpenDuringNotInterestedDissolve) onDismiss()
                                     }
                                 )
+                            }
+                            } else {
+                                MenuDivider()
+                                VideoTagBlockPanel(bvid = video.bvid)
                             }
                     }
                 }

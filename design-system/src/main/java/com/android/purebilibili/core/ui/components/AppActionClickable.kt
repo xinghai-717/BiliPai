@@ -2,6 +2,7 @@ package com.android.purebilibili.core.ui.components
 
 import androidx.compose.foundation.Indication
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -13,15 +14,27 @@ fun Modifier.appActionClickable(
     onClickLabel: String? = null,
     role: Role? = null,
     interactionSource: MutableInteractionSource? = null,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ): Modifier = composed {
-    this.clickable(
-        interactionSource = interactionSource,
-        enabled = enabled,
-        onClickLabel = onClickLabel,
-        role = role,
-        onClick = appActionWithFeedback(onClick),
-    )
+    if (onLongClick != null) {
+        this.combinedClickable(
+            enabled = enabled,
+            onClickLabel = onClickLabel,
+            role = role,
+            onLongClickLabel = null,
+            onLongClick = appActionWithFeedback(onLongClick),
+            onClick = appActionWithFeedback(onClick),
+        )
+    } else {
+        this.clickable(
+            interactionSource = interactionSource,
+            enabled = enabled,
+            onClickLabel = onClickLabel,
+            role = role,
+            onClick = appActionWithFeedback(onClick),
+        )
+    }
 }
 
 fun Modifier.appActionClickable(
