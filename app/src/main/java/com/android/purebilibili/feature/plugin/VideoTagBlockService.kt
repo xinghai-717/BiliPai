@@ -20,8 +20,9 @@ internal enum class VideoTagBlockResult {
  * 长按菜单「获取视频标签」用的数据入口：
  * 按视频号拉取真实标签，并把用户点选的标签写进去广告增强的屏蔽词。
  *
- * 取标签优先走 x/web-interface/view（首页、空间页本来就会请求它，风控比
- * x/tag/archive/tags 宽松得多），拿不到再回退标签专用接口。
+ * 首页推荐流的条目常常只有 av 号（`av<aid>`），而标签接口 x/tag/archive/tags
+ * 只认 BV 号（传 av 号直接 -400）。这类条目先用 x/web-interface/view 换出真实
+ * BV 号再查标签；BV 号则直接打标签接口，少一次请求。
  */
 internal object VideoTagBlockService {
 
@@ -40,60 +41,36 @@ internal object VideoTagBlockService {
         val videoId = bvid.trim()
         if (videoId.isEmpty()) return Result.success(emptyList())
         val aid = videoId.toAidOrNull()
-        var lastError: Throwable = IllegalStateException("标签加载失败")
+        var lastError: Throwable? = null
+        var resolvedBvid: String? =
+            videoId.takeIf { aid == null && it.startsWith("BV", ignoreCase = true) }
+        var detailProbed = false
 
-        var attempt = 0
-        while (attempt < MAX_ATTEMPTS) {
-            if (attempt > 0) delay(RETRY_DELAY_MS)
-            attempt += 1
-
-            try {
-                val detail = if (aid != null) {
-                    NetworkModule.api.getVideoInfoByAid(aid)
-                } else {
-                    NetworkModule.api.getVideoInfo(videoId)
-                }
-                if (detail.code != 0) {
-                    lastError = errorOf("view", detail.code, detail.message)
-                    Logger.w(TAG, "视频 $videoId 详情接口异常: ${lastError.message}")
-                } else {
-                    val tags = detail.data?.tags.orEmpty()
-                        .map { it.tag_name }
-                        .filter { it.isNotBlank() }
-                        .distinct()
-                    if (tags.isNotEmpty()) return Result.success(tags)
-                    Logger.d(TAG, "视频 $videoId 详情接口未返回标签，改用标签接口")
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                lastError = error
-                Logger.w(TAG, "视频 $videoId 详情接口请求失败: ${error.message}")
-            }
-
-            // av 号只有详情接口认，标签接口用 bvid 查询，跳过。
-            if (aid == null) {
-                try {
-                    val response = NetworkModule.api.getVideoTags(videoId)
-                    if (response.code == 0) {
-                        return Result.success(
-                            response.data.orEmpty()
-                                .map { it.tag_name }
-                                .filter { it.isNotBlank() }
-                                .distinct(),
-                        )
-                    }
-                    lastError = errorOf("tags", response.code, response.message)
-                    Logger.w(TAG, "视频 $videoId 标签接口异常: ${lastError.message}")
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    lastError = error
-                    Logger.w(TAG, "视频 $videoId 标签接口请求失败: ${error.message}")
-                }
-            }
+        // av 号：先借详情接口换出真实 BV 号（对 aid 查询时详情接口一定回 bvid）
+        if (resolvedBvid == null) {
+            detailProbed = true
+            val probe = probeDetail(videoId, aid)
+            resolvedBvid = probe.bvid
+            if (probe.tags.isNotEmpty()) return Result.success(probe.tags)
+            lastError = probe.error
         }
-        return Result.failure(lastError)
+
+        if (resolvedBvid != null) {
+            val fetch = fetchTagsByBvid(resolvedBvid)
+            if (fetch.tags.isNotEmpty()) return Result.success(fetch.tags)
+            if (fetch.error != null) lastError = fetch.error
+        } else {
+            Logger.w(TAG, "视频 $videoId 没能解析出 BV 号，无法查询标签接口")
+        }
+
+        // 标签接口不通时，再回头看详情接口有没有顺带返回标签
+        if (!detailProbed) {
+            val probe = probeDetail(videoId, null)
+            if (probe.tags.isNotEmpty()) return Result.success(probe.tags)
+            if (probe.error != null) lastError = probe.error
+        }
+
+        return Result.failure(lastError ?: IllegalStateException("标签加载失败"))
     }
 
     /** 把标签追加到去广告增强的「视频标签屏蔽词」。 */
@@ -119,6 +96,65 @@ internal object VideoTagBlockService {
         } catch (error: Exception) {
             Logger.w(TAG, "写入视频标签屏蔽词失败: ${error.message}")
             VideoTagBlockResult.FAILED
+        }
+    }
+
+    private data class TagFetch(val tags: List<String>, val error: Throwable?)
+
+    private data class DetailProbe(val tags: List<String>, val bvid: String?, val error: Throwable?)
+
+    private suspend fun fetchTagsByBvid(bvid: String): TagFetch {
+        var lastError: Throwable? = null
+        repeat(MAX_ATTEMPTS) { index ->
+            if (index > 0) delay(RETRY_DELAY_MS)
+            try {
+                val response = NetworkModule.api.getVideoTags(bvid)
+                if (response.code == 0) {
+                    val tags = response.data.orEmpty()
+                        .map { it.tag_name }
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                    Logger.d(TAG, "视频 $bvid 标签接口返回 ${tags.size} 个标签")
+                    return TagFetch(tags, null)
+                }
+                lastError = errorOf("tags", response.code, response.message)
+                Logger.w(TAG, "视频 $bvid 标签接口异常: ${lastError.message}")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                lastError = error
+                Logger.w(TAG, "视频 $bvid 标签接口请求失败: ${error.message}")
+            }
+        }
+        return TagFetch(emptyList(), lastError)
+    }
+
+    private suspend fun probeDetail(videoId: String, aid: Long?): DetailProbe {
+        return try {
+            val detail = if (aid != null) {
+                NetworkModule.api.getVideoInfoByAid(aid)
+            } else {
+                NetworkModule.api.getVideoInfo(videoId)
+            }
+            if (detail.code != 0) {
+                val error = errorOf("view", detail.code, detail.message)
+                Logger.w(TAG, "视频 $videoId 详情接口异常: ${error.message}")
+                DetailProbe(emptyList(), null, error)
+            } else {
+                val data = detail.data
+                val tags = data?.tags.orEmpty()
+                    .map { it.tag_name }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                val realBvid = data?.bvid?.takeIf { it.startsWith("BV", ignoreCase = true) }
+                Logger.d(TAG, "视频 $videoId 详情接口: bvid=${realBvid ?: "-"}, tags=${tags.size}")
+                DetailProbe(tags, realBvid, null)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Logger.w(TAG, "视频 $videoId 详情接口请求失败: ${error.message}")
+            DetailProbe(emptyList(), null, error)
         }
     }
 
