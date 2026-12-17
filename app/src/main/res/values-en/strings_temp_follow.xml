@@ -14,4 +14,16 @@
     <string name="tf_toast_temp_added">Added to temporary follow: %1$s</string>
     <string name="tf_toast_temp_removed">Removed from temporary follow: %1$s</string>
     <string name="tf_badge_temp">Temporary follow</string>
+    <string name="tf_manage_title">Temporary follow</string>
+    <string name="tf_manage_subtitle">Kept on this device only, not in your following list; their videos are prioritized in the recommend feed</string>
+    <string name="tf_manage_empty">No temporary follows yet. Long press the follow button on an UP page or a video page to add one.</string>
+    <string name="tf_manage_count_fmt">%1$d in total</string>
+    <string name="tf_manage_remove">Remove</string>
+    <string name="tf_manage_removed_toast">Removed: %1$s</string>
+    <string name="tf_manage_added_at_fmt">Added %1$s</string>
+    <string name="tf_manage_close">Close</string>
+    <string name="tf_dynamic_section_title">Temporary picks</string>
+    <string name="tf_dynamic_section_subtitle">From UPs you temporarily follow</string>
+    <string name="tf_dynamic_badge">Temporary</string>
+    <string name="tf_dynamic_loading">Loading posts from temporary follows…</string>
 </resources>

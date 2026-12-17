@@ -34,6 +34,7 @@ internal fun VideoInlineAccentBadge(
     modifier: Modifier = Modifier,
     maxWidth: Dp = Dp.Unspecified,
     textStyle: TextStyle = feedContentTypography().coverBadge,
+    accentColor: Color = AppContentColors.accent(),
 ) {
     if (text.isBlank()) return
     val widthModifier = if (maxWidth != Dp.Unspecified) Modifier.widthIn(max = maxWidth) else Modifier
@@ -41,11 +42,11 @@ internal fun VideoInlineAccentBadge(
         text = text,
         modifier = modifier
             .then(widthModifier)
-            .background(AppContentColors.accent().copy(alpha = 0.12f), RoundedCornerShape(4.dp))
+            .background(accentColor.copy(alpha = 0.12f), RoundedCornerShape(4.dp))
             .padding(horizontal = 4.dp, vertical = 1.dp),
         style = textStyle,
         fontWeight = FontWeight.SemiBold,
-        color = AppContentColors.accent(),
+        color = accentColor,
         maxLines = 1,
         softWrap = false,
         overflow = TextOverflow.Ellipsis,
@@ -77,6 +78,7 @@ internal fun VideoFollowedBadge(
     useGlassPill: Boolean = false,
     glassContainerColor: Color = Color.Transparent,
     glassBorderColor: Color = Color.Transparent,
+    accentColor: Color = AppContentColors.accent(),
 ) {
     if (useGlassPill) {
         AppSurface(
@@ -89,7 +91,7 @@ internal fun VideoFollowedBadge(
                 text = text,
                 style = textStyle,
                 fontWeight = FontWeight.SemiBold,
-                color = AppContentColors.accent(),
+                color = accentColor,
                 maxLines = 1,
                 softWrap = false,
                 tapToCopyEnabled = false,
@@ -104,6 +106,7 @@ internal fun VideoFollowedBadge(
             text = text,
             modifier = modifier,
             textStyle = textStyle,
+            accentColor = accentColor,
         )
     }
 }
@@ -115,6 +118,7 @@ internal fun VideoOwnerInlineBadges(
     followed: Boolean,
     modifier: Modifier = Modifier,
     followedText: String = stringResource(R.string.w8h_followed),
+    tempFollowed: Boolean = false,
     textStyle: TextStyle = feedContentTypography().coverBadge,
     compactCardWidth: Boolean = false,
     useGlassFollowedPill: Boolean = false,
@@ -122,9 +126,10 @@ internal fun VideoOwnerInlineBadges(
     glassBorderColor: Color = Color.Transparent,
 ) {
     val hasReason = recommendationReason.isNotBlank()
-    if (!hasReason && !followed) return
+    val hasStateBadge = followed || tempFollowed
+    if (!hasReason && !hasStateBadge) return
     val reasonMaxWidth = when {
-        compactCardWidth && followed -> 68.dp
+        compactCardWidth && hasStateBadge -> 68.dp
         compactCardWidth -> 84.dp
         else -> 100.dp
     }
@@ -147,6 +152,16 @@ internal fun VideoOwnerInlineBadges(
                 useGlassPill = useGlassFollowedPill,
                 glassContainerColor = glassContainerColor,
                 glassBorderColor = glassBorderColor,
+            )
+        } else if (tempFollowed) {
+            // 临时关注只在本机生效，用次级色与真正的「已关注」区分。
+            VideoFollowedBadge(
+                text = stringResource(R.string.tf_badge_temp),
+                textStyle = textStyle,
+                useGlassPill = useGlassFollowedPill,
+                glassContainerColor = glassContainerColor,
+                glassBorderColor = glassBorderColor,
+                accentColor = AppContentColors.secondaryText(),
             )
         }
     }

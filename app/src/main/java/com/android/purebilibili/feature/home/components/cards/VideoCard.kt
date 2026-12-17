@@ -341,11 +341,12 @@ private fun VideoCardOwnerMetadata(
             followerCount = upFollowerCount,
             videoCount = upVideoCount
         ) { com.android.purebilibili.core.util.LocalizedFormatUtils.formatStat(lfmtUpCtx, it) },
-        nameLeadingContent = if (isFollowing || video.isFollowed || video.recommendationReason.isNotBlank()) {
+        nameLeadingContent = if (isFollowing || video.isFollowed || video.isTempFollowed || video.recommendationReason.isNotBlank()) {
             {
                 VideoOwnerInlineBadges(
                     recommendationReason = video.recommendationReason,
                     followed = isFollowing || video.isFollowed,
+                    tempFollowed = video.isTempFollowed,
                     textStyle = contentTypography.coverBadge,
                     compactCardWidth = compactCardWidth,
                     useGlassFollowedPill = infoBadgeStyle == HomeVideoBadgeStyle.GLASS,

@@ -2066,6 +2066,19 @@ internal fun DynamicList(
         modifier = Modifier.fillMaxSize()
     ) {
         val dynamicGridKeys = filteredItems.map { "dynamic_${dynamicFeedItemKey(it)}" }
+        // 临时关注的 UP 主不在关注流里，单开一个区块把他们的最新动态顶到最前面。
+        if (!isSelectedUserTabActive) {
+            item(
+                key = "dynamic_temp_follow_section",
+                contentType = "dynamic_temp_follow_section",
+                span = StaggeredGridItemSpan.FullLine,
+            ) {
+                TempFollowDynamicSection(
+                    onOpenDetail = onDynamicDetailClick,
+                    onUserClick = onUserClick,
+                )
+            }
+        }
         if (isSelectedUserTabActive) {
             item(
                 key = "dynamic_selected_user_header",

@@ -14,4 +14,16 @@
     <string name="tf_toast_temp_added">已加入臨時關注：%1$s</string>
     <string name="tf_toast_temp_removed">已取消臨時關注：%1$s</string>
     <string name="tf_badge_temp">臨時關注</string>
+    <string name="tf_manage_title">臨時關注</string>
+    <string name="tf_manage_subtitle">只在本機記錄，不寫入關注列表；他們的影片會在推薦流裡優先出現</string>
+    <string name="tf_manage_empty">還沒有臨時關注的 UP 主，在 UP 主頁或影片頁長按關注按鈕就能加入</string>
+    <string name="tf_manage_count_fmt">共 %1$d 位</string>
+    <string name="tf_manage_remove">移除</string>
+    <string name="tf_manage_removed_toast">已移除：%1$s</string>
+    <string name="tf_manage_added_at_fmt">加入於 %1$s</string>
+    <string name="tf_manage_close">關閉</string>
+    <string name="tf_dynamic_section_title">臨時推薦</string>
+    <string name="tf_dynamic_section_subtitle">來自你臨時關注的 UP 主</string>
+    <string name="tf_dynamic_badge">臨時推薦</string>
+    <string name="tf_dynamic_loading">正在取得臨時關注 UP 主的動態…</string>
 </resources>

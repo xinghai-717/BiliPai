@@ -720,11 +720,12 @@ internal fun StoryVideoCard(
                         )
                     }
                 } else null,
-                nameLeadingContent = if (isFollowing || video.isFollowed || video.recommendationReason.isNotBlank()) {
+                nameLeadingContent = if (isFollowing || video.isFollowed || video.isTempFollowed || video.recommendationReason.isNotBlank()) {
                     {
                         VideoOwnerInlineBadges(
                             recommendationReason = video.recommendationReason,
                             followed = isFollowing || video.isFollowed,
+                            tempFollowed = video.isTempFollowed,
                             textStyle = contentTypography.coverBadge,
                         )
                     }

@@ -2952,6 +2952,9 @@ private fun ProfileSpaceHeader(
     var identityExpanded by remember(user.mid, editableAccount.sign, editableAccount.ipLocation, editableAccount.sex) {
         mutableStateOf(false)
     }
+    // 临时关注只在本机维护，这里直接订阅内存快照，改动即时反映到统计数字。
+    val tempFollowUps by com.android.purebilibili.core.store.TempFollowStore.ups.collectAsStateWithLifecycle()
+    var tempFollowSheetVisible by remember { mutableStateOf(false) }
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -3067,6 +3070,19 @@ private fun ProfileSpaceHeader(
                         color = surfaceTextColor,
                         onClick = following.onClick,
                         modifier = Modifier.weight(1f).then(following.modifier),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(0.6.dp)
+                            .height(20.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                    )
+                    ProfileSpaceStat(
+                        label = stringResource(R.string.tf_badge_temp),
+                        value = tempFollowUps.size,
+                        color = surfaceTextColor,
+                        onClick = { tempFollowSheetVisible = true },
+                        modifier = Modifier.weight(1f),
                     )
                     Box(
                         modifier = Modifier
@@ -3208,6 +3224,9 @@ private fun ProfileSpaceHeader(
             borderColor = metaChipBorder,
             onEditClick = onEditClick,
         )
+    }
+    if (tempFollowSheetVisible) {
+        TempFollowManageSheet(onDismiss = { tempFollowSheetVisible = false })
     }
 }
 

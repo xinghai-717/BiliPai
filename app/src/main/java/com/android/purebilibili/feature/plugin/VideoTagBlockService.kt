@@ -13,6 +13,8 @@ import kotlinx.serialization.json.Json
 internal enum class VideoTagBlockResult {
     ADDED,
     EXISTS,
+    REMOVED,
+    ABSENT,
     FAILED,
 }
 
@@ -71,6 +73,36 @@ internal object VideoTagBlockService {
         }
 
         return Result.failure(lastError ?: IllegalStateException("标签加载失败"))
+    }
+
+    /** 当前「视频标签屏蔽词」快照，面板据此把已屏蔽标签标成可撤销状态。 */
+    suspend fun blockedTags(context: Context): Set<String> =
+        runCatching { readConfig(context).blockedTagKeywords.toSet() }.getOrDefault(emptySet())
+
+    /** 从「视频标签屏蔽词」里摘掉某个标签。 */
+    suspend fun removeBlockedTag(context: Context, tag: String): VideoTagBlockResult {
+        val keyword = tag.trim()
+        if (keyword.isEmpty()) return VideoTagBlockResult.FAILED
+        return try {
+            val current = readConfig(context)
+            val remaining = current.blockedTagKeywords.filterNot { it.equals(keyword, ignoreCase = true) }
+            if (remaining.size == current.blockedTagKeywords.size) {
+                VideoTagBlockResult.ABSENT
+            } else {
+                PluginStore.setConfigJson(
+                    context,
+                    BuiltinPluginIds.AD_FILTER,
+                    json.encodeToString(AdFilterConfig.serializer(), current.copy(blockedTagKeywords = remaining)),
+                )
+                Logger.d(TAG, "已从视频标签屏蔽词移除: $keyword")
+                VideoTagBlockResult.REMOVED
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Logger.w(TAG, "移除视频标签屏蔽词失败: ${error.message}")
+            VideoTagBlockResult.FAILED
+        }
     }
 
     /** 把标签追加到去广告增强的「视频标签屏蔽词」。 */

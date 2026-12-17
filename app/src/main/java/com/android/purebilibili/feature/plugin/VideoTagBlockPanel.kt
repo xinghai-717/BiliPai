@@ -59,6 +59,8 @@ internal fun VideoTagBlockPanel(
     LaunchedEffect(bvid, reloadKey) {
         loading = true
         failureReason = null
+        // 先拿到现有屏蔽词，已屏蔽的标签才能正确显示为可撤销状态。
+        blockedTags = VideoTagBlockService.blockedTags(context)
         VideoTagBlockService.loadTags(bvid)
             .onSuccess { tags = it }
             .onFailure { failureReason = it.message.orEmpty().ifBlank { "unknown" } }
@@ -105,28 +107,48 @@ internal fun VideoTagBlockPanel(
                             blocked = tag in blockedTags,
                             busy = tag in pendingTags,
                             onClick = {
-                                if (tag in pendingTags || tag in blockedTags) {
-                                    return@VideoTagChip
-                                }
+                                if (tag in pendingTags) return@VideoTagChip
+                                val blocked = tag in blockedTags
                                 pendingTags = pendingTags + tag
                                 scope.launch {
-                                    when (VideoTagBlockService.addBlockedTag(context, tag)) {
-                                        VideoTagBlockResult.ADDED -> {
-                                            blockedTags = blockedTags + tag
-                                            AppStatusPillBus.showOrToast(
+                                    if (blocked) {
+                                        when (VideoTagBlockService.removeBlockedTag(context, tag)) {
+                                            VideoTagBlockResult.REMOVED -> {
+                                                blockedTags = blockedTags - tag
+                                                AppStatusPillBus.showOrToast(
+                                                    context,
+                                                    context.getString(R.string.w15_ad_video_tags_unblocked_fmt, tag),
+                                                )
+                                            }
+                                            VideoTagBlockResult.ABSENT -> {
+                                                blockedTags = blockedTags - tag
+                                                AppStatusPillBus.showOrToast(
+                                                    context,
+                                                    context.getString(R.string.w15_ad_video_tags_absent_fmt, tag),
+                                                )
+                                            }
+                                            else -> AppStatusPillBus.showOrToast(
                                                 context,
-                                                context.getString(R.string.w15_ad_video_tags_blocked_fmt, tag),
+                                                context.getString(R.string.w15_ad_video_tags_write_failed),
                                             )
                                         }
-                                        VideoTagBlockResult.EXISTS -> {
-                                            blockedTags = blockedTags + tag
-                                            AppStatusPillBus.showOrToast(
-                                                context,
-                                                context.getString(R.string.w15_ad_video_tags_exists_fmt, tag),
-                                            )
-                                        }
-                                        VideoTagBlockResult.FAILED -> {
-                                            AppStatusPillBus.showOrToast(
+                                    } else {
+                                        when (VideoTagBlockService.addBlockedTag(context, tag)) {
+                                            VideoTagBlockResult.ADDED -> {
+                                                blockedTags = blockedTags + tag
+                                                AppStatusPillBus.showOrToast(
+                                                    context,
+                                                    context.getString(R.string.w15_ad_video_tags_blocked_fmt, tag),
+                                                )
+                                            }
+                                            VideoTagBlockResult.EXISTS -> {
+                                                blockedTags = blockedTags + tag
+                                                AppStatusPillBus.showOrToast(
+                                                    context,
+                                                    context.getString(R.string.w15_ad_video_tags_exists_fmt, tag),
+                                                )
+                                            }
+                                            else -> AppStatusPillBus.showOrToast(
                                                 context,
                                                 context.getString(R.string.w15_ad_video_tags_write_failed),
                                             )

@@ -1595,11 +1595,13 @@ https://meta.appinn.net/t/topic/85526</string>
     <string name="w15_ch_push_test_name">自建推播 · 測試通知</string>
     <string name="w15_ch_push_test_desc">用於驗證自建推播鏈路與加解密的測試通知</string>
     <string name="w15_ad_get_video_tags">取得影片標籤</string>
-    <string name="w15_ad_video_tags_hint">點按標籤加入「影片標籤封鎖詞」，封鎖後不再推薦含該標籤的影片</string>
+    <string name="w15_ad_video_tags_hint">點一下加入「影片標籤封鎖詞」，再點一下移除</string>
     <string name="w15_ad_video_tags_loading">正在取得影片標籤…</string>
     <string name="w15_ad_video_tags_empty">這部影片沒有標籤</string>
     <string name="w15_ad_video_tags_failed">標籤取得失敗（%1$s），點按重試</string>
     <string name="w15_ad_video_tags_blocked_fmt">已加入影片標籤封鎖詞：%1$s</string>
     <string name="w15_ad_video_tags_exists_fmt">該標籤已在封鎖詞中：%1$s</string>
+    <string name="w15_ad_video_tags_unblocked_fmt">已從封鎖詞中移除：%1$s</string>
+    <string name="w15_ad_video_tags_absent_fmt">該標籤不在封鎖詞中：%1$s</string>
     <string name="w15_ad_video_tags_write_failed">寫入封鎖詞失敗</string>
 </resources>

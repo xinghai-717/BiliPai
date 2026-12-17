@@ -195,7 +195,14 @@ internal suspend fun prepareHomeFeedVideos(
         items = filteredVideos,
         tempMids = tempFollowMids,
         midOf = { video -> video.owner.mid },
-    )
+    ).map { video ->
+        // 界面据此把作者行角标显示成「临时关注」，与真正的「已关注」区分开。
+        if (video.owner.mid in tempFollowMids && !video.isTempFollowed) {
+            video.copy(isTempFollowed = true)
+        } else {
+            video
+        }
+    }
     return PreparedHomeFeedVideos(
         validVideoCount = validVideos.size,
         filteredVideos = orderedVideos,

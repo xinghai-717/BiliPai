@@ -14,4 +14,16 @@
     <string name="tf_toast_temp_added">已加入临时关注：%1$s</string>
     <string name="tf_toast_temp_removed">已取消临时关注：%1$s</string>
     <string name="tf_badge_temp">临时关注</string>
+    <string name="tf_manage_title">临时关注</string>
+    <string name="tf_manage_subtitle">只在本机记录，不写入关注列表；他们的视频会在推荐流里优先出现</string>
+    <string name="tf_manage_empty">还没有临时关注的 UP 主，在 UP 主页或视频页长按关注按钮就能加入</string>
+    <string name="tf_manage_count_fmt">共 %1$d 位</string>
+    <string name="tf_manage_remove">移除</string>
+    <string name="tf_manage_removed_toast">已移除：%1$s</string>
+    <string name="tf_manage_added_at_fmt">加入于 %1$s</string>
+    <string name="tf_manage_close">关闭</string>
+    <string name="tf_dynamic_section_title">临时推荐</string>
+    <string name="tf_dynamic_section_subtitle">来自你临时关注的 UP 主</string>
+    <string name="tf_dynamic_badge">临时推荐</string>
+    <string name="tf_dynamic_loading">正在获取临时关注 UP 主的动态…</string>
 </resources>

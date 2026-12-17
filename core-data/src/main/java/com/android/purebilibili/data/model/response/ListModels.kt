@@ -209,6 +209,8 @@ data class VideoItem(
     val pubdate: Long = 0,
     val isVertical: Boolean = false,  //  是否为竖屏视频
     val isFollowed: Boolean = false,  //  是否已关注该 UP 主(web 推荐接口的 is_followed)
+    // 本机「临时关注」命中：不写入关注列表，只在推荐流里提权并单独标注。
+    val isTempFollowed: Boolean = false,
     val isCollectionResource: Boolean = false,
     val collectionId: Long = 0,
     val collectionMid: Long = 0,
