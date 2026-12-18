@@ -111,6 +111,8 @@ internal data class AppUpdateReleaseCandidate(
 object AppUpdateChecker {
     // fork 的更新源是自建发布仓库，超时时长沿用上游（多一个整体超时上限）。
     private const val RELEASES_API = "https://api.github.com/repos/xinghai-717/BiliPai/releases"
+    // 镜像回退时拼出的官方下载地址必须与自建发布仓库一致。
+    private const val RELEASES_HTML_BASE = "https://github.com/xinghai-717/BiliPai/releases"
     private const val CONNECT_TIMEOUT_MS = 6000L
     private const val READ_TIMEOUT_MS = 8000L
     private const val CALL_TIMEOUT_MS = 15000L
@@ -225,7 +227,7 @@ object AppUpdateChecker {
     private fun officialReleaseFromMirror(candidate: AppUpdateReleaseCandidate): AppUpdateReleaseCandidate? {
         val tag = candidate.tagName
         if (!tag.matches(Regex("[vV]?[0-9][A-Za-z0-9._+ -]*"))) return null
-        val releases = "https://github.com/jay3-yy/BiliPai/releases".toHttpUrl()
+        val releases = RELEASES_HTML_BASE.toHttpUrl()
         val assets = candidate.assets.mapNotNull { asset ->
             if (!asset.name.endsWith(".apk", ignoreCase = true) ||
                 asset.name.any { it == '/' || it == '\\' || it.isISOControl() }
