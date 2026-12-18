@@ -63,6 +63,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -147,7 +148,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             popularCategoryStates = PopularSubCategory.entries.associateWith { CategoryContent() }.toImmutableMap()
         )
     )
-    val uiState = _uiState.filteredHomeContent(viewModelScope)
+    val uiState = _uiState.filteredHomeContent(scope = viewModelScope)
     private val _pendingMemoryRecovery = MutableStateFlow<HomeFeedMemorySnapshot?>(null)
     internal val pendingMemoryRecovery = _pendingMemoryRecovery.asStateFlow()
     private val _foregroundAutoRefreshDeadlineElapsedMs = MutableStateFlow<Long?>(null)
@@ -460,6 +461,13 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             reFilterAllContent()
         }
         viewModelScope.launch {
+            PluginManager.awaitPluginReady(BuiltinPluginIds.AD_FILTER)
+            val plugin = PluginManager.getPlugin(AdFilterPlugin::class) ?: return@launch
+            plugin.tagLookupUpdates.collectLatest {
+                reFilterResolvedTagContent()
+            }
+        }
+        viewModelScope.launch {
             // 其它插件的注册或开关不应取消并重建今日推荐；配置变化由下方专属监听处理。
             PluginManager.pluginsFlow.map {
                 PluginManager.getPlugin(TodayWatchControls::class) to
@@ -554,6 +562,43 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 rebuildTodayWatchPlan()
             }
         }
+    }
+
+    private suspend fun reFilterResolvedTagContent() {
+        if (PluginManager.getEnabledPlugin(AdFilterPlugin::class)?.hasVideoTagRules() != true) return
+        val identity = accountRequests.awaitCurrentIdentity()
+        val snapshot = _uiState.value
+        val videos: List<VideoItem> = buildList {
+            snapshot.categoryStates.values.forEach { addAll(it.videos) }
+            snapshot.popularCategoryStates.values.forEach { addAll(it.videos) }
+        }.distinctBy { it.bvid }
+        if (videos.isEmpty()) return
+        val visible = withContext(Dispatchers.Default) {
+            com.android.purebilibili.feature.plugin.filterVideoTagMatchesFromCache(
+                items = videos,
+                bvid = { it.bvid },
+                asVideoItem = { it },
+            )
+        }
+        if (!accountRequests.isCurrent(identity)) return
+        if (visible.size == videos.size) return
+        val allowed = visible.mapTo(hashSetOf()) { it.bvid }
+        val blocked: Set<String> = videos.asSequence()
+            .filter { it.bvid !in allowed }
+            .mapTo(hashSetOf()) { it.bvid }
+        if (blocked.isEmpty()) return
+        _uiState.update { state ->
+            if (!accountRequests.isCurrent(identity)) return@update state
+            state.mapHomeCategoryContent { _, _, content ->
+                val filtered = content.videos.filterNot { it.bvid in blocked }
+                if (filtered.size == content.videos.size) {
+                    content
+                } else {
+                    content.copy(videos = filtered.toImmutableList())
+                }
+            }
+        }
+        reFilterAllContent()
     }
 
     private fun resolveTodayWatchRuntimeConfig(
@@ -887,7 +932,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             feedbackFiltered,
             feedKind = FeedKind.HOME_RECOMMEND
         )
-        return com.android.purebilibili.feature.plugin.filterVideoTagMatches(
+        return com.android.purebilibili.feature.plugin.filterVideoTagMatchesCachedAndPrefetch(
             com.android.purebilibili.core.plugin.json.JsonPluginManager.filterVideos(builtinFiltered)
                 .distinctBy { it.bvid },
             bvid = { it.bvid },
@@ -1378,6 +1423,32 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 _feedbackEvents.send(w11HomeStr(R.string.w11_feedback_local_blocked_unsynced, "已在本地屏蔽所选内容，未同步推荐偏好"))
             }
             Logger.d("HomeVM", "已记录不感兴趣: ${video.bvid}, reason=${reason.name}")
+        }
+    }
+
+    fun blockCreatorLocally(video: VideoItem) {
+        val action = resolveHomeNotInterestedAction(
+            video = video,
+            reason = RecommendationFeedbackReason(
+                name = w11HomeStr(R.string.w11_block_up_title, "屏蔽 UP 主"),
+                localAction = RecommendationFeedbackLocalAction.CREATOR
+            )
+        )
+        if (!action.shouldBlockCreator) {
+            AppStatusPillBus.showOrToast(getApplication(), w11HomeStr(R.string.w11_cannot_get_up_info, "无法获取 UP 主信息"))
+            return
+        }
+        accountRequests.launch {
+            val identity = accountRequests.identity
+            blockedUpRepository.blockUp(
+                mid = action.creatorMid,
+                name = action.creatorName,
+                face = action.creatorFace
+            )
+            ensureAccountCurrent(identity)
+            blockedMids = blockedMids + action.creatorMid
+            reFilterAllContent()
+            AppStatusPillBus.showOrToast(getApplication(), w11HomeStr(R.string.rec_block_local_only_done, "已仅本地屏蔽该 UP 主"))
         }
     }
 
@@ -1977,8 +2048,6 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         val cached = HomeStartupFeedStore.read(context, key)
         if (cached.isEmpty()) return false
 
-        PluginManager.awaitPluginReady(BuiltinPluginIds.AD_FILTER)
-        if (PluginManager.getEnabledPlugin(AdFilterPlugin::class)?.hasVideoTagRules() == true) return false
         JsonPluginManager.initialize(context)
         val feedback = withContext(Dispatchers.IO) { TodayWatchFeedbackStore.getSnapshot(context) }
         val visible = withContext(Dispatchers.Default) {
@@ -2102,7 +2171,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             refreshUserInfoInBackground()
         }
 
-        // Keep local rules off the UI dispatcher; opt-in tag rules additionally await archive metadata.
+        // Keep local rules off the UI dispatcher; tag metadata is resolved after the feed is visible.
         val preparedHomeFeed = videoResult.getOrNull()?.let { videos ->
             withContext(Dispatchers.Default) {
                 prepareHomeFeedVideos(
@@ -2175,7 +2244,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         keySelector = HomeFeedMergePolicy::keyOf,
                         requestVideos = currentCategoryState.videos,
                         filterRetainedVideos = { retained ->
-                            com.android.purebilibili.feature.plugin.filterVideoTagMatches(
+                            com.android.purebilibili.feature.plugin.filterVideoTagMatchesCachedAndPrefetch(
                                 retained,
                                 bvid = { it.bvid },
                                 asVideoItem = { it },
@@ -2562,73 +2631,48 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         ensureAccountCurrent(identity)
         if (identity.mid != mid) return
         val context = getApplication<android.app.Application>()
-        val prefs = context.getSharedPreferences("following_cache", android.content.Context.MODE_PRIVATE)
         val cacheKey = "following_mids_$mid"
-        val cacheTimeKey = "following_time_$mid"
-        
-        //  检查缓存（1小时内有效）
-        val cachedTime = prefs.getLong(cacheTimeKey, 0)
-        val cacheValidDuration = 60 * 60 * 1000L  // 1小时
-        if (System.currentTimeMillis() - cachedTime < cacheValidDuration) {
-            val cachedMids = prefs.getStringSet(cacheKey, null)
-            if (!cachedMids.isNullOrEmpty()) {
-                val mids = cachedMids.mapNotNull { it.toLongOrNull() }.toImmutableSet()
-                ensureAccountCurrent(identity)
-                _uiState.update { it.copy(followingMids = mids) }
-                com.android.purebilibili.core.util.Logger.d("HomeVM", " Loaded ${mids.size} following mids from cache")
-                return
-            }
-        }
-        
-        //  动态获取所有关注列表（无上限）
-        try {
-            val allMids = mutableSetOf<Long>()
-            
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                var page = 1
-                while (true) {  //  无限循环，直到获取完所有关注
+        // 旧版时间戳可能对应缺页数据，仅复用旧名单作失败时的显示回退。
+        val cacheTimeKey = "following_complete_time_$mid"
+        val immutableMids = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val prefs = context.getSharedPreferences("following_cache", android.content.Context.MODE_PRIVATE)
+            val cached = prefs.getStringSet(cacheKey, null)?.mapNotNull { it.toLongOrNull() }?.toSet()
+            val age = System.currentTimeMillis() - prefs.getLong(cacheTimeKey, 0L)
+            if (cached != null && age in 0L until 3_600_000L) return@withContext cached.toImmutableSet()
+
+            val result = com.android.purebilibili.data.repository.fetchFollowingMidsPaged(
+                ensureSessionValid = { ensureAccountCurrent(identity) },
+                fetchPage = { page ->
                     try {
-                        ensureAccountCurrent(identity)
-                        val result = com.android.purebilibili.core.network.NetworkModule.api.getFollowings(mid, page, 50)
-                        ensureAccountCurrent(identity)
-                        if (result.code == 0 && result.data != null) {
-                            val checkedResultData = requireNotNull(result.data)
-                            val list = checkedResultData.list ?: break
-                            if (list.isEmpty()) break
-                            
-                            list.forEach { user -> allMids.add(user.mid) }
-                            
-                            // 如果这一页不满50，说明已经获取完所有关注
-                            if (list.size < 50) {
-                                com.android.purebilibili.core.util.Logger.d("HomeVM", " Reached end at page $page, total: ${allMids.size}")
-                                break
-                            }
-                            page++
-                        } else {
-                            break
+                        val response = com.android.purebilibili.core.network.NetworkModule.api.getFollowings(mid, page, 50)
+                        response.data?.takeIf { response.code == 0 }?.let { data ->
+                            com.android.purebilibili.data.repository.FollowingPageResult(
+                                mids = data.list.orEmpty().map { it.mid },
+                                total = data.total,
+                            )
                         }
-                    } catch (e: Exception) {
-                        if (e is CancellationException) throw e
-                        com.android.purebilibili.core.util.Logger.e("HomeVM", " Error at page $page", e)
-                        break
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        Logger.e("HomeVM", "Failed to load following page $page", error)
+                        null
                     }
-                }
+                },
+            )
+            if (result.complete) {
+                val stored = result.mids.map { it.toString() }.toSet()
+                ensureAccountCurrent(identity)
+                prefs.edit()
+                    .putStringSet(cacheKey, stored)
+                    .putLong(cacheTimeKey, System.currentTimeMillis())
+                    .apply()
+                result.mids.toImmutableSet()
+            } else {
+                (cached.orEmpty() + result.mids).takeIf { it.isNotEmpty() }?.toImmutableSet()
             }
-            
-            ensureAccountCurrent(identity)
-            //  保存到本地缓存
-            prefs.edit()
-                .putStringSet(cacheKey, allMids.map { it.toString() }.toSet())
-                .putLong(cacheTimeKey, System.currentTimeMillis())
-                .apply()
-            
-            val immutableMids = allMids.toImmutableSet()
-            _uiState.update { it.copy(followingMids = immutableMids) }
-            com.android.purebilibili.core.util.Logger.d("HomeVM", " Total following mids fetched and cached: ${allMids.size}")
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            com.android.purebilibili.core.util.Logger.e("HomeVM", " Error fetching following list", e)
-        }
+        } ?: return
+        ensureAccountCurrent(identity)
+        _uiState.update { it.copy(followingMids = immutableMids) }
     }
 
     // [Feature] Preview Video URL logic

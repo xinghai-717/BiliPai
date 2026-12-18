@@ -869,7 +869,8 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
             twoFingerVerticalSpeedEnabled = preferences[KEY_TWO_FINGER_VERTICAL_SPEED_ENABLED] ?: false,
             twoFingerHorizontalSpeedEnabled = preferences[KEY_TWO_FINGER_HORIZONTAL_SPEED_ENABLED] ?: false,
             hiResLongPressCompatHintShown = preferences[KEY_HI_RES_LONG_PRESS_COMPAT_HINT_SHOWN] ?: false,
-            directPortraitStoryEntry = preferences[KEY_AUTO_PORTRAIT_FULLSCREEN] ?: false,
+            videoPageStoryEnabled = preferences[KEY_VIDEO_PAGE_STORY] ?: true,
+            directPortraitStoryEntry = isDirectPortraitEntryEnabled(preferences),
             launchToPortraitFeedOnStartup = preferences[KEY_LAUNCH_TO_PORTRAIT_FEED_ON_STARTUP] ?: false,
             longPressSpeedSlideAdjustEnabled = LongPressSpeedSlideMode.fromStorageValue(
                 raw = preferences[KEY_LONG_PRESS_SPEED_SLIDE_MODE],
@@ -1649,19 +1650,29 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
         liquidGlassEnabled: Boolean,
     ) {
         context.settingsDataStore.edit { preferences ->
-            val wasLiquidGlassEnabled = preferences[KEY_ANDROID_NATIVE_LIQUID_GLASS_ENABLED] ?: false
-            val effectiveLiquidGlassEnabled =
-                liquidGlassEnabled && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU
-            preferences[KEY_THEME_SELECTION] = uiStyle.name
-            preferences.remove(KEY_UI_PRESET)
-            preferences.remove(KEY_ANDROID_NATIVE_VARIANT)
-            preferences[KEY_ANDROID_NATIVE_LIQUID_GLASS_ENABLED] = effectiveLiquidGlassEnabled
-            if (effectiveLiquidGlassEnabled && !wasLiquidGlassEnabled) {
-                preferences[KEY_BOTTOM_BAR_BLUR_ENABLED] = false
-                preferences[KEY_HEADER_BLUR_ENABLED] = false
-                preferences[KEY_HOME_HEADER_BLUR_MODE] = HomeHeaderBlurMode.ALWAYS_OFF.value
-            }
+            updateThemePresentation(preferences, uiStyle, liquidGlassEnabled)
         }
+    }
+
+    internal fun themePresentationKeys() = listOf(KEY_THEME_SELECTION, KEY_UI_PRESET, KEY_ANDROID_NATIVE_VARIANT)
+
+    internal fun glassAndBlurKeys() = listOf(
+        KEY_ANDROID_NATIVE_LIQUID_GLASS_ENABLED, KEY_BOTTOM_BAR_BLUR_ENABLED,
+        KEY_HEADER_BLUR_ENABLED, KEY_HOME_HEADER_BLUR_MODE, KEY_PROGRESSIVE_TOP_BLUR_ENABLED,
+    )
+
+    internal fun updateThemePresentation(
+        preferences: MutablePreferences,
+        uiStyle: AppUiStyle,
+        liquidGlassEnabled: Boolean,
+    ) {
+        val wasEnabled = preferences[KEY_ANDROID_NATIVE_LIQUID_GLASS_ENABLED] ?: false
+        val enabled = liquidGlassEnabled && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU
+        preferences[KEY_THEME_SELECTION] = uiStyle.name
+        preferences.remove(KEY_UI_PRESET)
+        preferences.remove(KEY_ANDROID_NATIVE_VARIANT)
+        if (enabled && wasEnabled) return
+        updateLiquidGlassEnabled(preferences, enabled)
     }
 
     fun getThemeSwitchTransitionStyle(
@@ -2800,6 +2811,8 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     }
 
     private fun liveDanmakuBlockLevelKey(mid: Long) = intPreferencesKey("live_danmaku_block_level_$mid")
+    private fun liveDanmakuBlockRankKey(mid: Long) = booleanPreferencesKey("live_danmaku_block_rank_$mid")
+    private fun liveDanmakuBlockVerifyKey(mid: Long) = booleanPreferencesKey("live_danmaku_block_verify_$mid")
 
     internal fun getLiveDanmakuBlockLevel(context: Context, mid: Long): Flow<Int?> {
         val key = liveDanmakuBlockLevelKey(mid)
@@ -2810,6 +2823,28 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
 
     internal suspend fun setLiveDanmakuBlockLevel(context: Context, mid: Long, level: Int) {
         context.settingsDataStore.edit { it[liveDanmakuBlockLevelKey(mid)] = level.coerceIn(0, 60) }
+    }
+
+    internal fun getLiveDanmakuBlockRank(context: Context, mid: Long): Flow<Boolean?> {
+        val key = liveDanmakuBlockRankKey(mid)
+        return context.settingsDataStore.data
+            .map { it[key] }
+            .catch { if (it is IOException) emit(null) else throw it }
+    }
+
+    internal suspend fun setLiveDanmakuBlockRank(context: Context, mid: Long, enabled: Boolean) {
+        context.settingsDataStore.edit { it[liveDanmakuBlockRankKey(mid)] = enabled }
+    }
+
+    internal fun getLiveDanmakuBlockVerify(context: Context, mid: Long): Flow<Boolean?> {
+        val key = liveDanmakuBlockVerifyKey(mid)
+        return context.settingsDataStore.data
+            .map { it[key] }
+            .catch { if (it is IOException) emit(null) else throw it }
+    }
+
+    internal suspend fun setLiveDanmakuBlockVerify(context: Context, mid: Long, enabled: Boolean) {
+        context.settingsDataStore.edit { it[liveDanmakuBlockVerifyKey(mid)] = enabled }
     }
 
     fun getLiveAutoWearMedal(context: Context): Flow<Boolean> =
@@ -4352,16 +4387,19 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
 
     suspend fun setAndroidNativeLiquidGlassEnabled(context: Context, value: Boolean) {
         context.settingsDataStore.edit { preferences ->
-            preferences[KEY_ANDROID_NATIVE_LIQUID_GLASS_ENABLED] = value
-            if (value) {
-                preferences[KEY_BOTTOM_BAR_BLUR_ENABLED] = false
-                preferences[KEY_HEADER_BLUR_ENABLED] = false
-                preferences[KEY_HOME_HEADER_BLUR_MODE] = HomeHeaderBlurMode.ALWAYS_OFF.value
-            }
+            updateLiquidGlassEnabled(preferences, value)
         }
     }
 
-    
+    internal fun updateLiquidGlassEnabled(preferences: MutablePreferences, value: Boolean) {
+        preferences[KEY_ANDROID_NATIVE_LIQUID_GLASS_ENABLED] = value
+        if (value) {
+            preferences[KEY_BOTTOM_BAR_BLUR_ENABLED] = false
+            preferences[KEY_HEADER_BLUR_ENABLED] = false
+            preferences[KEY_HOME_HEADER_BLUR_MODE] = HomeHeaderBlurMode.ALWAYS_OFF.value
+        }
+    }
+
     fun getLiquidGlassStyle(context: Context): Flow<LiquidGlassStyle> = context.settingsDataStore.data
         .map { preferences ->
             LiquidGlassStyle.fromValue(
@@ -5023,6 +5061,7 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     // ========== 📱 竖屏全屏设置 ==========
     
     internal val KEY_PORTRAIT_FULLSCREEN_ENABLED = booleanPreferencesKey("portrait_fullscreen_enabled")
+    internal val KEY_VIDEO_PAGE_STORY = booleanPreferencesKey("video_page_story_enabled")
     internal val KEY_AUTO_PORTRAIT_FULLSCREEN = booleanPreferencesKey("auto_portrait_fullscreen")
     private val KEY_LAUNCH_TO_PORTRAIT_FEED_ON_STARTUP = booleanPreferencesKey("launch_to_portrait_feed_on_startup")
     private val KEY_PORTRAIT_ONLY_VERTICAL_RECOMMENDATIONS =
@@ -5116,8 +5155,18 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
     }
     
     // --- 竖屏视频自动进入全屏 (默认关闭) ---
+    fun getVideoPageStoryEnabled(context: Context): Flow<Boolean> = context.settingsDataStore.data
+        .map { it[KEY_VIDEO_PAGE_STORY] ?: true }.distinctUntilChanged()
+
+    suspend fun setVideoPageStoryEnabled(context: Context, enabled: Boolean) {
+        context.settingsDataStore.edit { it[KEY_VIDEO_PAGE_STORY] = enabled }
+    }
+
+    private fun isDirectPortraitEntryEnabled(preferences: Preferences): Boolean =
+        preferences[KEY_VIDEO_PAGE_STORY] != false && preferences[KEY_AUTO_PORTRAIT_FULLSCREEN] == true
+
     fun getAutoPortraitFullscreen(context: Context): Flow<Boolean> = context.settingsDataStore.data
-        .map { preferences -> preferences[KEY_AUTO_PORTRAIT_FULLSCREEN] ?: false }.distinctUntilChanged()
+        .map(::isDirectPortraitEntryEnabled).distinctUntilChanged()
 
     suspend fun setAutoPortraitFullscreen(context: Context, value: Boolean) {
         context.settingsDataStore.edit { preferences -> preferences[KEY_AUTO_PORTRAIT_FULLSCREEN] = value }
@@ -5665,43 +5714,42 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
 
     /** 单次映射横屏/全屏播放控制层全部 UI 开关，避免 VideoPlayerOverlay 挂载十余个独立 DataStore 订阅。 */
     fun getPlayerOverlaySettings(context: Context): Flow<PlayerOverlaySettings> =
-        context.settingsDataStore.data
-            .map { preferences ->
-                PlayerOverlaySettings(
-                    showFullscreenLockButton = preferences[KEY_SHOW_FULLSCREEN_LOCK_BUTTON] ?: true,
-                    showFullscreenScreenshotButton = preferences[KEY_SHOW_FULLSCREEN_SCREENSHOT_BUTTON] ?: true,
-                    showFullscreenBatteryLevel = preferences[KEY_SHOW_FULLSCREEN_BATTERY_LEVEL] ?: true,
-                    showFullscreenTime = preferences[KEY_SHOW_FULLSCREEN_TIME] ?: true,
-                    showFullscreenActionItems = preferences[KEY_SHOW_FULLSCREEN_ACTION_ITEMS] ?: true,
-                    showOnlineCount = preferences[KEY_SHOW_ONLINE_COUNT] ?: false,
-                    chapterDisplayMode = ChapterDisplayMode.fromValue(
-                        preferences[KEY_CHAPTER_DISPLAY_MODE] ?: ChapterDisplayMode.WITH_CONTROLS.value
-                    ),
-                    chapterBarPosition = ChapterBarPosition.fromValue(
-                        preferences[KEY_CHAPTER_BAR_POSITION] ?: ChapterBarPosition.BOTTOM.value
-                    ),
-                    bottomProgressBehavior = BottomProgressBehavior.fromValue(
-                        preferences[KEY_BOTTOM_PROGRESS_BEHAVIOR] ?: BottomProgressBehavior.ALWAYS_HIDE.value
-                    ),
-                    playerControlVisibility = PlayerControlVisibilitySettings(
-                        showCastButton = preferences[KEY_SHOW_PLAYER_CAST_BUTTON] ?: true,
-                        showFollowButton = preferences[KEY_SHOW_VIDEO_FOLLOW_BUTTON] ?: true,
-                        compactPlayerChrome = preferences[KEY_COMPACT_PLAYER_CHROME] ?: false,
-                    ),
-                    progressPlacement = PlayerProgressPlacement.fromValue(
-                        preferences[KEY_PLAYER_PROGRESS_PLACEMENT] ?: PlayerProgressPlacement.ABOVE_CONTROLS.value
-                    ),
-                    playbackCompletionBehavior = PlaybackCompletionBehavior.fromValue(
-                        preferences[KEY_PLAYBACK_COMPLETION_BEHAVIOR]
-                            ?: PlaybackCompletionBehavior.CONTINUE_CURRENT_LOGIC.value
-                    ),
-                    immersiveVideoPageStatusBar = preferences[KEY_HIDE_VIDEO_PAGE_STATUS_BAR] ?: false,
-                    progressFineScrubbingEnabled = preferences[KEY_PROGRESS_FINE_SCRUBBING_ENABLED] ?: true,
-                    progressSnapAndOriginCancelEnabled = preferences[KEY_PROGRESS_SNAP_AND_ORIGIN_CANCEL_ENABLED] ?: true,
-                    progressRelativeDragEnabled = preferences[KEY_PROGRESS_RELATIVE_DRAG_ENABLED] ?: false,
-                )
-            }
-            .distinctUntilChanged()
+        context.settingsDataStore.data.map(::mapPlayerOverlaySettings).distinctUntilChanged()
+
+    internal fun mapPlayerOverlaySettings(preferences: Preferences): PlayerOverlaySettings =
+        PlayerOverlaySettings(
+            showFullscreenLockButton = preferences[KEY_SHOW_FULLSCREEN_LOCK_BUTTON] ?: true,
+            showFullscreenScreenshotButton = preferences[KEY_SHOW_FULLSCREEN_SCREENSHOT_BUTTON] ?: true,
+            showFullscreenBatteryLevel = preferences[KEY_SHOW_FULLSCREEN_BATTERY_LEVEL] ?: true,
+            showFullscreenTime = preferences[KEY_SHOW_FULLSCREEN_TIME] ?: true,
+            showFullscreenActionItems = preferences[KEY_SHOW_FULLSCREEN_ACTION_ITEMS] ?: true,
+            showOnlineCount = preferences[KEY_SHOW_ONLINE_COUNT] ?: false,
+            chapterDisplayMode = ChapterDisplayMode.fromValue(
+                preferences[KEY_CHAPTER_DISPLAY_MODE] ?: ChapterDisplayMode.WITH_CONTROLS.value
+            ),
+            chapterBarPosition = ChapterBarPosition.fromValue(
+                preferences[KEY_CHAPTER_BAR_POSITION] ?: ChapterBarPosition.BOTTOM.value
+            ),
+            bottomProgressBehavior = BottomProgressBehavior.fromValue(
+                preferences[KEY_BOTTOM_PROGRESS_BEHAVIOR] ?: BottomProgressBehavior.ALWAYS_HIDE.value
+            ),
+            playerControlVisibility = PlayerControlVisibilitySettings(
+                showCastButton = preferences[KEY_SHOW_PLAYER_CAST_BUTTON] ?: true,
+                showFollowButton = preferences[KEY_SHOW_VIDEO_FOLLOW_BUTTON] ?: true,
+                compactPlayerChrome = preferences[KEY_COMPACT_PLAYER_CHROME] ?: false,
+            ),
+            progressPlacement = PlayerProgressPlacement.fromValue(
+                preferences[KEY_PLAYER_PROGRESS_PLACEMENT] ?: PlayerProgressPlacement.ABOVE_CONTROLS.value
+            ),
+            playbackCompletionBehavior = PlaybackCompletionBehavior.fromValue(
+                preferences[KEY_PLAYBACK_COMPLETION_BEHAVIOR]
+                    ?: PlaybackCompletionBehavior.CONTINUE_CURRENT_LOGIC.value
+            ),
+            immersiveVideoPageStatusBar = preferences[KEY_HIDE_VIDEO_PAGE_STATUS_BAR] ?: false,
+            progressFineScrubbingEnabled = preferences[KEY_PROGRESS_FINE_SCRUBBING_ENABLED] ?: true,
+            progressSnapAndOriginCancelEnabled = preferences[KEY_PROGRESS_SNAP_AND_ORIGIN_CANCEL_ENABLED] ?: true,
+            progressRelativeDragEnabled = preferences[KEY_PROGRESS_RELATIVE_DRAG_ENABLED] ?: false,
+        )
 
     data class PortraitPlayerSettings(
         val longPressSpeed: Float = DEFAULT_LONG_PRESS_SPEED,
@@ -7951,6 +7999,49 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
             preferences[KEY_SHOW_CARD_ONLINE_COUNT] = enabled
         }
     }
+
+    internal data class VideoDetailHeaderSettings(
+        val showCommentCount: Boolean,
+        val showOnlineCount: Boolean,
+        val showAiSummary: Boolean,
+        val showNote: Boolean,
+        val showFollowButton: Boolean = true,
+        val showDeclaration: Boolean = true,
+        val showBgm: Boolean = true,
+        val defaultExpanded: Boolean = false,
+        val tagSize: AppTagChipSize = AppTagChipSize.STANDARD,
+        val hideChromeOnScroll: Boolean = true,
+        val phoneTheaterMode: Boolean = false,
+        val tabletTheaterMode: Boolean = false,
+        val secondaryDefaultTab: TabletSecondaryDefaultTab = TabletSecondaryDefaultTab.RELATED,
+        val secondaryDanmakuActions: Boolean = true,
+        val showRelatedVideos: Boolean = true,
+        val noteDefaultCollapsed: Boolean = true,
+        val danmakuEnabled: Boolean = true,
+    )
+
+    internal fun mapVideoDetailHeaderSettings(preferences: Preferences) = VideoDetailHeaderSettings(
+        showCommentCount = preferences[KEY_SHOW_VIDEO_DETAIL_COMMENT_COUNT] ?: true,
+        showOnlineCount = preferences[KEY_SHOW_ONLINE_COUNT] ?: false,
+        showAiSummary = preferences[KEY_VIDEO_AI_SUMMARY_ENTRY_ENABLED] ?: true,
+        showNote = preferences[KEY_VIDEO_NOTE_ENABLED] ?: true,
+        showFollowButton = preferences[KEY_SHOW_VIDEO_FOLLOW_BUTTON] ?: true,
+        showDeclaration = preferences[KEY_VIDEO_ARGUE_MSG_SHOWN] ?: true,
+        showBgm = preferences[KEY_VIDEO_DETAIL_BGM_VISIBLE] ?: true,
+        defaultExpanded = preferences[KEY_VIDEO_INFO_DEFAULT_EXPANDED] ?: false,
+        tagSize = AppTagChipSize.fromValue(preferences[KEY_VIDEO_TAG_SIZE_PRESET] ?: AppTagChipSize.STANDARD.value),
+        hideChromeOnScroll = preferences[KEY_VIDEO_DETAIL_CHROME_SCROLL_HIDE_ENABLED] ?: true,
+        phoneTheaterMode = preferences[KEY_PHONE_THEATER_MODE_ENABLED] ?: false,
+        tabletTheaterMode = preferences[KEY_TABLET_THEATER_MODE_ENABLED] ?: false,
+        secondaryDefaultTab = TabletSecondaryDefaultTab.fromValue(
+            preferences[KEY_TABLET_SECONDARY_DEFAULT_TAB] ?: TabletSecondaryDefaultTab.RELATED.value,
+        ),
+        secondaryDanmakuActions = preferences[KEY_TABLET_SECONDARY_DANMAKU_ACTIONS_ENABLED] ?: true,
+        showRelatedVideos = preferences[KEY_SHOW_DETAIL_RELATED_VIDEOS] ?: true,
+        noteDefaultCollapsed = preferences[KEY_VIDEO_NOTE_DEFAULT_COLLAPSED] ?: true,
+        danmakuEnabled = com.android.purebilibili.core.store.danmaku.DanmakuSettingsStore
+            .readDanmakuEnabled(preferences, DanmakuSettingsScope.PORTRAIT),
+    )
 
     fun getShowOnlineCount(context: Context): Flow<Boolean> = context.settingsDataStore.data
         .map { preferences -> preferences[KEY_SHOW_ONLINE_COUNT] ?: false }.distinctUntilChanged()

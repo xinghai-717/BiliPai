@@ -26,7 +26,7 @@ import com.android.purebilibili.R
 import androidx.compose.ui.res.stringResource
 
 internal val BangumiCompactPosterWidth = 68.dp
-internal val BangumiPortraitPosterWidth = 112.dp
+internal val BangumiPortraitPosterWidth = 115.dp
 internal const val BANGUMI_PLAYER_POSTER_RATIO = 0.75f
 
 /** 竖屏番剧简介；材质由应用组件决定，课程与大屏继续使用各自布局。 */
@@ -44,7 +44,7 @@ internal fun BangumiPortraitIntroduction(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         BangumiSeasonPoster(detail = detail, onPreviewCover = onPreviewCover, modifier = Modifier.width(BangumiPortraitPosterWidth))
-        Column(Modifier.weight(1f).clickable(onClick = onShowDetails), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Column(Modifier.weight(1f).clickable(onClick = onShowDetails), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             heading()
             detail.stat?.let { stat ->
                 AppText(
@@ -54,7 +54,12 @@ internal fun BangumiPortraitIntroduction(
                 )
             }
             detail.newEp?.desc?.takeIf { it.isNotBlank() }?.let {
-                AppText(it, style = MaterialTheme.typography.bodySmall, color = AppContentColors.secondaryText())
+                AppText(
+                    it,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = AppContentColors.secondaryText(),
+                )
             }
             AppText(
                 listOf(
@@ -69,7 +74,7 @@ internal fun BangumiPortraitIntroduction(
                     stringResource(R.string.w12_pgm_intro_prefix_fmt, detail.evaluate),
                     style = MaterialTheme.typography.bodySmall,
                     color = AppContentColors.secondaryText(),
-                    maxLines = 4,
+                    maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -201,7 +206,6 @@ internal fun BangumiSupplementarySections(
                         modifier = Modifier.padding(top = 5.dp),
                         style = MaterialTheme.typography.bodySmall,
                         color = if (isPlaying) AppContentColors.accent() else AppContentColors.primaryText(),
-                        maxLines = 2, overflow = TextOverflow.Ellipsis,
                     )
                 }
             }

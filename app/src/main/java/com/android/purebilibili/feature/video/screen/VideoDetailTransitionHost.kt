@@ -39,9 +39,11 @@ import com.android.purebilibili.core.ui.transition.LocalVideoCardMorphProgressRe
 import com.android.purebilibili.core.ui.transition.LocalMiuixVideoCardTransitionState
 import com.android.purebilibili.core.ui.transition.LocalVideoCardTransitionBackgroundState
 import com.android.purebilibili.core.ui.transition.LocalVideoCardTransitionClock
+import com.android.purebilibili.core.ui.transition.VideoCardTransitionBackgroundPhase
 import com.android.purebilibili.core.ui.transition.VideoSharedTransitionMotionSpec
 import com.android.purebilibili.core.ui.transition.shouldEnableVideoCoverSharedTransition
 import com.android.purebilibili.core.ui.transition.shouldUseVideoCardShellContainerTransform
+import com.android.purebilibili.navigation3.LocalVideoDetailPredictiveBackFrozen
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 internal data class VideoDetailTransitionState(
@@ -85,9 +87,10 @@ internal fun rememberVideoDetailTransitionState(
     val scopedVideoCardPhase = videoCardClock?.phase?.takeIf {
         !miuixCardTransition.enabled || entryOwnsMiuixCardTransition
     }
+    val animatedVisibilityTargetIsPostExit =
+        animatedVisibilityScope?.transition?.targetState == EnterExitState.PostExit
     val isExitTransitionInProgress = shouldTreatVideoDetailExitTransitionInProgress(
-        animatedVisibilityTargetIsPostExit =
-            animatedVisibilityScope?.transition?.targetState == EnterExitState.PostExit,
+        animatedVisibilityTargetIsPostExit = animatedVisibilityTargetIsPostExit,
         videoCardBackgroundPhase = scopedVideoCardPhase,
     ) || (entryMiuixTransitionEnabled && (
         miuixCardTransition.isGestureInProgressProvider() ||
@@ -172,7 +175,9 @@ internal fun rememberVideoDetailTransitionState(
     )
     val routeSheetFrameProvider = rememberVideoDetailRouteSheetFrameProvider(
         motion = routeSheetMotion,
-        isExitTransitionInProgress = isExitTransitionInProgress,
+        isExitTransitionInProgress =
+            animatedVisibilityTargetIsPostExit ||
+                scopedVideoCardPhase == VideoCardTransitionBackgroundPhase.RETURNING,
         sharedBoundsActive = sharedBoundsActive,
     )
     return VideoDetailTransitionState(
@@ -344,6 +349,7 @@ internal fun VideoDetailRouteSheetHost(
     overlayContent: @Composable BoxScope.() -> Unit
 ) {
     val density = LocalDensity.current
+    val predictiveBackFrozen = LocalVideoDetailPredictiveBackFrozen.current
 
     Box(
         modifier = modifier
@@ -357,8 +363,8 @@ internal fun VideoDetailRouteSheetHost(
             }
             .graphicsLayer {
                 val frame = frameProvider()
-                scaleX = if (isFullscreenMode) 1f else frame.scale
-                scaleY = if (isFullscreenMode) 1f else frame.scale
+                scaleX = if (isFullscreenMode || predictiveBackFrozen) 1f else frame.scale
+                scaleY = if (isFullscreenMode || predictiveBackFrozen) 1f else frame.scale
                 translationY = if (isFullscreenMode) 0f else with(density) {
                     frame.translationYDp.dp.toPx()
                 }

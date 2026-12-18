@@ -144,6 +144,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.android.purebilibili.core.store.BottomProgressBehavior
 import com.android.purebilibili.core.store.PlaybackCompletionBehavior
 import com.android.purebilibili.core.store.SettingsManager
+import com.android.purebilibili.core.store.VideoDetailSettingsCache
 import com.android.purebilibili.feature.video.screen.resolveVideoDetailSystemBarsVisibilityPolicy
 import com.android.purebilibili.core.store.player.PlayerSettingsStore
 import com.android.purebilibili.core.ui.adaptive.MotionTier
@@ -532,6 +533,7 @@ private fun VideoPlayerOverlayContent(
     val cid = state.cid
     val videoOwnerName = state.videoOwnerName
     val videoOwnerFace = state.videoOwnerFace
+    val videoOwnerMid = state.videoOwnerMid
     val videoDuration = state.videoDuration
     val videoTitle = state.videoTitle
     val currentAid = state.currentAid
@@ -891,20 +893,24 @@ private fun VideoPlayerOverlayContent(
     val viewportHeightDp = playerBoundsInWindow?.let { bounds ->
         with(density) { bounds.height.toDp().value.toInt() }
     } ?: configuration.screenHeightDp
-    // 竖屏页面的内嵌视频与竖屏全屏共用精简策略；宽屏视频视口不能代表页面方向。
-    val hideCenterPlayback = rememberHideCenterPlayback()
+    // 单视频全屏沿用普通播放控件，竖屏刷视频单独显示互动侧栏。
+    val chromeSettings = remember(context) {
+        VideoDetailSettingsCache.get(context).player
+    }.collectAsStateWithLifecycle().value
+    val hideCenterPlayback = chromeSettings?.hideCenterPlayback ?: true
     val overlayChromeMode = resolveVideoPlayerOverlayChromeMode(
         isFullscreen = isFullscreen,
         viewportIsLandscape = viewportIsLandscape,
         configurationIsPortrait = configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT,
         isInMultiWindowOrFloatingMode = isInMultiWindowOrFloatingMode,
         viewportHeightDp = viewportHeightDp,
+        singleVideoFullscreen = state.singleVideoFullscreen,
     )
     val simplifiedPortraitChrome = overlayChromeMode.simplifiedPortraitChrome
     val portraitFullscreenChrome = overlayChromeMode.portraitFullscreenChrome
-    val customizeFullscreenMoreMenu = isFullscreen && viewportIsLandscape
+    val customizeFullscreenMoreMenu = isFullscreen && !simplifiedPortraitChrome
     val fullscreenMenuConfiguration = if (customizeFullscreenMoreMenu) {
-        rememberPlayerMenuConfiguration(PlayerMenuStore.FULLSCREEN)
+        chromeSettings?.fullscreenMenu
     } else null
     val bottomControlPlacements = fullscreenMenuConfiguration?.bottomControlPlacements.orEmpty()
     val qualityOnlyInMore = bottomControlPlacements[FullscreenMoreMenuEntry.QUALITY.id] == PlayerBottomControlPlacement.MORE_MENU
@@ -968,17 +974,10 @@ private fun VideoPlayerOverlayContent(
     var playbackIssueSignal by insightDiagnosticState.playbackIssueSignalState
     var dismissedPlaybackIssueTypes by insightDiagnosticState.dismissedPlaybackIssueTypesState
     val exportDiagnosticReport = insightDiagnosticState.exportDiagnosticReport
-    val overlaySettings by remember(context) {
-        SettingsManager.getPlayerOverlaySettings(context)
-    }.collectAsStateWithLifecycle(
-        initialValue = remember(context) {
-            SettingsManager.PlayerOverlaySettings(
-                immersiveVideoPageStatusBar = SettingsManager.getHideVideoPageStatusBarSync(context),
-            )
-        },
-    )
-    val showFullscreenLockButton = overlaySettings.showFullscreenLockButton
-    val showFullscreenScreenshotButton = overlaySettings.showFullscreenScreenshotButton
+    val overlaySettings = chromeSettings?.overlay ?: remember { SettingsManager.PlayerOverlaySettings() }
+    val chromeReady = chromeSettings != null
+    val showFullscreenLockButton = chromeReady && overlaySettings.showFullscreenLockButton
+    val showFullscreenScreenshotButton = chromeReady && overlaySettings.showFullscreenScreenshotButton
     val showFullscreenBatteryLevel = overlaySettings.showFullscreenBatteryLevel
     val showFullscreenTime = overlaySettings.showFullscreenTime
     val showFullscreenActionItems = overlaySettings.showFullscreenActionItems
@@ -1231,6 +1230,7 @@ private fun VideoPlayerOverlayContent(
             themePrimary = themePrimary
         )
     }
+    val playbackNetworkSpeedBytesPerSecond = rememberPlaybackNetworkSpeed(player)
 
     val playerMenuVisible = showPortraitMore || showPortraitMoreEditor || showPortraitAiSummarySheet || portraitControlMenuRequest != null || pendingVideoShare != null || bottomControlFloatingPanelVisible || showQualityMenu ||
         showSpeedMenu || showRatioMenu || showEpisodeMenu || showEpisodeSourceMenu ||
@@ -1345,10 +1345,7 @@ private fun VideoPlayerOverlayContent(
             playPlayerFromUserAction(player)
             isPlaying = true
         } else {
-            applyPlaybackButtonUserAction(
-                player = player,
-                isShowingPauseIcon = isPlaying
-            )
+            applyPlaybackButtonUserAction(player = player)
             isPlaying = resolveOverlayPlaybackButtonPlayingState(
                 isPlaying = player.isPlaying,
                 playWhenReady = player.playWhenReady,
@@ -1426,7 +1423,8 @@ private fun VideoPlayerOverlayContent(
                     showPlayPauseButton = detailControls != null || hideCenterPlayback || portraitFullscreenChrome,
                     isPlaying = effectiveIsPlaying,
                     onPlayPauseClick = { togglePlayPause() },
-                    simplifiedPortrait = simplifiedPortraitChrome,
+                    // 竖向窄栏保留播放、进度和退出键，其余工具由全屏菜单承接。
+                    simplifiedPortrait = simplifiedPortraitChrome || (isFullscreen && !viewportIsLandscape),
                     portraitFullscreenChrome = portraitFullscreenChrome,
                     danmakuEnabled = danmakuEnabled,
                     onDanmakuToggle = onDanmakuToggle,
@@ -1541,8 +1539,8 @@ private fun VideoPlayerOverlayContent(
         val tabletopLowerTop = com.android.purebilibili.core.util.LocalTabletopLowerControlTopDp.current
             ?: tabletopUpperHeight
         val tabletopDeckActive = isFullscreen && !simplifiedPortraitChrome && tabletopUpperHeight != null
-        val showUpperPlayerChrome = isVisible && !isScreenLocked && !danmakuComposerVisible
-        val showLowerPlayerChrome = (isVisible || tabletopDeckActive) && !isScreenLocked && !danmakuComposerVisible
+        val showUpperPlayerChrome = chromeReady && isVisible && !isScreenLocked && !danmakuComposerVisible
+        val showLowerPlayerChrome = chromeReady && (isVisible || tabletopDeckActive) && !isScreenLocked && !danmakuComposerVisible
         // --- 1. 顶部渐变遮罩 ---
         AnimatedVisibility(
             visible = isVisible,
@@ -1828,6 +1826,7 @@ private fun VideoPlayerOverlayContent(
                                 title = chromeTitle,
                                 authorName = videoOwnerName,
                                 authorFace = state.videoOwnerFace,
+                                authorMid = videoOwnerMid,
                                 isFollowing = state.isFollowed,
                                 followStatusKnown = state.followStatusKnown,
                                 onFollowClick = actions.onToggleFollow,
@@ -1844,6 +1843,7 @@ private fun VideoPlayerOverlayContent(
                                     showEpisodeMenu = true
                                 },
                                 onAuthorClick = actions.onOpenAuthorPreview,
+                                onOpenLiveRoom = actions.onOpenLiveRoom,
                                 onOpenDetails = actions.onOpenVideoDetails,
                                 modifier = Modifier
                                     .windowInsetsPadding(playerControlHorizontalInsets(true, true))
@@ -1951,6 +1951,7 @@ private fun VideoPlayerOverlayContent(
             tabletopDeckActive = tabletopDeckActive,
             statusBarBackdropHeight = statusBarBackdropHeight,
             centerLoadingVisualState = centerLoadingVisualState,
+            networkSpeedBytesPerSecond = playbackNetworkSpeedBytesPerSecond,
             progressProvider = progressProvider,
         )
 
@@ -2354,6 +2355,7 @@ private fun BoxScope.OverlaySideAndCenterIndicatorsHost(
     tabletopDeckActive: Boolean = false,
     statusBarBackdropHeight: Dp,
     centerLoadingVisualState: CenterLoadingVisualState,
+    networkSpeedBytesPerSecond: Long?,
     progressProvider: () -> PlayerProgress,
 ) {
     Box(modifier = sideButtonsHostModifier) {
@@ -2535,6 +2537,7 @@ private fun BoxScope.OverlaySideAndCenterIndicatorsHost(
                 CenterBufferingSlotState.Rebuffering -> {
                     BiliTvBufferingIndicator(
                         tint = centerLoadingVisualState.indicatorColor,
+                        networkSpeedBytesPerSecond = networkSpeedBytesPerSecond,
                         bufferedProvider = { progressProvider().buffered },
                     )
                 }
@@ -2562,6 +2565,14 @@ private fun BoxScope.OverlaySideAndCenterIndicatorsHost(
                                     color = centerLoadingVisualState.secondaryTextColor,
                                     fontSize = (overlayVisualPolicy.qualitySwitchMessageFontSp - 1).sp,
                                     fontWeight = FontWeight.Medium,
+                                )
+                            }
+                            formatPlaybackNetworkSpeed(networkSpeedBytesPerSecond)?.let { speedLabel ->
+                                Spacer(modifier = Modifier.height(6.dp))
+                                AppText(
+                                    text = speedLabel,
+                                    color = centerLoadingVisualState.indicatorColor,
+                                    style = MaterialTheme.typography.labelSmall,
                                 )
                             }
                         }
@@ -3016,6 +3027,11 @@ private fun OverlayVideoSettingsPanelHost(
                 com.android.purebilibili.core.ui.adaptive.canLaunchAdjacentMultiInstance(
                     isLargeScreen = com.android.purebilibili.core.util.LocalWindowSizeClass.current.isTablet,
                     isInMultiWindowMode = com.android.purebilibili.core.ui.adaptive.isActivityMultiWindowCompat(context),
+                ) &&
+                !com.android.purebilibili.core.ui.adaptive.shouldSkipAdjacentSelfRelaunch(
+                    isCallerAdjacentWindow = (context.findActivity() as? com.android.purebilibili.feature.video.VideoActivity)?.isAdjacentWindow == true,
+                    callerBvid = (context.findActivity() as? com.android.purebilibili.feature.video.VideoActivity)?.currentOwnedVideoBvid,
+                    targetBvid = state.bvid,
                 )
             ) {
                 {
@@ -3023,6 +3039,9 @@ private fun OverlayVideoSettingsPanelHost(
                         context = context,
                         bvid = state.bvid,
                         cid = state.cid,
+                        title = state.title,
+                        coverUrl = state.coverUrl,
+                        resumePositionMs = effectiveProgressState.value.current.coerceAtLeast(0L),
                     )
                 }
             } else null,
@@ -3290,9 +3309,11 @@ private fun BoxScope.OverlayEndDrawerAndAiSummaryHost(
             initialSelectedTab = state.endDrawerInitialTab,
             ownerName = state.videoOwnerName,
             ownerFace = state.videoOwnerFace,
+            ownerMid = state.videoOwnerMid,
             isFollowed = state.isFollowed,
             followStatusKnown = state.followStatusKnown,
             onToggleFollow = actions.onToggleFollow,
+            onOpenLiveRoom = actions.onOpenLiveRoom,
             onVideoClick = { vid, options ->
                 actions.onDismissEndDrawer()
                 actions.onDrawerVideoClick(vid, options)
@@ -3592,11 +3613,13 @@ fun LandscapeEndDrawer(
     // UP Info
     ownerName: String,
     ownerFace: String,
+    ownerMid: Long = 0L,
     // Interaction States
     isFollowed: Boolean,
     followStatusKnown: Boolean,
     // Callbacks
     onToggleFollow: () -> Unit,
+    onOpenLiveRoom: ((String) -> Unit)? = null,
     onVideoClick: (String, android.os.Bundle?) -> Unit,
     hazeState: HazeState? = null,
     modifier: Modifier = Modifier,
@@ -3724,6 +3747,14 @@ fun LandscapeEndDrawer(
                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
+
+                            if (ownerMid > 0L) {
+                                com.android.purebilibili.feature.video.ui.section.VideoOwnerLiveBadge(
+                                    ownerMid = ownerMid,
+                                    modifier = Modifier.padding(start = 4.dp),
+                                    onOpenLiveRoom = onOpenLiveRoom,
+                                )
+                            }
 
                             Spacer(modifier = Modifier.width(layoutPolicy.headerSpacingDp.dp))
 

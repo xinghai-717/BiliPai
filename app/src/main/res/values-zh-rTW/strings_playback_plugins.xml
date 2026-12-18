@@ -49,7 +49,7 @@
     <string name="pb_title_mobile_quality">行動網路預設畫質</string>
     <string name="pb_title_default_audio_quality">預設音質</string>
     <string name="pb_title_data_saver_mode">省流量模式</string>
-    <string name="pb_title_low_quality_home_cover_in_data_saver">省流量時降低首頁封面清晰度</string>
+    <string name="pb_title_low_quality_home_cover_in_data_saver">省流量時降低封面清晰度</string>
     <string name="pb_title_subtitle_auto_preference">自動啟用字幕</string>
     <string name="pb_title_click_to_play_enabled">進入影片自動播放</string>
     <string name="pb_title_resume_playback_prompt_enabled">繼續播放提示</string>
@@ -272,7 +272,7 @@
     <string name="pb_data_saver_off">關閉</string>
     <string name="pb_data_saver_mobile_only">僅行動數據</string>
     <string name="pb_data_saver_always">始終開啟</string>
-    <string name="pb_low_cover_on">省流量時進一步降低首頁封面解析度</string>
+    <string name="pb_low_cover_on">省流量時進一步降低全域封面解析度</string>
     <string name="pb_low_cover_off">保留高畫質尺寸，圖片壓縮品質仍遵循省流量模式</string>
     <string name="pb_section_subtitles_autoplay">字幕與連播</string>
     <string name="pb_section_interaction_comments">互動與評論</string>
@@ -376,6 +376,9 @@
     <string name="pb_portrait_swipe_fs_on">開啟後在直向螢幕下向上滑動可快速進入全螢幕</string>
     <string name="pb_portrait_swipe_fs_off">關閉後直向螢幕上滑不再觸發進入全螢幕</string>
     <string name="pb_story_direct_on">點開直向影片即全螢幕播放，可上下滑動切換</string>
+    <string name="pb_video_page_story">影片頁刷影片入口</string>
+    <string name="pb_video_page_story_desc">關閉後隱藏「直向」按鈕，上滑全螢幕只看目前影片。啟動刷影片不受影響。</string>
+    <string name="pb_story_direct_disabled">影片頁刷影片入口已關閉，重新開啟後恢復原設定</string>
     <string name="pb_story_direct_off">先進入影片頁，再點「直向」進入刷影片</string>
     <string name="pb_story_vertical_only_on">僅推薦直向畫面的影片</string>
     <string name="pb_story_vertical_only_off">同時推薦橫向與直向影片</string>

@@ -53,6 +53,9 @@ import com.android.purebilibili.core.ui.AppAlertDialog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -116,6 +119,16 @@ internal fun removeAdFilterCustomListItem(
     return items.filterNot { it == item }
 }
 
+/**
+ * 从标签加载失败信息里还原接口 code（形如 `tags code=-412 请求被拦截`），
+ * 供 VideoTagFilter 判断是否属于限流，读不到就按 0 处理（悲观看作普通失败）。
+ */
+internal fun resolveVideoTagFailureCode(message: String?): Int {
+    if (message.isNullOrBlank()) return 0
+    val match = Regex("code=(-?\\d+)").find(message) ?: return 0
+    return match.groupValues[1].toIntOrNull() ?: 0
+}
+
 internal suspend fun <T> filterVideoTagMatches(
     items: List<T>,
     bvid: (T) -> String,
@@ -161,6 +174,28 @@ internal fun resolveUpTagKeepDecision(
     }
 }
 
+internal suspend fun <T> filterVideoTagMatchesFromCache(
+    items: List<T>,
+    bvid: (T) -> String,
+    asVideoItem: (T) -> VideoItem,
+): List<T> {
+    if (items.isEmpty()) return items
+    PluginManager.awaitPluginReady(BuiltinPluginIds.AD_FILTER)
+    return PluginManager.getEnabledPlugin(AdFilterPlugin::class)
+        ?.filterVideoTagsFromCache(items, bvid, asVideoItem) ?: items
+}
+
+internal suspend fun <T> filterVideoTagMatchesCachedAndPrefetch(
+    items: List<T>,
+    bvid: (T) -> String,
+    asVideoItem: (T) -> VideoItem,
+): List<T> {
+    if (items.isEmpty()) return items
+    PluginManager.awaitPluginReady(BuiltinPluginIds.AD_FILTER)
+    return PluginManager.getEnabledPlugin(AdFilterPlugin::class)
+        ?.filterVideoTagsCachedAndPrefetch(items, bvid, asVideoItem) ?: items
+}
+
 /**
  * 🚫 去广告增强插件 v2.0
  *
@@ -196,10 +231,24 @@ class AdFilterPlugin : BuiltinPlugin, FeedPlugin<VideoItem> {
     @Volatile
     private var config: AdFilterConfig = AdFilterConfig()
     private val filteredCount = java.util.concurrent.atomic.AtomicInteger(0)
+    private val _tagLookupUpdates = MutableSharedFlow<Unit>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    internal val tagLookupUpdates: Flow<Unit> = _tagLookupUpdates
     private val videoTagFilter = VideoTagFilter(
-        // 与「获取视频标签」共用同一条取标签链路：详情接口优先，标签接口兜底
-        loadTags = { bvid -> VideoTagBlockService.loadTags(bvid).getOrThrow() },
+        // 与「获取视频标签」共用同一条取标签链路：av 号先换 BV 号，详情接口优先、标签接口兜底。
+        // 上游靠 VideoTagLookupException 的 code 判断是否被风控，这里从失败信息里还原 code。
+        loadTags = { bvid ->
+            VideoTagBlockService.loadTags(bvid).getOrElse { error ->
+                throw VideoTagLookupException(
+                    code = resolveVideoTagFailureCode(error.message),
+                    message = error.message.orEmpty(),
+                )
+            }
+        },
         onFailure = { bvid, error -> Logger.w(TAG, "视频 $bvid 标签加载失败，保留条目: ${error.message}") },
+        onCacheUpdated = { _ -> _tagLookupUpdates.tryEmit(Unit) },
     )
 
     internal fun hasVideoTagRules(): Boolean =
@@ -261,6 +310,37 @@ class AdFilterPlugin : BuiltinPlugin, FeedPlugin<VideoItem> {
         }
     }
 
+    internal suspend fun <T> filterVideoTagsFromCache(
+        items: List<T>,
+        bvid: (T) -> String,
+        asVideoItem: (T) -> VideoItem,
+    ): List<T> {
+        reloadConfigAsync()
+        // 缓存路径只判断全局屏蔽词；配了按 UP 主的白/黑名单时退回全量链路，避免规则失效。
+        if (config.upTagRules.isNotEmpty()) return filterVideoTags(items, bvid, asVideoItem)
+        return videoTagFilter.filterCached(items, config.blockedTagKeywords, bvid) { item, keyword ->
+            filteredCount.incrementAndGet()
+            recordFilteredItem(asVideoItem(item), AdFilterReasonType.TAG_KEYWORD, keyword)
+        }
+    }
+
+    internal suspend fun <T> filterVideoTagsCachedAndPrefetch(
+        items: List<T>,
+        bvid: (T) -> String,
+        asVideoItem: (T) -> VideoItem,
+    ): List<T> {
+        reloadConfigAsync()
+        if (config.upTagRules.isNotEmpty()) return filterVideoTags(items, bvid, asVideoItem)
+        return videoTagFilter.filterCachedAndPrefetch(
+            items,
+            config.blockedTagKeywords,
+            bvid,
+        ) { item, keyword ->
+            filteredCount.incrementAndGet()
+            recordFilteredItem(asVideoItem(item), AdFilterReasonType.TAG_KEYWORD, keyword)
+        }
+    }
+
     //  配置版本号，用于检测是否需要重载
     @Volatile
     private var configVersion = 0
@@ -302,6 +382,7 @@ class AdFilterPlugin : BuiltinPlugin, FeedPlugin<VideoItem> {
 
     override suspend fun onDisable() {
         com.android.purebilibili.core.store.ContentFilterRules.setAdFilteringEnabled(false)
+        videoTagFilter.cancelPending()
         Logger.d(TAG, "🔴 去广告增强已禁用，本次过滤了 ${filteredCount.getAndSet(0)} 条内容")
     }
 
@@ -522,11 +603,17 @@ class AdFilterPlugin : BuiltinPlugin, FeedPlugin<VideoItem> {
                     val newConfig = Json.decodeFromString<AdFilterConfig>(jsonStr)
                     // 只有配置真的变了才更新
                     if (newConfig != config) {
+                        val tagRulesChanged = newConfig.blockedTagKeywords != config.blockedTagKeywords
                         config = newConfig
                         configVersion++
+                        if (tagRulesChanged) {
+                            videoTagFilter.cancelPending()
+                        }
                         Logger.d(TAG, " 配置已重载 v$configVersion: 拉黑UP主=${config.blockedUpNames}")
                     }
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
                 // 静默失败，使用现有配置
             }

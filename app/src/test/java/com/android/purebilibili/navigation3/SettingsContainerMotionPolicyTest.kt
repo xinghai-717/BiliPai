@@ -1515,6 +1515,68 @@ class SettingsContainerMotionPolicyTest {
     }
 
     @Test
+    fun freeDragPreviewScalesBackgroundWithCardAndRespectsReducedMotion() {
+        val zoom = 0.10f
+        assertEquals(
+            1.10f,
+            resolveSharedContainerBackgroundContentScale(
+                covered = 1f,
+                zoom = zoom,
+                freeDragPreview = false,
+                reducedMotion = false,
+            ),
+            0.001f,
+        )
+        assertEquals(
+            1f,
+            resolveSharedContainerBackgroundContentScale(
+                covered = 0f,
+                zoom = zoom,
+                freeDragPreview = false,
+                reducedMotion = false,
+            ),
+            0.001f,
+        )
+        val midScale = resolveSharedContainerBackgroundContentScale(
+            covered = 0.75f,
+            zoom = zoom,
+            freeDragPreview = true,
+            reducedMotion = false,
+        )
+        assertTrue(midScale > 1f && midScale < 1.10f)
+        assertEquals(
+            1f,
+            resolveSharedContainerBackgroundContentScale(
+                covered = 0.50f,
+                zoom = zoom,
+                freeDragPreview = true,
+                reducedMotion = false,
+            ),
+            0.001f,
+        )
+        assertEquals(
+            1.10f,
+            resolveSharedContainerBackgroundContentScale(
+                covered = 1f,
+                zoom = zoom,
+                freeDragPreview = true,
+                reducedMotion = false,
+            ),
+            0.001f,
+        )
+        assertEquals(
+            1f,
+            resolveSharedContainerBackgroundContentScale(
+                covered = 1f,
+                zoom = zoom,
+                freeDragPreview = true,
+                reducedMotion = true,
+            ),
+            0.001f,
+        )
+    }
+
+    @Test
     fun multiChannelPositionAndSizeProgressSeparateCenterFlightFromBoxResize() {
         val card = Rect(520f, 1600f, 1040f, 2240f)
         val w = 1080f
@@ -1661,7 +1723,7 @@ class SettingsContainerMotionPolicyTest {
         assertTrue(frame.geometry != null)
         // openCorner(0.175s) 快于 openSize(0.250s)，因此 90ms 时 cornerProgress 明显领先于 openSize。
         assertTrue(frame.cornerProgress > 0.1f)
-        // 配置了 heroMotionSpec 时，ANDROID_SHARED 转场自动启用物理弹簧通道。
+        // 配置了 heroMotionSpec 时，ANDROID_SHARED 与设置容器转场统一启用物理弹簧通道与等宽缩放。
         val heroSpec = com.android.purebilibili.core.ui.transition.resolveVideoHeroMotionSpec(360)
         val transition = SettingsSharedContainerTransition(
             origin = origin,
@@ -1672,5 +1734,17 @@ class SettingsContainerMotionPolicyTest {
             videoHeroMotionSpec = heroSpec,
         )
         assertTrue(transition.morphSprings != null)
+        assertTrue(transition.scaleDestinationToWidth)
+
+        val settingsTransition = SettingsSharedContainerTransition(
+            origin = SettingsSharedContainerOrigin(BiliPaiNavKey.Settings, Color.Black),
+            pageColor = { Color.Black },
+            realtimeBlurEnabled = false,
+            blurMotionTier = { MotionTier.Normal },
+            videoHeroMotionSpec = heroSpec,
+        )
+        assertTrue(settingsTransition.morphSprings != null)
+        assertTrue(settingsTransition.scaleDestinationToWidth)
     }
+
 }

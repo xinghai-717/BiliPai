@@ -1,5 +1,7 @@
 package com.android.purebilibili.feature.live
 
+import com.android.purebilibili.core.util.toUserFriendlyMessage
+
 import com.android.purebilibili.core.ui.components.PageAwareAsyncImage
 import androidx.compose.ui.res.stringResource
 import com.android.purebilibili.R
@@ -37,8 +39,6 @@ import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.Widgets
-import com.android.purebilibili.core.ui.components.AppFilledIconButton
-import com.android.purebilibili.core.ui.components.AppIconButtonDefaults
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
@@ -88,6 +88,9 @@ import com.android.purebilibili.core.ui.LocalBottomBarContentPadding
 import com.android.purebilibili.core.ui.components.AppIconButton
 import com.android.purebilibili.core.ui.AppAlertDialog
 import com.android.purebilibili.core.ui.components.AppTextButton
+import com.android.purebilibili.core.ui.components.AppDropdownMenu
+import com.android.purebilibili.core.ui.components.AppDropdownMenuItem
+import com.android.purebilibili.core.store.LiveBlockField
 import com.android.purebilibili.core.theme.AppUiStyle
 import com.android.purebilibili.core.theme.LocalAppUiStyle
 import com.android.purebilibili.core.ui.AppChromeSizeTokens
@@ -102,7 +105,6 @@ import com.android.purebilibili.data.model.response.LiveAreaParent
 import com.android.purebilibili.data.repository.LiveRepository
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 @androidx.compose.runtime.Immutable
@@ -160,7 +162,7 @@ data class LiveListUiState(
 
 class LiveListViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableStateFlow(LiveListUiState(isLoading = true, accountIdentity = com.android.purebilibili.core.store.TokenManager.accountIdentity.value))
-    val uiState = _uiState.asStateFlow()
+    val uiState = _uiState.filteredLiveContent(application, viewModelScope)
     private val requests = LiveBrowseRequestPolicy()
     private var refreshEpoch = 0L
     private var refreshJob: kotlinx.coroutines.Job? = null
@@ -216,6 +218,7 @@ class LiveListViewModel(application: Application) : AndroidViewModel(application
             if (state.selectedAreaIndex != LIVE_HOME_RECOMMEND_INDEX) launch {
                 LiveRepository.getLiveFeedHome(page = 1, moduleSelect = true).onSuccess { snapshot ->
                     if (epoch == refreshEpoch && identity == com.android.purebilibili.core.store.TokenManager.accountIdentity.value) {
+                        if (snapshot.followError == null) markTopRefreshed()
                         val mappedFollow = if (snapshot.hasFollowModule && snapshot.followError == null) {
                             snapshot.followRooms.map { it.toLiveRoomItem() }
                         } else null
@@ -243,14 +246,26 @@ class LiveListViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private var lastTopRefreshMs = 0L
+    private var lastTopAccount = com.android.purebilibili.core.store.TokenManager.accountIdentity.value
+
+    private fun markTopRefreshed() {
+        lastTopAccount = com.android.purebilibili.core.store.TokenManager.accountIdentity.value
+        lastTopRefreshMs = android.os.SystemClock.elapsedRealtime()
+    }
+
     fun refreshTop() {
         if (_uiState.value.isLoading || !_uiState.value.initialLoadComplete || refreshJob?.isActive == true) return
-        topRefreshJob?.cancel()
+        if (topRefreshJob?.isActive == true) return
+        if (lastTopRefreshMs > 0 && lastTopAccount == com.android.purebilibili.core.store.TokenManager.accountIdentity.value &&
+            android.os.SystemClock.elapsedRealtime() - lastTopRefreshMs < 20_000L
+        ) return
         val identity = com.android.purebilibili.core.store.TokenManager.accountIdentity.value
         val epoch = refreshEpoch
         topRefreshJob = viewModelScope.launch {
             LiveRepository.getLiveFeedHome(page = 1, moduleSelect = true).onSuccess { snapshot ->
                 if (epoch != refreshEpoch || identity != com.android.purebilibili.core.store.TokenManager.accountIdentity.value) return@onSuccess
+                if (snapshot.followError == null) markTopRefreshed()
                 val mappedFollow = if (snapshot.hasFollowModule && snapshot.followError == null) {
                     snapshot.followRooms.map { it.toLiveRoomItem() }
                 } else null
@@ -450,6 +465,7 @@ class LiveListViewModel(application: Application) : AndroidViewModel(application
             },
         ).fold(
             onSuccess = { snapshot ->
+                if (!append && snapshot.followError == null && requests.owns(request)) markTopRefreshed()
                 publishRooms(snapshot, complete = true)
                 requests.succeed(request)
             },
@@ -458,10 +474,10 @@ class LiveListViewModel(application: Application) : AndroidViewModel(application
                 if (!requests.fail(request)) return@fold
                 _uiState.update { current ->
                     current.copy(
-                        isLoading = !append,
+                        isLoading = false,
                         isLoadingMore = false,
-                        error = if (!append) error.message ?: getApplication<Application>().getString(R.string.sm_live_load_failed) else current.error,
-                        loadMoreError = if (append) error.message ?: getApplication<Application>().getString(R.string.sm_live_load_more_failed) else null,
+                        error = if (!append) error.toUserFriendlyMessage(getApplication<Application>().getString(R.string.sm_live_load_failed)) else current.error,
+                        loadMoreError = if (append) error.toUserFriendlyMessage(getApplication<Application>().getString(R.string.sm_live_load_more_failed)) else null,
                     )
                 }
             }
@@ -488,7 +504,7 @@ class LiveListViewModel(application: Application) : AndroidViewModel(application
                         followError = if (!append) null else current.followError,
                         page = page,
                         hasMore = snapshot.hasMore && (!append || mapped.isEmpty() || mergedRooms.size > current.contentItems.size),
-                        isLoading = !append,
+                        isLoading = false,
                         isLoadingMore = false,
                         // 空关注列表是正常内容状态，仍需保留顶部分类，方便切回推荐直播。
                         error = null,
@@ -500,10 +516,10 @@ class LiveListViewModel(application: Application) : AndroidViewModel(application
                 if (!requests.fail(request)) return@fold
                 _uiState.update { current ->
                     current.copy(
-                        isLoading = !append,
+                        isLoading = false,
                         isLoadingMore = false,
-                        error = if (!append) error.message ?: getApplication<Application>().getString(R.string.sm_live_follow_load_failed) else current.error,
-                        loadMoreError = if (append) error.message ?: getApplication<Application>().getString(R.string.sm_live_load_more_failed) else null,
+                        error = if (!append) error.toUserFriendlyMessage(getApplication<Application>().getString(R.string.sm_live_follow_load_failed)) else current.error,
+                        loadMoreError = if (append) error.toUserFriendlyMessage(getApplication<Application>().getString(R.string.sm_live_load_more_failed)) else null,
                     )
                 }
             }
@@ -523,7 +539,7 @@ class LiveListViewModel(application: Application) : AndroidViewModel(application
             if (!requests.fail(request)) return
             _uiState.update { current ->
                 current.copy(
-                    isLoading = !append,
+                    isLoading = false,
                     isLoadingMore = false,
                     error = getApplication<Application>().getString(R.string.sm_live_invalid_area)
                 )
@@ -550,7 +566,7 @@ class LiveListViewModel(application: Application) : AndroidViewModel(application
                         sortTags = if (snapshot.sortTags.isNotEmpty()) snapshot.sortTags else current.sortTags,
                         page = page,
                         hasMore = snapshot.hasMore,
-                        isLoading = !append,
+                        isLoading = false,
                         isLoadingMore = false,
                         error = if (merged.isEmpty() && !append) getApplication<Application>().getString(R.string.sm_live_no_content) else null,
                     )
@@ -561,10 +577,10 @@ class LiveListViewModel(application: Application) : AndroidViewModel(application
                 if (!requests.fail(request)) return@fold
                 _uiState.update { current ->
                     current.copy(
-                        isLoading = !append,
+                        isLoading = false,
                         isLoadingMore = false,
-                        error = if (!append) error.message ?: getApplication<Application>().getString(R.string.sm_live_load_failed) else current.error,
-                        loadMoreError = if (append) error.message ?: getApplication<Application>().getString(R.string.sm_live_load_more_failed) else null,
+                        error = if (!append) error.toUserFriendlyMessage(getApplication<Application>().getString(R.string.sm_live_load_failed)) else current.error,
+                        loadMoreError = if (append) error.toUserFriendlyMessage(getApplication<Application>().getString(R.string.sm_live_load_more_failed)) else null,
                     )
                 }
             }
@@ -603,6 +619,7 @@ internal fun LiveListScreen(
     user: com.android.purebilibili.feature.home.UserState = com.android.purebilibili.feature.home.UserState(),
     onAvatarClick: () -> Unit = {},
     /** 嵌入首页时共用首页顶栏和采样层，顶部避让通过列表内容内边距提供。 */
+    modifier: Modifier = Modifier,
     embeddedInHome: Boolean = false,
     isCurrentPage: Boolean = true,
     contentTopPadding: androidx.compose.ui.unit.Dp = AppSpacingTokens.None,
@@ -622,6 +639,10 @@ internal fun LiveListScreen(
     val context = LocalContext.current
     val palette = rememberLiveChromePalette()
     val coroutineScope = rememberCoroutineScope()
+    var actionCard by remember { mutableStateOf<LiveRoomCardUiModel?>(null) }
+    var actionCardBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    var editingBlockField by remember { mutableStateOf<LiveBlockField?>(null) }
+    var editingBlockValue by remember { mutableStateOf("") }
     var coverToSave by remember { mutableStateOf<LiveRoomCardUiModel?>(null) }
     var feedbackCard by remember { mutableStateOf<LiveRoomCardUiModel?>(null) }
     var feedbackSource by remember { mutableStateOf<com.android.purebilibili.core.ui.components.AppGlassMenuSource?>(null) }
@@ -711,7 +732,7 @@ internal fun LiveListScreen(
         AdaptivePullToRefreshBox(
             isRefreshing = state.isLoading,
             onRefresh = viewModel::refresh,
-            modifier = Modifier.fillMaxSize().then(if (embeddedInHome) Modifier else Modifier.nestedScroll(bottomBarScrollConnection)),
+            modifier = modifier.fillMaxSize().nestedScroll(bottomBarScrollConnection),
             indicatorTopInset = topInset,
         ) {
             LiveGridPagination(
@@ -771,7 +792,10 @@ internal fun LiveListScreen(
                 onLoadMore = viewModel::loadMore,
                 onAreaDetailClick = onAreaDetailClick,
                 onFollowingClick = onFollowingClick,
-                onLongPressCard = { coverToSave = it },
+                onLongPressCard = { card, bounds ->
+                    actionCardBounds = bounds
+                    actionCard = card
+                },
                 onFeedback = { card, source -> feedbackSource = source; feedbackCard = card },
             )
         }
@@ -843,8 +867,57 @@ internal fun LiveListScreen(
             onDismiss = { feedbackCard = null },
         )
     }
+    actionCard?.let { card ->
+        LiveCardActionMenu(
+            card = card,
+            anchorBounds = actionCardBounds,
+            onDismiss = { actionCard = null },
+            onBlock = { field ->
+                actionCard = null
+                editingBlockValue = field.prefill(card)
+                editingBlockField = field
+            },
+            onSaveCover = { actionCard = null; coverToSave = card },
+        )
+    }
+    editingBlockField?.let { field ->
+        LiveBlockEditor(field, editingBlockValue, quick = true) {
+            editingBlockField = null
+            editingBlockValue = ""
+        }
+    }
     coverToSave?.let { card -> LiveCoverSaveDialog(card) { coverToSave = null } }
 
+}
+
+@Composable
+internal fun LiveCardActionMenu(
+    card: LiveRoomCardUiModel,
+    anchorBounds: androidx.compose.ui.geometry.Rect?,
+    onDismiss: () -> Unit,
+    onBlock: (LiveBlockField) -> Unit,
+    onSaveCover: () -> Unit,
+) {
+    // 玻璃菜单必须有真实卡片锚点；页面根部组合的隐藏锚点会落到右上角。
+    AppDropdownMenu(
+        expanded = true,
+        onDismissRequest = onDismiss,
+        glassSource = null,
+        glassAnchorBounds = anchorBounds,
+    ) {
+        LiveBlockField.entries
+            .filter { it.prefill(card).isNotBlank() }
+            .forEach { field ->
+                AppDropdownMenuItem(
+                    text = { AppText(stringResource(field.actionLabel)) },
+                    onClick = { onDismiss(); onBlock(field) },
+                )
+            }
+        AppDropdownMenuItem(
+            text = { AppText(stringResource(R.string.w12_live_save_cover)) },
+            onClick = { onDismiss(); onSaveCover() },
+        )
+    }
 }
 
 private const val LIVE_HOME_CATEGORY_KEY = "live_categories"
@@ -888,19 +961,20 @@ internal fun LiveHomeContent(
     onLoadMore: () -> Unit,
     onAreaDetailClick: (Int, Int, String) -> Unit,
     onFollowingClick: () -> Unit,
-    onLongPressCard: (LiveRoomCardUiModel) -> Unit = {},
+    onLongPressCard: (LiveRoomCardUiModel, androidx.compose.ui.geometry.Rect) -> Unit = { _, _ -> },
     onFeedback: (LiveRoomCardUiModel, com.android.purebilibili.core.ui.components.AppGlassMenuSource) -> Unit = { _, _ -> },
 ) {
-    val selectedParent = areaList.firstOrNull { it.id == selectedParentAreaId }
-        ?: areaList.firstOrNull {
-            areaEntries.getOrNull(resolveLiveHomeAreaListIndex(selectedAreaIndex).coerceAtLeast(0))?.parentAreaId == it.id
-        }
-
     val skeletonAnimationGate = com.android.purebilibili.core.ui.rememberDecorativeAnimationGate(
         respectComponentMotion = false,
     )
-    BoxWithConstraints(Modifier.fillMaxSize().then(skeletonAnimationGate.modifier)) {
-        val skeletonLayout = rememberLiveSkeletonLayout(maxWidth, maxHeight, metrics)
+    val skeletonVisible = showInitialSkeleton || (isLoading && contentItems.isEmpty())
+    val window = androidx.compose.ui.platform.LocalWindowInfo.current
+    Box(Modifier.fillMaxSize().then(skeletonAnimationGate.modifier)) {
+        val skeletonLayout = if (skeletonVisible) {
+            with(androidx.compose.ui.platform.LocalDensity.current) {
+                rememberLiveSkeletonLayout(window.containerSize.width.toDp(), window.containerSize.height.toDp(), metrics)
+            }
+        } else LiveSkeletonLayout(0)
         val skeletonColor = com.android.purebilibili.core.ui.skeleton.rememberContentSkeletonBlockColor(
             com.android.purebilibili.core.ui.skeleton.rememberSkeletonSweepState(
                 animated = (showInitialSkeleton || showContentSkeleton) && skeletonAnimationGate.active,
@@ -925,7 +999,7 @@ internal fun LiveHomeContent(
                 return@LazyVerticalGrid
             }
             if (showFollowSection) {
-                item(key = "live_follow_header", span = { GridItemSpan(maxLineSpan) }) {
+                item(key = "live_follow_header", contentType = "live_follow_header", span = { GridItemSpan(maxLineSpan) }) {
                     LiveFollowHeader(
                         livingCount = livingCount,
                         onActionClick = onFollowingClick,
@@ -1011,11 +1085,15 @@ internal fun LiveHomeContent(
                         val model = remember(item, showFirstFrame) {
                             item.toLiveRoomCardUiModel(showFirstFrame)
                         }
+                        val cardBounds = remember { androidx.compose.runtime.mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
                         LiveRoomCard(
                             model = model,
                             enableSharedCoverTransition = true,
                             onClick = { onLiveClick(item.roomId, item.title, item.uname) },
-                            onLongPress = { onLongPressCard(model) },
+                            onLongPress = { bounds ->
+                                onLongPressCard(model, bounds)
+                            },
+                            onBoundsChanged = { cardBounds.value = it },
                             onFeedback = { source -> onFeedback(model, source) },
                         )
                     }
@@ -1163,7 +1241,7 @@ private fun LiveListHeader(
                 Box(contentAlignment = Alignment.Center) {
                     AppIcon(
                         imageVector = Icons.Outlined.Apps,
-                        contentDescription = allAreasDesc,
+                        contentDescription = null,
                         tint = palette.primaryText
                     )
                 }
@@ -1203,7 +1281,7 @@ private fun LiveFollowHeader(
             style = MaterialTheme.typography.bodyMedium,
         )
         Row(
-            modifier = following.modifier.clickable(onClick = following.onClick),
+            modifier = following.modifier.clickable(onClick = following.onClick).heightIn(min = 48.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             AppText(
@@ -1339,10 +1417,6 @@ private fun LiveAreaHomeChipRow(
     val selectedCategory = selectedAreaIndex
     val allAreas = rememberSystemWindowNavigationControl(BiliPaiNavKey.LiveArea, CircleShape, onAreaListClick)
     val matches = rememberSystemWindowNavigationControl(matchTarget, CircleShape, onMatchClick)
-    val quickActionColors = AppIconButtonDefaults.colors(
-        containerColor = com.android.purebilibili.core.ui.AppSurfaceTokens.secondaryContainer(),
-        contentColor = com.android.purebilibili.core.ui.AppSurfaceTokens.onSecondaryContainer(),
-    )
     val liquidGlassEnabled = com.android.purebilibili.core.ui.LocalAppThemeConfig.current.liquidGlassEnabled
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1381,10 +1455,9 @@ private fun LiveAreaHomeChipRow(
                 }
             }
         }
-        AppFilledIconButton(
+        AppIconButton(
             onClick = onToggleFirstFrame,
-            modifier = Modifier.size(26.dp).then(rememberSystemWindowControlNeighborModifier()),
-            colors = quickActionColors,
+            modifier = Modifier.size(48.dp).then(rememberSystemWindowControlNeighborModifier()),
         ) {
             AppIcon(
                 imageVector = if (showFirstFrame) {
@@ -1396,11 +1469,9 @@ private fun LiveAreaHomeChipRow(
                 modifier = Modifier.size(18.dp),
             )
         }
-        Spacer(Modifier.width(8.dp))
-        AppFilledIconButton(
+        AppIconButton(
             onClick = matches.onClick,
-            modifier = Modifier.size(26.dp).then(matches.modifier),
-            colors = quickActionColors,
+            modifier = Modifier.size(48.dp).then(matches.modifier),
         ) {
             AppIcon(
                 imageVector = Icons.Filled.Gamepad,
@@ -1408,11 +1479,9 @@ private fun LiveAreaHomeChipRow(
                 modifier = Modifier.size(16.dp),
             )
         }
-        Spacer(Modifier.width(8.dp))
-        AppFilledIconButton(
+        AppIconButton(
             onClick = allAreas.onClick,
-            modifier = Modifier.size(26.dp).then(allAreas.modifier),
-            colors = quickActionColors,
+            modifier = Modifier.size(48.dp).then(allAreas.modifier),
         ) {
             AppIcon(
                 imageVector = Icons.Filled.Widgets,
@@ -1503,47 +1572,6 @@ internal fun LiveHomeLoadMoreFooter(
                 color = AppContentColors.secondaryText(),
             )
         }
-    }
-}
-
-@Composable
-private fun LiveAreaChildChipRow(
-    items: List<com.android.purebilibili.data.model.response.LiveAreaChild>,
-    parentAreaId: Int,
-    onAreaDetailClick: (Int, Int, String) -> Unit
-) {
-    LazyRow {
-        items(items, key = { it.id }) { child ->
-            LiveHomeSelectableChip(
-                label = child.name,
-                selected = false,
-                compact = true,
-                onClick = {
-                    onAreaDetailClick(
-                        parentAreaId,
-                        child.id.toIntOrNull() ?: 0,
-                        child.name
-                    )
-                },
-            )
-        }
-    }
-}
-
-@Composable
-private fun LiveListLoadingState() {
-    val palette = rememberLiveChromePalette()
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(AppSpacingTokens.ExtraLarge),
-        contentAlignment = Alignment.Center
-    ) {
-        AppText(
-            text = stringResource(R.string.sm_live_loading_content),
-            color = palette.secondaryText,
-            style = MaterialTheme.typography.bodyMedium,
-        )
     }
 }
 

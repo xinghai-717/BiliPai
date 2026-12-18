@@ -9,6 +9,8 @@ import com.android.purebilibili.navigation.isTabSelectionInProgress
 import com.android.purebilibili.navigation.tabIndicatorPosition
 import com.android.purebilibili.core.ui.common.verticalPriorityHorizontalPagerSwipe
 import com.android.purebilibili.core.ui.components.appActionWithFeedback
+import com.android.purebilibili.core.ui.components.asyncStaggeredItemMotion
+import com.android.purebilibili.core.ui.components.rememberAsyncListMotionPhase
 
 import com.android.purebilibili.core.ui.AppContentColors
 
@@ -333,15 +335,7 @@ fun DynamicScreen(
     )
     var selectedFollowGroupTagId by remember(selfUid) { mutableStateOf<Long?>(null) }
     val feedFilterState = remember(selectedFollowGroupTagId, persistedFeedTypeFilters) {
-        DynamicFeedFilterState(
-            selectedFollowGroupTagId = selectedFollowGroupTagId,
-            hideForward = persistedFeedTypeFilters.hideForward,
-            hideLottery = persistedFeedTypeFilters.hideLottery,
-            hideGoods = persistedFeedTypeFilters.hideGoods,
-            hideReserve = persistedFeedTypeFilters.hideReserve,
-            hideArticle = persistedFeedTypeFilters.hideArticle,
-            hideLiveRcmd = persistedFeedTypeFilters.hideLiveRcmd,
-        )
+        persistedFeedTypeFilters.toFilterState(selectedFollowGroupTagId)
     }
     var followGroups by remember(selfUid) { mutableStateOf<List<com.android.purebilibili.data.model.response.RelationTagItem>>(emptyList()) }
     var followGroupMembersCache by remember(selfUid) { mutableStateOf<Map<Long, Set<Long>>>(emptyMap()) }
@@ -389,14 +383,7 @@ fun DynamicScreen(
         dynamicMenuScope.launch {
             com.android.purebilibili.core.store.home.DynamicSettingsStore.setFeedTypeFilters(
                 context = context,
-                filters = com.android.purebilibili.core.store.home.DynamicFeedTypeFilterPreferences(
-                    hideForward = next.hideForward,
-                    hideLottery = next.hideLottery,
-                    hideGoods = next.hideGoods,
-                    hideReserve = next.hideReserve,
-                    hideArticle = next.hideArticle,
-                    hideLiveRcmd = next.hideLiveRcmd,
-                ),
+                filters = next.toPreferences(),
             )
         }
     }
@@ -985,6 +972,11 @@ fun DynamicScreen(
     }
 
     // 与推荐页共用「列表正在滑」信号，驱动底栏搜索胶囊展开/收起。
+    com.android.purebilibili.core.ui.transition.StaggeredGridReturnScrollAnchorEffect(
+        isActive = isCurrentPage,
+        sessionGeneration = accountIdentity.generation,
+        gridStateProvider = { activeListState },
+    )
     val isListScrollInProgress by remember(activeListState) {
         derivedStateOf { activeListState?.isScrollInProgress == true }
     }
@@ -2033,6 +2025,11 @@ internal fun DynamicList(
     }
     // 骨架使用固定色，作者分类跨页查找时沿用同一批占位。
     val skeletonBlockColor = rememberStaticSkeletonBlockColor()
+    val listMotionPhase = rememberAsyncListMotionPhase(
+        scopeKey = logicalTab to selectedUserId,
+        showSkeleton = showSkeleton,
+        contentAvailable = filteredItems.isNotEmpty(),
+    )
 
     val dynamicHorizontalArrangement = Arrangement.spacedBy(resolveDynamicTimelineHorizontalSpacing())
 
@@ -2100,12 +2097,11 @@ internal fun DynamicList(
                 contentType = { "dynamic_skeleton" }
             ) { index ->
                 val dynLoadingUserDesc = stringResource(R.string.sm_dyn_loading_user_desc)
+                val skeletonMotion = asyncStaggeredItemMotion(listMotionPhase)
                 com.android.purebilibili.feature.dynamic.components.DynamicFeedSkeletonCard(
-                    modifier = when {
-                        !isSelectedUserTabActive -> Modifier.animateItem()
-                        index == 0 -> Modifier.semantics { contentDescription = dynLoadingUserDesc }
-                        else -> Modifier
-                    },
+                    modifier = if (isSelectedUserTabActive && index == 0) {
+                        skeletonMotion.semantics { contentDescription = dynLoadingUserDesc }
+                    } else skeletonMotion,
                     blockColor = skeletonBlockColor,
                 )
             }
@@ -2138,7 +2134,7 @@ internal fun DynamicList(
                 key = { index -> dynamicGridKeys[index] },
                 contentType = { index -> "dynamic_card_${filteredItems[index].type}" }
             ) { index ->
-                Box(modifier = Modifier.animateItem()) {
+                Box(modifier = asyncStaggeredItemMotion(listMotionPhase)) {
                     dynamicCard(filteredItems[index])
                 }
             }
@@ -2159,7 +2155,7 @@ internal fun DynamicList(
                     "dynamic_card_${filteredItems[oldContentDividerIndex + offset].type}"
                 }
             ) { offset ->
-                Box(modifier = Modifier.animateItem()) {
+                Box(modifier = asyncStaggeredItemMotion(listMotionPhase)) {
                     dynamicCard(filteredItems[oldContentDividerIndex + offset])
                 }
             }
@@ -2169,7 +2165,7 @@ internal fun DynamicList(
                 key = { index -> dynamicGridKeys[index] },
                 contentType = { index -> "dynamic_card_${filteredItems[index].type}" }
             ) { index ->
-                Box(modifier = Modifier.animateItem()) {
+                Box(modifier = asyncStaggeredItemMotion(listMotionPhase)) {
                     dynamicCard(filteredItems[index])
                 }
             }

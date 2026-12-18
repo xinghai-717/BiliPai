@@ -45,13 +45,10 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.android.purebilibili.core.ui.LocalAppThemeConfig
 import com.android.purebilibili.core.store.SettingsManager
 import com.android.purebilibili.core.store.TabletSecondaryDefaultTab
 import com.android.purebilibili.core.ui.AppSurfaceTokens
-import com.android.purebilibili.core.ui.LocalAnimatedVisibilityScope
-import com.android.purebilibili.core.ui.LocalSharedTransitionScope
 import com.android.purebilibili.core.ui.motion.AppMotionTokens
 import com.android.purebilibili.core.ui.transition.LocalVideoCardSharedElementSourceRoute
 import com.android.purebilibili.core.ui.transition.LocalVideoSharedTransitionSpeedSettings
@@ -142,8 +139,7 @@ internal fun LargeScreenVideoLayout(
     primaryContentReady: Boolean = true,
     commentsContentReady: Boolean = true,
     relatedContentReady: Boolean = true,
-    videoAiSummaryEntryEnabled: Boolean = true,
-    videoNoteEnabled: Boolean = true,
+    headerSettings: SettingsManager.VideoDetailHeaderSettings?,
     videoNoteDefaultCollapsed: Boolean = true,
     modifier: Modifier = Modifier,
     playerContent: (@Composable (Modifier) -> Unit)? = null,
@@ -161,7 +157,9 @@ internal fun LargeScreenVideoLayout(
     } else Modifier
         val danmakuChrome = rememberTabletDanmakuChromeState(danmakuManager)
         val context = LocalContext.current
-        val (secondaryDefaultTab, secondaryDanmakuActionsEnabled) = rememberTabletPanePreferences()
+        val secondaryDefaultTab = headerSettings?.secondaryDefaultTab
+            ?: com.android.purebilibili.core.store.TabletSecondaryDefaultTab.RELATED
+        val secondaryDanmakuActionsEnabled = headerSettings?.secondaryDanmakuActions ?: true
         // 竖屏舞台（Split）里简介在侧栏 tab 中，互动操作固定在画面右缘的竖向 dock；
         // 评论按钮把侧栏 pager 切到评论 tab，分享复用详情页的分享面板。
         var requestedSideTabName by rememberSaveable(bvid) { mutableStateOf<String?>(null) }
@@ -189,9 +187,7 @@ internal fun LargeScreenVideoLayout(
             )
         }
         val companionPane = LocalVideoCompanionPane.current
-        val theaterModePreferred by SettingsManager
-            .getTabletTheaterModeEnabled(context)
-            .collectAsStateWithLifecycle(initialValue = false)
+        val theaterModePreferred = headerSettings?.tabletTheaterMode == true
         val theaterScope = rememberCoroutineScope()
         var theaterSideCurtainOpen by rememberSaveable(bvid) { mutableStateOf(false) }
         val canUseTheater = !companionPane && resolveLargeScreenTheaterAvailable(
@@ -251,7 +247,7 @@ internal fun LargeScreenVideoLayout(
         val applySideStatusBarPadding =
             metrics.mode != LargeScreenVideoLayoutMode.AlmostSquare &&
                 metrics.mode != LargeScreenVideoLayoutMode.Phone
-        val detailRelatedVisible = rememberDetailRelatedVisibility().isVisible()
+        val detailRelatedVisible = headerSettings?.showRelatedVideos == true
         val showRelatedInIntro = resolveShowRelatedInIntro(metrics.mode) && detailRelatedVisible
         val includeRelatedTab = resolveIncludeRelatedTabInSecondary(metrics.mode) && detailRelatedVisible
         val relatedTabFirst = includeRelatedTab && resolveRelatedTabFirstInSecondary(
@@ -313,7 +309,7 @@ internal fun LargeScreenVideoLayout(
             VideoDetailSkeletonHandoff(
                 identity = bvid,
                 ready = success != null,
-                entryContentReady = primaryContentReady,
+                entryContentReady = headerSettings != null && primaryContentReady,
                 loading = success == null && uiState is VideoPlaybackUiState.Loading,
                 modifier = modifier.videoDetailTransitionChrome(transitionChromeAlphaProvider),
                 skeleton = {
@@ -322,7 +318,7 @@ internal fun LargeScreenVideoLayout(
                     )
                 },
             ) {
-                if (success != null) {
+                if (success != null && headerSettings != null) {
                     TabletVideoInfoPane(
                         currentPositionMsProvider = { playerState.player.currentPosition },
                         success = success,
@@ -340,8 +336,7 @@ internal fun LargeScreenVideoLayout(
                             success.info.owner.mid.takeIf { it > 0L }?.let(onUpClick)
                         },
                         onUpClick = onUpClick,
-                        videoAiSummaryEntryEnabled = videoAiSummaryEntryEnabled,
-                        videoNoteEnabled = videoNoteEnabled,
+                        headerSettings = headerSettings,
                         videoNoteDefaultCollapsed = videoNoteDefaultCollapsed,
                         modifier = Modifier.fillMaxSize(),
                         showRelatedVideos = showRelatedInIntro,
@@ -361,7 +356,7 @@ internal fun LargeScreenVideoLayout(
                 VideoDetailSkeletonHandoff(
                     identity = bvid,
                     ready = success != null,
-                    entryContentReady = sideContentReady,
+                    entryContentReady = headerSettings != null && sideContentReady,
                     loading = success == null && uiState is VideoPlaybackUiState.Loading,
                     modifier = Modifier.fillMaxSize(),
                     skeleton = {
@@ -374,8 +369,9 @@ internal fun LargeScreenVideoLayout(
                         )
                     },
                 ) {
-                    if (success != null) {
+                    if (success != null && headerSettings != null) {
                         TabletSecondaryContent(
+                            headerSettings = headerSettings,
                             sharedComments = scroll.comments,
                             playerScroll = stacked?.connection,
                             success = success,
@@ -848,59 +844,9 @@ private fun LargeScreenPlayerHost(
     onPlayModeClick: () -> Unit,
     viewportWidthDpOverride: Int? = null,
 ) {
-    val sharedTransitionScope = LocalSharedTransitionScope.current
-    val animatedVisibilityScope = LocalAnimatedVisibilityScope.current
-    val sourceRoute = LocalVideoCardSharedElementSourceRoute.current
-    val sharedCoverShape = remember(sourceRoute) {
-        RoundedCornerShape(resolveVideoSharedTransitionSourceCornerDp(sourceRoute).dp)
-    }
-    val sharedTransitionSpeedSettings = LocalVideoSharedTransitionSpeedSettings.current
-    val transitionAdaptiveInfo = LocalVideoTransitionAdaptiveInfo.current
-    val sharedTransitionMotionSpec = remember(
-        sourceRoute,
-        transitionEnabled,
-        sharedTransitionSpeedSettings,
-        transitionAdaptiveInfo,
-    ) {
-        resolveVideoCardSharedTransitionMotionSpec(
-            sourceRoute = sourceRoute,
-            transitionEnabled = transitionEnabled,
-            speedSettings = sharedTransitionSpeedSettings,
-            adaptiveInfo = transitionAdaptiveInfo,
-        )
-    }
-    val playerContainerModifier = if (
-        allowCoverSharedBounds &&
-        transitionEnabled &&
-        sharedTransitionScope != null &&
-        animatedVisibilityScope != null &&
-        !forceCoverOnlyOnReturn
-    ) {
-        with(sharedTransitionScope) {
-            modifier.sharedBounds(
-                sharedContentState = rememberSharedContentState(
-                    key = videoCoverSharedElementKey(bvid),
-                ),
-                animatedVisibilityScope = animatedVisibilityScope,
-                boundsTransform = { initialBounds, targetBounds ->
-                    if (sharedTransitionMotionSpec.enabled) {
-                        videoSharedElementBoundsTransformSpec(
-                            motion = sharedTransitionMotionSpec,
-                            initialBounds = initialBounds,
-                            targetBounds = targetBounds,
-                            durationMillis = sharedTransitionMotionSpec.durationMillis,
-                        )
-                    } else {
-                        AppMotionTokens.spatialSpec()
-                    }
-                },
-                clipInOverlayDuringTransition = OverlayClip(sharedCoverShape),
-            )
-        }
-    } else {
-        modifier
-    }
-    PlayerAmbientLayout(playerModifier = playerContainerModifier) {
+    // 路线 A：大屏视频布局由 SettingsSharedContainerTransition / CompanionPaneMotion 接管，
+    // 不再订阅空置的 SharedTransitionScope / AnimatedVisibilityScope，也不再挂载未生效的 sharedBounds。
+    PlayerAmbientLayout(playerModifier = modifier) {
         if (playerContent != null) {
             playerContent(Modifier.fillMaxSize())
         } else {

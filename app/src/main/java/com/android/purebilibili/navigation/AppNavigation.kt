@@ -456,9 +456,14 @@ fun AppNavigation(
     }
     val videoActivityWindowVisible = if (initialVideoRoute != null) {
         // 原生 Dialog 会接管窗口焦点，但宿主页面仍可见，不能因此撤掉菜单。
+        // 分屏多窗口中未获焦的一侧可能停在 STARTED 但仍可见，同样保留活跃态。
         // 动画和逐帧工作继续在各自的 rememberVisualWorkActive 门控中检查焦点。
-        com.android.purebilibili.core.ui.LocalVisualWorkAllowed.current &&
-            navigationWindowLifecycle.isAtLeast(Lifecycle.State.RESUMED)
+        com.android.purebilibili.core.ui.adaptive.shouldTreatChildWindowAsVisible(
+            visualWorkAllowed = com.android.purebilibili.core.ui.LocalVisualWorkAllowed.current,
+            lifecycleState = navigationWindowLifecycle,
+            isInMultiWindowMode = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N &&
+                hostActivity.isInMultiWindowMode,
+        )
     } else true
     val windowConfiguration = androidx.compose.ui.platform.LocalConfiguration.current
     val windowDensity = androidx.compose.ui.platform.LocalDensity.current
@@ -1679,6 +1684,10 @@ fun AppNavigation(
                 useRecordedCardSource = useRecordedCardSource,
             )
             sharedFallback = session.sourceAnchor
+            // 报告已有独立 Web 窗口，先在当前导航栈完成卡片展开，避免再嵌套一个导航窗口。
+            if (sharedContainerFallbackEnabled && resolvedKey is BiliPaiNavKey.Web &&
+                com.android.purebilibili.feature.web.isAnnualReportUrl(resolvedKey.url)
+            ) return commitInApp()
             // 隐私受保护入口不拉起独立系统窗口，但保留 sharedFallback 交由应用内鉴权后播放共享容器动画。
             if (resolvedPrivacyAuthenticationEnabled != false &&
                 isPrivacyProtectedNavigationTarget(resolvedKey.toPrivacyNavigationTarget())
@@ -2698,7 +2707,6 @@ fun AppNavigation(
         val dynamicViewModel: DynamicViewModel = viewModel()
         val dynamicUnreadDisplay = rememberDynamicUnreadDisplay(
             visibleBottomBarItems = visibleBottomBarItems,
-            currentBottomNavItem = currentBottomNavItem,
             currentNavigation3Key = currentNavigation3Key,
             isInPipMode = isInPipMode,
             hostWindowFocused = hostWindowFocused,
@@ -3043,6 +3051,7 @@ fun AppNavigation(
             homeFeedScrollInProgressState = homeFeedScrollInProgressState,
         ) {
             com.android.purebilibili.feature.settings.highlights.UpdateHighlightsHost(
+                onAnnualReport = { report -> navigateToSystemCardWindowOrPush(report) },
                 allowAutomatic = !entryDialogsBlocked &&
                     com.android.purebilibili.feature.settings.highlights.isHomeRouteForAutomaticHighlights(
                         isMainHostTop = currentNavigation3Key == BiliPaiNavKey.MainHost,
@@ -4486,6 +4495,11 @@ fun AppNavigation(
                         onCommentSourceClick = { url -> openBilibiliLinkInNavigation3(url) },
                         onSearchClick = { navigateFromProfile(BiliPaiNavKey.Search()) },
                         onHistoryClick = { navigateFromProfile(BiliPaiNavKey.History) },
+                        onAnnualReportClick = { report ->
+                            val account = com.android.purebilibili.core.store.TokenManager.accountIdentity.value
+                            if ((account.mid ?: 0L) > 0L) navigateToSystemCardWindowOrPush(report)
+                            else pushNavigation3Key(BiliPaiNavKey.Login)
+                        },
                         onPersonalRecapClick = { pushNavigation3Key(BiliPaiNavKey.PersonalRecap) },
                         showHistoryService = shouldShowProfileHistoryService(
                             visibleBottomBarItems.map { it.name }
@@ -4616,6 +4630,13 @@ fun AppNavigation(
                                     navigation3BackStack.lastOrNull(),
                                 )
                             }
+                        }
+                    }
+
+                    androidx.compose.runtime.SideEffect {
+                        if (videoDetailPlaybackSessionActive) {
+                            (hostActivity as? com.android.purebilibili.feature.video.VideoActivity)
+                                ?.updateOwnedVideoBvid(videoKey.bvid)
                         }
                     }
 
@@ -7006,7 +7027,6 @@ private fun rememberNavigationWallpaperPalette(
 @Composable
 private fun rememberDynamicUnreadDisplay(
     visibleBottomBarItems: List<BottomNavItem>,
-    currentBottomNavItem: BottomNavItem,
     currentNavigation3Key: BiliPaiNavKey?,
     isInPipMode: Boolean,
     hostWindowFocused: Boolean,
@@ -7031,12 +7051,11 @@ private fun rememberDynamicUnreadDisplay(
     }
     val dynamicUnreadPollingEnabled = visibleBottomBarItems.contains(BottomNavItem.DYNAMIC) &&
         dynamicBadgeMode != com.android.purebilibili.core.store.UnreadBadgeMode.HIDDEN
-    val onDynamicPage = currentBottomNavItem == BottomNavItem.DYNAMIC
     val dynamicUnreadWorkActive = currentNavigation3Key == BiliPaiNavKey.MainHost &&
         !isInPipMode && hostWindowFocused && dynamicBadgeIdentity.mid != null &&
         navigationWindowLifecycle.isAtLeast(Lifecycle.State.RESUMED)
-    LaunchedEffect(dynamicBadgeIdentity, dynamicUnreadPollingEnabled, onDynamicPage, dynamicUnreadWorkActive) {
-        if (!dynamicUnreadPollingEnabled || onDynamicPage) {
+    LaunchedEffect(dynamicBadgeIdentity, dynamicUnreadPollingEnabled, dynamicUnreadWorkActive) {
+        if (!dynamicUnreadPollingEnabled) {
             dynamicUnreadCount = 0
             return@LaunchedEffect
         }

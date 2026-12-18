@@ -1498,7 +1498,8 @@ internal val updateHighlightCatalog: List<UpdateHighlight>
     release0130Highlights(663) + release0130Highlights(664) +
     release0131Highlights(665) + release0132Highlights(666) + release0133Highlights(667) +
     release0134Highlights(669) + release0136Highlights(672) + release0137Highlights(675) +
-    release0138Highlights(676) + release0139Highlights(677)
+    release0138Highlights(676) + release0139Highlights(677) + release0140Highlights(678) +
+    release0141Highlights(679) + release0142Highlights(682) + release0143Highlights(683)
 
 private fun supportAuthorHighlight(versionCode: Int): UpdateHighlight = UpdateHighlight(
     id = "support_author_polish_$versionCode",
@@ -1544,6 +1545,235 @@ private fun release0132Highlights(versionCode: Int): List<UpdateHighlight> = lis
         title = localizedString(R.string.release666_hl_comment_network_t, "评论层级、网络与动效细节优化"),
         description = localizedString(R.string.release666_hl_comment_network_d, "增强评论楼中楼预览层级背景区分，优化代理、DoH、CDN 预取竞速、封面预加载与卡片动效。"),
         icon = UpdateHighlightIcon.AUTO_FIX_HIGH,
+    ),
+)
+
+private fun release0141Highlights(versionCode: Int): List<UpdateHighlight> = listOf(
+    supportAuthorHighlight(versionCode),
+    UpdateHighlight(
+        id = "predictive_freeze_$versionCode",
+        introducedVersionCode = versionCode,
+        title = localizedString(R.string.release679_hl_predictive_freeze_t, "预测返回时冻结视频与番剧详情"),
+        description = localizedString(
+            R.string.release679_hl_predictive_freeze_d,
+            "手势期间保留当前画面、评论位置和播放器折叠状态；取消返回后从原内容继续，减少页面跳动，并修正番剧折叠栏播放状态。",
+        ),
+        icon = UpdateHighlightIcon.PREDICTIVE_BACK_GESTURE,
+    ),
+    UpdateHighlight(
+        id = "video_detail_settings_$versionCode",
+        introducedVersionCode = versionCode,
+        title = localizedString(R.string.release679_hl_video_detail_settings_t, "视频详情首帧与播放体验优化"),
+        description = localizedString(
+            R.string.release679_hl_video_detail_settings_d,
+            "提前缓存详情显示设置，稳定播放器、正文和弹幕的首帧布局，完善播放面板、相关推荐与返回过渡。",
+        ),
+        action = UpdateHighlightAction.OPEN_PLAYBACK_SETTINGS,
+        actionLabel = localizedString(R.string.release653_hl_player_action, "播放设置"),
+        icon = UpdateHighlightIcon.PLAY_CIRCLE,
+    ),
+    UpdateHighlight(
+        id = "space_compact_$versionCode",
+        introducedVersionCode = versionCode,
+        title = localizedString(R.string.release679_hl_space_compact_t, "UP 主空间信息与投稿更紧凑"),
+        description = localizedString(
+            R.string.release679_hl_space_compact_d,
+            "新增实名信息和关注列表查看，视频与图文二级标签改为紧凑宽度，长标签支持横向滚动。",
+        ),
+        icon = UpdateHighlightIcon.CREATOR_PROFILE,
+    ),
+    UpdateHighlight(
+        id = "data_network_$versionCode",
+        introducedVersionCode = versionCode,
+        title = localizedString(R.string.release679_hl_data_network_t, "省流量封面与网络边界优化"),
+        description = localizedString(
+            R.string.release679_hl_data_network_d,
+            "省流量模式可进一步降低全局封面清晰度；加固 WebView Cookie 边界，并完善插件标签过滤的并发、退避与列表回填。",
+        ),
+        icon = UpdateHighlightIcon.NETWORK_SHIELD,
+    ),
+    UpdateHighlight(
+        id = "search_motion_$versionCode",
+        introducedVersionCode = versionCode,
+        title = localizedString(R.string.release679_hl_search_motion_t, "搜索与列表交互细节打磨"),
+        description = localizedString(
+            R.string.release679_hl_search_motion_d,
+            "搜索历史改用历史记录图标并适配多种图标族，顶部搜索框接入全局拖拽反馈；优化异步列表动效和胶囊标签布局。",
+        ),
+        icon = UpdateHighlightIcon.SEARCH,
+    ),
+)
+
+private fun release0142Highlights(versionCode: Int): List<UpdateHighlight> = listOf(
+    supportAuthorHighlight(versionCode),
+    UpdateHighlight(
+        id = "return_surface_$versionCode",
+        introducedVersionCode = versionCode,
+        title = localizedString(R.string.release682_hl_return_surface_t, "共享转场与返回播放更稳定"),
+        description = localizedString(
+            R.string.release682_hl_return_surface_d,
+            "视频、番剧与直播返回时保留当前画面与弹幕，取消返回可继续原内容；快速切换全屏时按实际窗口尺寸过渡，减少黑帧、拉伸和重复缩放。",
+        ),
+        icon = UpdateHighlightIcon.PREDICTIVE_BACK_GESTURE,
+    ),
+    UpdateHighlight(
+        id = "fullscreen_comments_$versionCode",
+        introducedVersionCode = versionCode,
+        title = localizedString(R.string.release682_hl_fullscreen_comments_t, "大屏全屏评论与播放器衔接"),
+        description = localizedString(
+            R.string.release682_hl_fullscreen_comments_d,
+            "大屏或近平屏进入全屏后仍可打开评论面板；播放器使用真实宿主尺寸布局，并改善评论区玻璃背景和全屏进出时的画面衔接。",
+        ),
+        action = UpdateHighlightAction.OPEN_PLAYBACK_SETTINGS,
+        actionLabel = localizedString(R.string.release653_hl_player_action, "播放设置"),
+        icon = UpdateHighlightIcon.PLAY_CIRCLE,
+    ),
+    UpdateHighlight(
+        id = "filter_backfill_$versionCode",
+        introducedVersionCode = versionCode,
+        title = localizedString(R.string.release682_hl_filter_backfill_t, "标签屏蔽先展示后回填"),
+        description = localizedString(
+            R.string.release682_hl_filter_backfill_d,
+            "首页、搜索和相关推荐会先显示内容，标签规则解析完成后再移除命中视频并保留当前顺序；搜索刷新或切换账号不会带入旧会话结果。",
+        ),
+        action = UpdateHighlightAction.OPEN_PLUGINS_SETTINGS,
+        actionLabel = localizedString(R.string.settings_category_plugins_title, "插件中心"),
+        icon = UpdateHighlightIcon.CONTENT_CUT,
+    ),
+    UpdateHighlight(
+        id = "side_dock_actions_$versionCode",
+        introducedVersionCode = versionCode,
+        title = localizedString(R.string.release682_hl_side_dock_actions_t, "侧边 Dock 悬浮与卡片操作修复"),
+        description = localizedString(
+            R.string.release682_hl_side_dock_actions_d,
+            "侧边 Dock 继续悬浮在视频流上方，最右列视频的三点菜单可以正常点击。",
+        ),
+        action = UpdateHighlightAction.OPEN_HOME_SETTINGS,
+        actionLabel = localizedString(R.string.w16a_hl_home_settings_btn, "首页设置"),
+        icon = UpdateHighlightIcon.HOME,
+    ),
+    UpdateHighlight(
+        id = "indicator_media_controls_$versionCode",
+        introducedVersionCode = versionCode,
+        title = localizedString(R.string.release682_hl_indicator_media_controls_t, "底栏、分区与媒体按键修复"),
+        description = localizedString(
+            R.string.release682_hl_indicator_media_controls_d,
+            "恢复分区侧栏液态玻璃指示器的完整点击区域，修正底栏指示高光，并让耳机与媒体按键在抬起时触发，减少重复控制。",
+        ),
+        action = UpdateHighlightAction.OPEN_BOTTOM_BAR_SETTINGS,
+        actionLabel = localizedString(R.string.w16a_hl_bar_settings_btn, "底栏设置"),
+        icon = UpdateHighlightIcon.TUNE,
+    ),
+)
+
+private fun release0143Highlights(versionCode: Int): List<UpdateHighlight> = listOf(
+    supportAuthorHighlight(versionCode),
+    UpdateHighlight(
+        id = "settings_preview_$versionCode",
+        introducedVersionCode = versionCode,
+        title = localizedString(R.string.release683_hl_settings_t, "设置分页与外观预览"),
+        description = localizedString(
+            R.string.release683_hl_settings_d,
+            "外观、首页、底栏与动效设置拆分为二级详情页，支持布局、卡片、壁纸、液态玻璃与渐进模糊预览；外观场景预设可先预览再应用，并支持撤销。",
+        ),
+        action = UpdateHighlightAction.OPEN_APPEARANCE_SETTINGS,
+        badge = localizedString(R.string.w16a_hl_app_exp_badge, "外观体验"),
+        actionLabel = localizedString(R.string.w16a_hl_app_settings_btn, "外观设置"),
+        icon = UpdateHighlightIcon.TUNE,
+    ),
+    UpdateHighlight(
+        id = "video_page_story_$versionCode",
+        introducedVersionCode = versionCode,
+        title = localizedString(R.string.release683_hl_story_t, "视频页刷视频入口可关闭"),
+        description = localizedString(
+            R.string.release683_hl_story_d,
+            "播放设置可隐藏视频页的“竖屏”按钮，上滑全屏只看当前视频；单视频全屏保留完整播放控件与退出键。",
+        ),
+        action = UpdateHighlightAction.OPEN_PLAYBACK_SETTINGS,
+        badge = localizedString(R.string.w16a_hl_pb_opt_badge, "播放优化"),
+        actionLabel = localizedString(R.string.release653_hl_player_action, "播放设置"),
+        icon = UpdateHighlightIcon.PLAY_CIRCLE,
+    ),
+    UpdateHighlight(
+        id = "multi_window_uploads_$versionCode",
+        introducedVersionCode = versionCode,
+        title = localizedString(R.string.release683_hl_multi_window_t, "分屏多窗口与平板投稿优化"),
+        description = localizedString(
+            R.string.release683_hl_multi_window_d,
+            "分屏副窗复用已有视频窗口并支持窗口内全屏，返回首页只关闭副窗；平板 UP 主投稿独立分页，图片预览与状态胶囊按窗口隔离。",
+        ),
+        badge = localizedString(R.string.w16a_hl_vis_badge, "视觉交互"),
+        icon = UpdateHighlightIcon.FOLDABLE_HINGE,
+    ),
+    UpdateHighlight(
+        id = "playback_network_$versionCode",
+        introducedVersionCode = versionCode,
+        title = localizedString(R.string.release683_hl_playback_network_t, "起播画质与网络更稳"),
+        description = localizedString(
+            R.string.release683_hl_playback_network_d,
+            "起播画质补查改为后台异步合并，不阻塞首帧；新增流式 JSON 解码、独立图片连接池，更新检查支持 GitHub 镜像回退与取消控制。",
+        ),
+        action = UpdateHighlightAction.OPEN_PLAYBACK_SETTINGS,
+        badge = localizedString(R.string.w16a_hl_stab_badge, "稳定性"),
+        actionLabel = localizedString(R.string.release653_hl_player_action, "播放设置"),
+        icon = UpdateHighlightIcon.NETWORK_SHIELD,
+    ),
+    UpdateHighlight(
+        id = "return_motion_$versionCode",
+        introducedVersionCode = versionCode,
+        title = localizedString(R.string.release683_hl_return_motion_t, "返回锚点与共享转场收敛"),
+        description = localizedString(
+            R.string.release683_hl_return_motion_d,
+            "返回列表时保持原滚动锚点，统一视频、直播、番剧、动态、专栏与设置的容器转场；首页、分区和“我的”内容继续铺到悬浮 Dock 下方。",
+        ),
+        action = UpdateHighlightAction.OPEN_HOME_SETTINGS,
+        badge = localizedString(R.string.w16a_hl_nav_gest_badge, "导航手势"),
+        actionLabel = localizedString(R.string.w16a_hl_home_settings_btn, "首页设置"),
+        icon = UpdateHighlightIcon.PREDICTIVE_BACK_GESTURE,
+    ),
+)
+
+private fun release0140Highlights(versionCode: Int): List<UpdateHighlight> = listOf(
+    supportAuthorHighlight(versionCode),
+    UpdateHighlight(
+        id = "live_route_probe_$versionCode",
+        introducedVersionCode = versionCode,
+        title = localizedString(R.string.release678_hl_live_route_probe_t, "直播间新增线路测速"),
+        description = localizedString(
+            R.string.release678_hl_live_route_probe_d,
+            "可探测并一键切换至实测最快的直播线路，连接失败与冷却状态也有明确提示。",
+        ),
+        icon = UpdateHighlightIcon.AUTO_FIX_HIGH,
+    ),
+    UpdateHighlight(
+        id = "live_room_refactor_$versionCode",
+        introducedVersionCode = versionCode,
+        title = localizedString(R.string.release678_hl_live_room_refactor_t, "直播间交互全面打磨"),
+        description = localizedString(
+            R.string.release678_hl_live_room_refactor_d,
+            "重构直播间页面，优化醒目留言、粉丝勋章面板、控制层与新消息回到底部的体验。",
+        ),
+        icon = UpdateHighlightIcon.PLAY_CIRCLE,
+    ),
+    UpdateHighlight(
+        id = "live_follow_search_danmaku_$versionCode",
+        introducedVersionCode = versionCode,
+        title = localizedString(R.string.release678_hl_live_follow_search_danmaku_t, "关注直播、搜索与弹幕更稳"),
+        description = localizedString(
+            R.string.release678_hl_live_follow_search_danmaku_d,
+            "完善关注直播分页、直播搜索与表情数据，并改进直播弹幕连接的稳定性。",
+        ),
+        icon = UpdateHighlightIcon.NOTIFICATIONS,
+    ),
+    UpdateHighlight(
+        id = "shared_transition_polish_$versionCode",
+        introducedVersionCode = versionCode,
+        title = localizedString(R.string.release678_hl_shared_transition_polish_t, "共享转场与跟手返回打磨"),
+        description = localizedString(
+            R.string.release678_hl_shared_transition_polish_d,
+            "优化共享容器转场落点、自由跟手返回物理与悬浮底栏表现，直播卡片转场更连贯。",
+        ),
+        icon = UpdateHighlightIcon.TRANSITION_CURVE,
     ),
 )
 

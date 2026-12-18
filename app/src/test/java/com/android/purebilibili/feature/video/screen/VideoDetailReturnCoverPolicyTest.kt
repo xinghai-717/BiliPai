@@ -541,6 +541,15 @@ class VideoDetailReturnCoverPolicyTest {
                 entryOwnsCardTransition = true,
             )
         )
+        assertFalse(
+            shouldTreatVideoDetailCardExitAsReturning(
+                isExitTransitionInProgress = true,
+                sharedBoundsActive = true,
+                keepLoadedContentForBackPreview = false,
+                entryOwnsCardTransition = true,
+                isCommittedCardReturn = false,
+            )
+        )
     }
 
     @Test
@@ -739,6 +748,33 @@ class VideoDetailReturnCoverPolicyTest {
     }
 
     @Test
+    fun uncommittedPredictiveGestureKeepsCollapsedPlayerInPlace() {
+        assertFalse(
+            shouldExpandPlayerViewportForSharedReturn(
+                isExitTransitionInProgress = true,
+                isReturnGestureInProgress = true,
+                isPredictiveBackGestureInProgress = true,
+            )
+        )
+        assertFalse(
+            shouldExpandPlayerViewportForSharedReturn(
+                isExitTransitionInProgress = true,
+                isReturnGestureInProgress = false,
+                isGestureRestoreInProgress = true,
+                isPredictiveBackGestureInProgress = true,
+            )
+        )
+        assertTrue(
+            shouldExpandPlayerViewportForSharedReturn(
+                isExitTransitionInProgress = true,
+                isReturnGestureInProgress = false,
+                isCommittedCardReturn = true,
+                isPredictiveBackGestureInProgress = true,
+            )
+        )
+    }
+
+    @Test
     fun exitTransitionInProgressFallsBackToCardClockReturning() {
         assertTrue(
             shouldTreatVideoDetailExitTransitionInProgress(
@@ -818,6 +854,38 @@ class VideoDetailReturnCoverPolicyTest {
                 detailShellSharedBoundsEnabled = true,
                 hasAnimatedVisibilityScope = true,
                 keepLoadedContentForBackPreview = false,
+            )
+        )
+    }
+
+    @Test
+    fun `predictive back keeps comment content still until return commits`() {
+        assertTrue(
+            shouldFreezeVideoDetailSecondaryContentDuringBackGesture(
+                isCommittedCardReturn = false,
+                isExitTransitionInProgress = false,
+                predictiveBackFrozen = true,
+            )
+        )
+        assertTrue(
+            shouldFreezeVideoDetailSecondaryContentDuringBackGesture(
+                isCommittedCardReturn = false,
+                isExitTransitionInProgress = true,
+                predictiveBackFrozen = false,
+            )
+        )
+        assertFalse(
+            shouldFreezeVideoDetailSecondaryContentDuringBackGesture(
+                isCommittedCardReturn = true,
+                isExitTransitionInProgress = true,
+                predictiveBackFrozen = true,
+            )
+        )
+        assertFalse(
+            shouldFreezeVideoDetailSecondaryContentDuringBackGesture(
+                isCommittedCardReturn = false,
+                isExitTransitionInProgress = false,
+                predictiveBackFrozen = false,
             )
         )
     }

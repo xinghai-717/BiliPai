@@ -52,14 +52,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.zIndex
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.android.purebilibili.core.store.HomeSettings
 import com.android.purebilibili.core.store.SettingsManager
 import com.android.purebilibili.core.ui.AppSurfaceTokens
-import com.android.purebilibili.core.ui.LocalAnimatedVisibilityScope
 import com.android.purebilibili.core.ui.LocalAppThemeConfig
 import com.android.purebilibili.core.ui.LocalComponentMotionEnabled
-import com.android.purebilibili.core.ui.LocalSharedTransitionScope
 import com.android.purebilibili.core.ui.LocalSystemReduceMotion
 import com.android.purebilibili.core.ui.components.AppGlassMenuSource
 import com.android.purebilibili.core.ui.rememberAppPlayerChromeProfile
@@ -97,6 +94,7 @@ import com.android.purebilibili.feature.video.viewmodel.VideoPlaybackUiState
 import com.android.purebilibili.feature.video.viewmodel.VideoPlaybackViewModel
 import com.android.purebilibili.navigation3.LocalNavigationSharedContainerDestination
 import com.android.purebilibili.navigation3.LocalVideoFreeDragRegionState
+import com.android.purebilibili.navigation3.LocalVideoDetailPredictiveBackFrozen
 import com.android.purebilibili.navigation3.createVideoFreeDragNestedScrollObserver
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.CoroutineScope
@@ -207,7 +205,7 @@ internal class VideoDetailPhoneInlineLayoutParams(
     val navigationOwnsEntryMotion: Boolean,
     val isTransitionFinished: Boolean,
     val entryRelatedReady: Boolean,
-    val entryDanmakuEnabled: Boolean?,
+    val headerSettings: SettingsManager.VideoDetailHeaderSettings?,
     val detailRelatedVisibility: DetailRelatedVisibility,
     val detachSecondaryContentForReturn: Boolean,
     val homeSettings: HomeSettings,
@@ -371,6 +369,16 @@ internal fun BoxScope.VideoDetailPhoneInlineLayout(
                 } else {
                     VideoCardTransitionBackgroundPhase.IDLE
                 }
+                val returnGestureInProgress =
+                    params.entryOwnsMiuixCardTransition &&
+                        params.videoCardDepthBackgroundState
+                            .isReturnGestureInProgressProvider()
+                val gestureRestoreInProgress =
+                    params.entryOwnsMiuixCardTransition &&
+                        params.videoCardDepthBackgroundState
+                            .isGestureRestoreInProgressProvider()
+                val predictiveBackGestureInProgress =
+                    miuixGesture || returnGestureInProgress || gestureRestoreInProgress
                 shouldExpandPlayerViewportForSharedReturn(
                     navigationOwnsSharedContainer = navigationOwnsSharedContainer,
                     isCommittedCardReturn = params.isCommittedCardReturn,
@@ -380,20 +388,13 @@ internal fun BoxScope.VideoDetailPhoneInlineLayout(
                         (ownsExitTransition && params.isExitTransitionInProgress) ||
                             miuixGesture ||
                             phase == VideoCardTransitionBackgroundPhase.RETURNING,
-                    isReturnGestureInProgress =
-                        (
-                            params.entryOwnsMiuixCardTransition &&
-                                params.videoCardDepthBackgroundState
-                                    .isReturnGestureInProgressProvider()
-                            ) || miuixGesture,
-                    isGestureRestoreInProgress =
-                        params.entryOwnsMiuixCardTransition &&
-                            params.videoCardDepthBackgroundState
-                                .isGestureRestoreInProgressProvider(),
+                    isReturnGestureInProgress = returnGestureInProgress || miuixGesture,
+                    isGestureRestoreInProgress = gestureRestoreInProgress,
                     sharedReturnLikely = params.detailShellSharedBoundsEnabled ||
                         params.sharedBoundsActive ||
                         params.liveReturnMorph ||
                         (params.entryOwnsMiuixCardTransition && miuixReturnState.enabled),
+                    isPredictiveBackGestureInProgress = predictiveBackGestureInProgress,
                 )
             }
         }
@@ -470,9 +471,7 @@ internal fun BoxScope.VideoDetailPhoneInlineLayout(
             onDispose { videoFreeDragRegion?.clear() }
         }
 
-        val phoneTheaterModePreferred by SettingsManager
-            .getPhoneTheaterModeEnabled(params.context)
-            .collectAsStateWithLifecycle(initialValue = false)
+        val phoneTheaterModePreferred = params.headerSettings?.phoneTheaterMode == true
         val isPhoneTheaterActive = resolvePhoneTheaterModeActive(
             requested = phoneTheaterModePreferred,
             useTabletLayout = params.useTabletLayout,
@@ -623,66 +622,9 @@ private fun VideoDetailPhonePlayerAmbientHost(
         screenWidthDp.coerceAtLeast(1.dp)
     }
 
-    val sharedTransitionScope = LocalSharedTransitionScope.current
-    val animatedVisibilityScope = LocalAnimatedVisibilityScope.current
-    val coverSharedElementSourceRoute = resolveForcedReturnCoverSharedElementSourceRoute(
-        params.sourceRouteForSharedElement
-    )
-
-    val isFullscreenTarget = params.activeVideoSharedTransitionVisualSpec.fillTargetViewport
-    val attachPlayerCoverSharedBounds = shouldAttachVideoDetailCoverSharedBounds(
-        coverSharedBoundsEnabled =
-            shouldEnableVideoCoverSharedTransition(
-                transitionEnabled = params.detailChildTransitionEnabled,
-                hasSharedTransitionScope = sharedTransitionScope != null,
-                hasAnimatedVisibilityScope = animatedVisibilityScope != null,
-            ) && params.activeVideoSharedTransitionVisualSpec.useCoverSharedBounds,
-        detailShellSharedBoundsEnabled = params.detailShellSharedBoundsEnabled,
-        immediatePlayback = params.videoSharedPlaybackIntent == VideoSharedTransitionPlaybackIntent.ImmediatePlayback,
-        forceCoverOnlyForReturn = params.forceCoverOnlyForReturn,
-    )
-    val playerContainerModifier = if (attachPlayerCoverSharedBounds) {
-        with(requireNotNull(sharedTransitionScope)) {
-            Modifier.sharedBounds(
-                sharedContentState = rememberSharedContentState(
-                    key = videoCoverSharedElementKey(
-                        params.bvid,
-                        sourceRoute = coverSharedElementSourceRoute,
-                    )
-                ),
-                animatedVisibilityScope = requireNotNull(animatedVisibilityScope),
-                boundsTransform = { initialBounds, targetBounds ->
-                    val duration = if (
-                        params.homeSharedTransitionMotionSpec.enabled && isFullscreenTarget
-                    ) {
-                        params.homeSharedTransitionMotionSpec.fullscreenDurationMillis
-                    } else {
-                        params.homeSharedTransitionMotionSpec.durationMillis
-                    }
-                    videoSharedElementBoundsTransformSpec(
-                        motion = params.homeSharedTransitionMotionSpec,
-                        initialBounds = initialBounds,
-                        targetBounds = targetBounds,
-                        durationMillis = duration,
-                    )
-                },
-                resizeMode = resolveVideoCardSharedBoundsResizeMode(
-                    fillFullscreenShell = isFullscreenTarget,
-                ),
-                clipInOverlayDuringTransition = OverlayClip(
-                    RoundedCornerShape(
-                        resolveVideoDetailShellOverlayCornerDp(
-                            visualSpec = params.activeVideoSharedTransitionVisualSpec,
-                            liveReturnMorph = params.liveReturnMorph,
-                            isReturningVisualState = params.useReturningVideoDetailVisualState,
-                        ).dp
-                    )
-                ),
-            )
-        }
-    } else {
-        Modifier
-    }
+    // 路线 A：视频详情与来源卡的一镜到底由 SettingsSharedContainerTransition 确定性图层容器唯一接管，
+    // 不再订阅空置的 SharedTransitionScope / AnimatedVisibilityScope，也不再挂载未生效的 cover sharedBounds。
+    val playerContainerModifier: Modifier = Modifier
 
     val residentCoverImageRequest = rememberVideoDetailResidentCoverRequest(
         context = params.context,
@@ -889,6 +831,7 @@ private fun VideoDetailPhonePlayerAmbientHost(
             miuixLandingState = miuixLandingState,
             videoCardDepthBackgroundState = params.videoCardDepthBackgroundState,
             phoneReturnGeometry = phoneReturnGeometry,
+            isCommittedCardReturn = params.isCommittedCardReturn,
             modifier = Modifier.fillMaxSize(),
         )
         if (toolbarStage != CollapsedToolbarStage.Hidden) {
@@ -921,6 +864,11 @@ private fun VideoDetailPhoneBodyRevealContainer(
     miuixLandingState: MiuixVideoCardTransitionState,
 ) {
     val isLeaving = params.useReturningVideoDetailVisualState
+    val freezePredictiveBackContent = shouldFreezeVideoDetailSecondaryContentDuringBackGesture(
+        isCommittedCardReturn = params.isCommittedCardReturn,
+        isExitTransitionInProgress = params.isExitTransitionInProgress,
+        predictiveBackFrozen = LocalVideoDetailPredictiveBackFrozen.current,
+    )
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -933,7 +881,9 @@ private fun VideoDetailPhoneBodyRevealContainer(
                 params.wallpaperCardBackingAlpha,
             )
             .drawWithContent {
-                val reveal = if (params.entryHeroDriver != null &&
+                val reveal = if (freezePredictiveBackContent) {
+                    1f
+                } else if (params.entryHeroDriver != null &&
                     params.videoCardDepthBackgroundState.phaseProvider() == VideoCardTransitionBackgroundPhase.OPENING
                 ) resolveVideoCardDetailChromeAlpha(
                     params.entryHeroDriver.progressProvider(),
@@ -959,7 +909,13 @@ private fun VideoDetailPhoneBodyRevealContainer(
                     (if (params.scopedHeroDriver.enabled) params.entryOwnsMiuixCardTransition
                     else params.liveReturnMorph || params.detailShellSharedBoundsEnabled) &&
                         !holdFullyOpaque
-                if (useMorphSecondaryYield) {
+                if (freezePredictiveBackContent) {
+                    alpha = 1f
+                    scaleX = 1f
+                    scaleY = 1f
+                    clip = false
+                    translationY = 0f
+                } else if (useMorphSecondaryYield) {
                     val frame = resolveVideoCardSecondaryContentVisualFrame(
                         morphDepthProgress = params.videoCardDepthBackgroundState.progressProvider(),
                         phase = params.videoCardDepthBackgroundState.phaseProvider(),
@@ -1003,7 +959,7 @@ private fun VideoDetailPhoneBodyRevealContainer(
             isLeaving = isLeaving,
             deferVideoDetailEntryContent = params.deferVideoDetailEntryContent,
             entryRelatedReady = params.entryRelatedReady,
-            danmakuSettingReady = params.entryDanmakuEnabled != null,
+            headerSettings = params.headerSettings,
             detailRelatedVisibility = params.detailRelatedVisibility,
             suppressPhoneDetailBodyForDirectPortrait = params.suppressPhoneDetailBodyForDirectPortrait,
             detachSecondaryContentForReturn = params.detachSecondaryContentForReturn,

@@ -710,4 +710,87 @@ class SharedContainerFreeDragTest {
             ),
         )
     }
+
+    @Test
+    fun sharedContainerReturnLandingDispatchesOnceForCommittedReturnsRegardlessOfFreeDrag() {
+        // Still hidden above handoff window (0.03f) -> waits until near reveal so cushion does not play unseen.
+        assertFalse(
+            shouldDispatchSharedContainerReturnLanding(
+                returning = true,
+                committedReturn = true,
+                hasValidSource = true,
+                landingDispatched = false,
+                openFraction = 0.03f,
+                reducedMotion = false,
+                durationScale = 1f,
+            ),
+        )
+        // Committed return entering reveal handoff window dispatches once.
+        assertTrue(
+            shouldDispatchSharedContainerReturnLanding(
+                returning = true,
+                committedReturn = true,
+                hasValidSource = true,
+                landingDispatched = false,
+                openFraction = 0.006f,
+                reducedMotion = false,
+                durationScale = 1f,
+            ),
+        )
+        // Already dispatched -> never fires twice.
+        assertFalse(
+            shouldDispatchSharedContainerReturnLanding(
+                returning = true,
+                committedReturn = true,
+                hasValidSource = true,
+                landingDispatched = true,
+                openFraction = 0.001f,
+                reducedMotion = false,
+                durationScale = 1f,
+            ),
+        )
+        assertFalse(
+            shouldDispatchSharedContainerReturnLanding(
+                returning = true,
+                committedReturn = false,
+                hasValidSource = true,
+                landingDispatched = false,
+                openFraction = 0.004f,
+                reducedMotion = false,
+                durationScale = 1f,
+            ),
+        )
+        // Reduced motion or disabled animator scale -> skipped.
+        assertFalse(
+            shouldDispatchSharedContainerReturnLanding(
+                returning = true,
+                committedReturn = true,
+                hasValidSource = true,
+                landingDispatched = false,
+                openFraction = 0.004f,
+                reducedMotion = true,
+                durationScale = 1f,
+            ),
+        )
+        assertFalse(
+            shouldDispatchSharedContainerReturnLanding(
+                returning = true,
+                committedReturn = true,
+                hasValidSource = true,
+                landingDispatched = false,
+                openFraction = 0.004f,
+                reducedMotion = false,
+                durationScale = 0f,
+            ),
+        )
+        // Free-drag fling back toward source card retains 2D speed even when radial settle velocity is 0.
+        val speed = resolveSharedContainerReturnLandingVelocity(
+            settleReleaseVelocity = 0f,
+            gestureVelocityX = -1800f,
+            gestureVelocityY = 1200f,
+            hostWidthPx = 1080f,
+            hostHeightPx = 2400f,
+        )
+        assertTrue("2D fling speed should drive landing impulse ($speed)", speed > 2.4f)
+    }
 }

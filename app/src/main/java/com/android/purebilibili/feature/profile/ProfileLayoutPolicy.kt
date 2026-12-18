@@ -102,28 +102,6 @@ internal fun resolveProfileIdentityStatsTopPx(
 internal const val PROFILE_TABLET_DYNAMIC_MAX_WIDTH_DP = 640
 internal const val PROFILE_TABLET_DYNAMIC_MEDIA_MAX_WIDTH_DP = 320
 
-internal data class ProfileDockClearanceDp(
-    val leftDp: Float,
-    val rightDp: Float,
-)
-
-internal fun resolveProfileDockClearanceDp(
-    dockOnLeft: Boolean?,
-    dockWidthDp: Float,
-    edgePaddingDp: Float,
-    safeEdgeDp: Float,
-): ProfileDockClearanceDp {
-    if (dockOnLeft == null || dockWidthDp <= 0f) {
-        return ProfileDockClearanceDp(leftDp = 0f, rightDp = 0f)
-    }
-    val clearance = (dockWidthDp + edgePaddingDp + 8f + safeEdgeDp).coerceAtLeast(0f)
-    return if (dockOnLeft) {
-        ProfileDockClearanceDp(leftDp = clearance, rightDp = 0f)
-    } else {
-        ProfileDockClearanceDp(leftDp = 0f, rightDp = clearance)
-    }
-}
-
 internal fun resolveProfileTabletBannerHeightDp(
     topBarInsetDp: Float,
     revealHeightDp: Int,
@@ -142,19 +120,22 @@ internal fun resolveProfileTabletBannerParallaxShiftPx(
 
 internal fun resolveProfileTabletScrollOffsetPx(
     railScrollPx: Int,
-    feedFirstVisibleItemIndex: Int,
-    feedFirstVisibleItemScrollOffset: Int,
-    approximateRowHeightPx: Float = 180f,
+    feedScrollPx: Float,
 ): Float {
-    val feedScrollPx = if (feedFirstVisibleItemIndex > 0) {
-        maxOf(
-            approximateRowHeightPx * feedFirstVisibleItemIndex + feedFirstVisibleItemScrollOffset,
-            PROFILE_PINNED_TOP_CHROME_FADE_RANGE_PX.toFloat() * 3f,
-        )
-    } else {
-        feedFirstVisibleItemScrollOffset.toFloat().coerceAtLeast(0f)
+    return maxOf(
+        railScrollPx.toFloat().coerceAtLeast(0f),
+        feedScrollPx.takeIf { it.isFinite() }?.coerceAtLeast(0f) ?: 0f,
+    )
+}
+
+internal fun resolveProfileTabletFeedScrollOffsetPx(
+    bodyItemOffsetPx: Int?,
+    stickyHeaderHeightPx: Int,
+): Float {
+    if (bodyItemOffsetPx == null || stickyHeaderHeightPx < 0) {
+        return 0f
     }
-    return maxOf(railScrollPx.toFloat().coerceAtLeast(0f), feedScrollPx)
+    return (stickyHeaderHeightPx - bodyItemOffsetPx).coerceAtLeast(0).toFloat()
 }
 
 internal fun resolveProfileTabletTopChromeProgress(

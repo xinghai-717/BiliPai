@@ -218,6 +218,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.android.purebilibili.core.player.PlayerVolumeController
 import com.android.purebilibili.core.player.rememberPlaybackWindowMinimumLifecycle
 import com.android.purebilibili.core.ui.LocalVisualWorkAllowed
+import com.android.purebilibili.core.ui.shouldKeepPlayerDanmakuWorkForReturn
 import coil3.BitmapImage
 import com.android.purebilibili.feature.video.ui.overlay.InlineStatusBarImage
 import com.android.purebilibili.feature.video.ui.overlay.rememberVideoDetailOpeningCoverImage
@@ -835,10 +836,6 @@ internal fun VideoPlayerDanmakuPoolHost(
     )
 }
 
-// 相关推荐/同页切集后新播放器 duration 就绪等待参数：
-// 最长等待 4s（20 × 200ms），超时按当前可用值加载（仓库层会回退）。
-private const val DANMAKU_DURATION_WAIT_ATTEMPTS = 20
-private const val DANMAKU_DURATION_WAIT_INTERVAL_MS = 200L
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 internal fun VideoPlayerSection(
@@ -1075,6 +1072,7 @@ private fun VideoPlayerSectionContent(
         com.android.purebilibili.core.store.SettingsManager.getPlayerInteractionSettings(context)
     }.collectAsStateWithLifecycle(
             initialValue = com.android.purebilibili.core.store.PlayerInteractionSettings(
+                videoPageStoryEnabled = false,
                 longPressSpeedLockEnabled = com.android.purebilibili.core.store.SettingsManager
                     .getLongPressSpeedLockEnabledSync(context),
                 longPressSpeedLockFeedbackEnabled = com.android.purebilibili.core.store.SettingsManager
@@ -1495,9 +1493,10 @@ private fun VideoPlayerSectionContent(
         }
     }
 
-    // [新增] 共享元素过渡支持
-    val sharedTransitionScope = com.android.purebilibili.core.ui.LocalSharedTransitionScope.current
-    val animatedVisibilityScope = com.android.purebilibili.core.ui.LocalAnimatedVisibilityScope.current
+    // 路线 A：播放器一镜到底由 SettingsSharedContainerTransition 确定性图层容器唯一接管，
+    // 不再在热路径订阅空置的 SharedTransitionScope / AnimatedVisibilityScope。
+    val sharedTransitionScope: SharedTransitionScope? = null
+    val animatedVisibilityScope: AnimatedVisibilityScope? = null
     val hapticsAndDrawerState = rememberVideoPlayerHapticsAndDrawerState(
         player = playerState.player,
         uiState = uiState,
@@ -1772,6 +1771,7 @@ private fun VideoPlayerSectionContent(
     )
     val adaptiveInfo = com.android.purebilibili.core.util.LocalAppWindowAdaptiveInfo.current
     var playerTopInWindowPx by remember { mutableIntStateOf(0) }
+    var playerHostSizePx by remember { mutableStateOf(IntSize.Zero) }
     // Tabletop 的媒体层共用上屏视口；控制栏仍在整窗底部，玻璃、MD3、Miuix 使用同一边界。
     // 位置只在测量阶段读取，铰链窗口坐标需扣除播放器实际起点。
     val tabletopPlayback = isFullscreen && !isInPipMode &&
@@ -1861,6 +1861,10 @@ private fun VideoPlayerSectionContent(
                 danmakuTapCoordinates.value = it
                 val bounds = it.boundsInWindow()
                 playerTopInWindowPx = bounds.top.roundToInt()
+                val hostSize = IntSize(bounds.width.roundToInt(), bounds.height.roundToInt())
+                if (hostSize != playerHostSizePx) {
+                    playerHostSizePx = hostSize
+                }
                 val rootBounds = it.findRootCoordinates().boundsInWindow()
                 playerInViewport = it.isAttached && bounds.width > 0f && bounds.height > 0f && bounds.overlaps(rootBounds)
                 playerRightInWindow = it.boundsInWindow().right.roundToInt()
@@ -2260,6 +2264,7 @@ private fun VideoPlayerSectionContent(
                 actions = actions,
                 uiState = uiState,
                 runtime = VideoPlayerSuccessOverlayRuntime(
+                    videoPageStoryEnabled = playerInteractionSettings.videoPageStoryEnabled,
                     context = context,
                     scope = scope,
                     settingsScope = settingsScope,
@@ -2268,6 +2273,7 @@ private fun VideoPlayerSectionContent(
                     adaptiveInfo = adaptiveInfo,
                     playerInsightMode = playerInsightMode,
                     measuredPlayerViewportSize = measuredPlayerViewportSize,
+                    playerHostSizePx = playerHostSizePx,
                     uiLayoutWidthDp = uiLayoutWidthDp,
                     showControls = showControls,
                     onShowControlsChange = { showControls = it },
@@ -2982,6 +2988,7 @@ private fun BoxScope.VideoPlayerOutputAndCoverStage(
         hostLifecycleStarted = hostLifecycleStarted,
         playerInViewport = playerInViewport,
         forceCoverDuringReturnAnimation = forceCoverDuringReturnAnimation,
+        effectiveSharedSurfaceVisible = revealState.effectiveSharedSurfaceVisible,
         requiresHdrSurface = revealState.requiresHdrSurface,
         controlsVisible = showControlsState,
         observedIsPlaying = observedIsPlaying,
@@ -3035,10 +3042,18 @@ private fun rememberVideoPlayerDanmakuRuntime(
     // 两份设置均提前读取，切换全屏时直接使用对应配置。
     val inlineDanmakuSettings by remember(context) {
         SettingsManager.getDanmakuSettings(context, DanmakuSettingsScope.PORTRAIT)
-    }.collectAsStateWithLifecycle<DanmakuSettings?>(initialValue = null, lifecycle = lifecycleOwner.lifecycle)
+    }.collectAsStateWithLifecycle<DanmakuSettings?>(
+        initialValue = com.android.purebilibili.core.store.danmaku.DanmakuSettingsStore
+            .getCachedDanmakuSettings(DanmakuSettingsScope.PORTRAIT),
+        lifecycle = lifecycleOwner.lifecycle,
+    )
     val fullscreenDanmakuSettings by remember(context) {
         SettingsManager.getDanmakuSettings(context, DanmakuSettingsScope.LANDSCAPE)
-    }.collectAsStateWithLifecycle<DanmakuSettings?>(initialValue = null, lifecycle = lifecycleOwner.lifecycle)
+    }.collectAsStateWithLifecycle<DanmakuSettings?>(
+        initialValue = com.android.purebilibili.core.store.danmaku.DanmakuSettingsStore
+            .getCachedDanmakuSettings(DanmakuSettingsScope.LANDSCAPE),
+        lifecycle = lifecycleOwner.lifecycle,
+    )
     val loadedDanmakuSettings = if (useFullscreenDanmakuBaseline) {
         fullscreenDanmakuSettings
     } else {
@@ -3317,21 +3332,13 @@ private fun rememberVideoPlayerRootSharedElementResult(
     sharedElementBvid: String,
     sourceRouteForSharedElement: String?,
     transitionEnabled: Boolean,
-    allowLivePlayerSharedElement: Boolean,
-    forceCoverDuringReturnAnimation: Boolean,
-    navigationHdrSurfaceRequired: Boolean,
-    sharedTransitionScope: SharedTransitionScope?,
-    animatedVisibilityScope: AnimatedVisibilityScope?,
+    @Suppress("UNUSED_PARAMETER") allowLivePlayerSharedElement: Boolean,
+    @Suppress("UNUSED_PARAMETER") forceCoverDuringReturnAnimation: Boolean,
+    @Suppress("UNUSED_PARAMETER") navigationHdrSurfaceRequired: Boolean,
+    @Suppress("UNUSED_PARAMETER") sharedTransitionScope: SharedTransitionScope?,
+    @Suppress("UNUSED_PARAMETER") animatedVisibilityScope: AnimatedVisibilityScope?,
     transitionAdaptiveInfo: com.android.purebilibili.core.ui.transition.VideoTransitionAdaptiveInfo,
 ): VideoPlayerRootSharedElementResult {
-    val livePlayerSharedElementEnabled = shouldEnableLivePlayerSharedElement(
-        transitionEnabled = transitionEnabled,
-        allowLivePlayerSharedElement = allowLivePlayerSharedElement,
-        hasSharedTransitionScope = sharedTransitionScope != null,
-        hasAnimatedVisibilityScope = animatedVisibilityScope != null,
-        forceCoverDuringReturnAnimation = forceCoverDuringReturnAnimation,
-        requiresHdrSurfaceOutput = navigationHdrSurfaceRequired,
-    )
     val sharedTransitionSpeedSettings = LocalVideoSharedTransitionSpeedSettings.current
     val motionSpec = remember(
         sourceRouteForSharedElement,
@@ -3347,34 +3354,8 @@ private fun rememberVideoPlayerRootSharedElementResult(
         )
     }
     val resolvedSharedElementBvid = sharedElementBvid.trim().ifBlank { bvid }
-    val finalModifier = if (resolvedSharedElementBvid.isNotEmpty() && livePlayerSharedElementEnabled) {
-        with(requireNotNull(sharedTransitionScope)) {
-            rootModifier.sharedElement(
-                sharedContentState = rememberSharedContentState(
-                    key = com.android.purebilibili.core.ui.transition.videoPlayerSharedElementKey(
-                        resolvedSharedElementBvid,
-                    ),
-                ),
-                animatedVisibilityScope = requireNotNull(animatedVisibilityScope),
-                boundsTransform = { initialBounds, targetBounds ->
-                    if (motionSpec.enabled) {
-                        videoSharedElementBoundsTransformSpec(
-                            motion = motionSpec,
-                            initialBounds = initialBounds,
-                            targetBounds = targetBounds,
-                            durationMillis = motionSpec.durationMillis,
-                        )
-                    } else {
-                        com.android.purebilibili.core.ui.motion.AppMotionTokens.spatialSpec()
-                    }
-                },
-            )
-        }
-    } else {
-        rootModifier
-    }
     return VideoPlayerRootSharedElementResult(
-        rootModifier = finalModifier,
+        rootModifier = rootModifier,
         motionSpec = motionSpec,
         resolvedSharedElementBvid = resolvedSharedElementBvid,
     )
@@ -4511,6 +4492,7 @@ private fun VideoPlayerDanmakuOverlay(
     hostLifecycleStarted: Boolean,
     playerInViewport: Boolean,
     forceCoverDuringReturnAnimation: Boolean,
+    effectiveSharedSurfaceVisible: Boolean,
     requiresHdrSurface: Boolean,
     controlsVisible: State<Boolean>,
     observedIsPlaying: Boolean,
@@ -4530,8 +4512,14 @@ private fun VideoPlayerDanmakuOverlay(
     val playerState = state.playerState
     // 不能复用 playerVisualWorkActive：它含窗口焦点，小窗/分屏失焦会让弹幕整层消失。
     val covered = LocalInlinePlayerCovered.current
-    val danmakuRenderWorkActive = rememberDanmakuRenderWorkActive(state.isInPipMode) && playerInViewport && !covered
-    val shouldShowDanmakuLayer = !covered && state.danmakuHostActive && !state.suppressTransientOverlaysForTransition &&
+    val navigationTransitionScope = LocalVideoDetailNavigationTransitionScope.current
+    val keepDanmakuForReturn = navigationTransitionScope?.let {
+        shouldKeepPlayerDanmakuWorkForReturn(it.gestureActive, it.isRemoving)
+    } == true
+    val danmakuRenderWorkActive =
+        (rememberDanmakuRenderWorkActive(state.isInPipMode) || keepDanmakuForReturn) &&
+            playerInViewport && !covered
+    val shouldShowDanmakuLayer = !covered && state.danmakuHostActive &&
         !forceCoverDuringReturnAnimation && shouldShowDanmakuLayers(
             isInPipMode = state.isInPipMode,
             danmakuEnabled = danmakuEnabled,
@@ -4539,6 +4527,10 @@ private fun VideoPlayerDanmakuOverlay(
             pipNoDanmakuEnabled = pipNoDanmakuEnabled,
             hostLifecycleStarted = hostLifecycleStarted,
         )
+    val pauseDanmakuForTransition = shouldPauseDanmakuForTransition(
+        suppressOverlayControlsForTransition = state.suppressTransientOverlaysForTransition,
+        effectiveSharedSurfaceVisible = effectiveSharedSurfaceVisible,
+    )
     val hdrPresentation = rememberVideoHdrPresentationEffect(
         requiresHdrSurface = requiresHdrSurface,
         controlsVisible = controlsVisible,
@@ -4580,6 +4572,7 @@ private fun VideoPlayerDanmakuOverlay(
             pageBackdropCapture = pageBackdropCapture,
             shouldShowDanmakuLayer = shouldShowDanmakuLayer,
             danmakuRenderWorkActive = danmakuRenderWorkActive,
+            pauseDanmakuForTransition = pauseDanmakuForTransition,
             hdrPresentation = hdrPresentation,
             danmakuHotBarEnabled = danmakuHotBarEnabled,
             danmakuFontScale = danmakuSettings.fontScale,
@@ -5106,6 +5099,7 @@ private fun Modifier.withPlayerDragGestures(
                         ) {
                             if (
                                 shouldEnterPortraitFullscreenBySwipe(
+                                    videoPageStoryEnabled = playerInteractionSettingsState.value.videoPageStoryEnabled,
                                     isFullscreen = isFullscreen,
                                     isPortraitFullscreen = isPortraitFullscreen,
                                     isVerticalVideo = isVerticalVideo,
@@ -6231,15 +6225,25 @@ private fun VideoPlayerDanmakuLoadingEffects(
     //  当视频/开关状态变化时更新弹幕加载策略
     val cid = (uiState as? VideoPlaybackUiState.Success)?.info?.cid ?: 0L
     val aid = (uiState as? VideoPlaybackUiState.Success)?.info?.aid ?: 0L
-    val danmakuDurationHintMs = player.duration.takeIf { it > 0 } ?: 0L
-    val danmakuLoadPolicy = remember(cid, danmakuEnabled) {
+    val metadataDurationHintMs = (uiState as? VideoPlaybackUiState.Success)
+        ?.info
+        ?.pages
+        ?.firstOrNull { it.cid == cid }
+        ?.duration
+        ?.times(1_000L)
+        ?: 0L
+    val danmakuDurationHintMs = resolveDanmakuDurationHintMs(
+        playerDurationMs = player.duration,
+        metadataDurationMs = metadataDurationHintMs,
+    )
+    val danmakuLoadPolicy = remember(cid, danmakuEnabled, danmakuDurationHintMs) {
         resolveVideoPlayerDanmakuLoadPolicy(
             cid = cid,
             danmakuEnabled = danmakuEnabled,
             durationHintMs = danmakuDurationHintMs
         )
     }
-    //  直接加载弹幕，不再等待 duration；仓库层会回退到 metadata/fallback 段数。
+    // 元数据时长或同集缓存可用时直接加载；仅在两者都缺失时短暂等待播放器时长。
     val runDanmakuHostEffects = shouldRunVideoPlayerDanmakuHostEffects(
         danmakuHostActive = danmakuHostActive,
         hostLifecycleStarted = hostLifecycleStarted,
@@ -6251,7 +6255,15 @@ private fun VideoPlayerDanmakuLoadingEffects(
         }
     }
     val danmakuSettingsLoaded = loadedDanmakuSettings != null
-    LaunchedEffect(danmakuManager, cid, aid, danmakuEnabled, danmakuSettingsLoaded, runDanmakuHostEffects) {
+    LaunchedEffect(
+        danmakuManager,
+        cid,
+        aid,
+        danmakuEnabled,
+        danmakuSettingsLoaded,
+        danmakuDurationHintMs,
+        runDanmakuHostEffects,
+    ) {
         // 相关推荐 push 会让新旧详情页在转场期间同时处于 STARTED。旧页不得再次
         // Enable/load 同一播放身份的 Session，否则会取消新 cid 请求或把新数据同步到旧播放器。
         if (!runDanmakuHostEffects || !danmakuSettingsLoaded) return@LaunchedEffect
@@ -6278,20 +6290,23 @@ private fun VideoPlayerDanmakuLoadingEffects(
             return@LaunchedEffect
         }
 
-        // 相关推荐/同页切集时新播放器可能尚未就绪（duration=0），
-        // 若立刻按 0 加载会降级到 fallback 导致弹幕为空。
-        // 等待 duration 就绪后按完整分段加载；超时则按当前可用值加载。
         var durationHintMs = danmakuLoadPolicy.durationHintMs
-        if (durationHintMs <= 0L && cid > 0L && danmakuEnabled) {
-            var attempts = 0
-            while (attempts < DANMAKU_DURATION_WAIT_ATTEMPTS) {
+        if (shouldWaitForDanmakuDuration(
+                cid = cid,
+                danmakuEnabled = danmakuEnabled,
+                hasCachedData = danmakuManager.hasCachedDanmaku(cid),
+                durationHintMs = durationHintMs,
+            )
+        ) {
+            var waitedMs = 0L
+            while (waitedMs < DANMAKU_DURATION_READY_WAIT_MAX_MS) {
                 val currentDuration = player.duration
                 if (currentDuration > 0L) {
                     durationHintMs = currentDuration
                     break
                 }
-                attempts += 1
-                delay(DANMAKU_DURATION_WAIT_INTERVAL_MS)
+                delay(DANMAKU_DURATION_READY_WAIT_INTERVAL_MS)
+                waitedMs += DANMAKU_DURATION_READY_WAIT_INTERVAL_MS
             }
         }
 
@@ -6659,42 +6674,16 @@ private fun VideoPlayerCoverLayer(
                     preserveSourceCardCornerDuringSharedReturn,
             ).dp
         )
-        val sharedCoverOverlayModifier = if (coverOverlaySharedBoundsEnabled) {
-            with(requireNotNull(sharedTransitionScope)) {
-                Modifier.sharedBounds(
-                    sharedContentState = rememberSharedContentState(
-                        key = com.android.purebilibili.core.ui.transition.videoCoverSharedElementKey(
-                            bvid,
-                            sourceRoute = forcedReturnCoverSharedElementSourceRoute
-                        )
-                    ),
-                    animatedVisibilityScope = requireNotNull(animatedVisibilityScope),
-                    boundsTransform = { initialBounds, targetBounds ->
-                        videoSharedElementBoundsTransformSpec(
-                            motion = coverOverlaySharedTransitionMotionSpec,
-                            initialBounds = initialBounds,
-                            targetBounds = targetBounds
-                        )
-                    },
-                    resizeMode = com.android.purebilibili.core.ui.transition
-                        .resolveVideoCardSharedBoundsResizeMode(),
-                    clipInOverlayDuringTransition = OverlayClip(coverCardShape)
-                )
-            }
-        } else {
-            Modifier
-        }
-
         Box(
             modifier = playerContentModifier
                 .then(if (pageGlassSupported) pageBackdropCapture.coverModifier else Modifier),
         ) {
             val coverContainerModifier = if (coverFillsViewport) {
-                sharedCoverOverlayModifier
+                Modifier
                     .matchParentSize()
                     .background(Color.Black)
             } else {
-                sharedCoverOverlayModifier
+                Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .aspectRatio(VIDEO_SHARED_COVER_ASPECT_RATIO)

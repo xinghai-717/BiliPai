@@ -583,6 +583,7 @@ internal fun VideoPlayerDanmakuLayerHost(
     pageBackdropCapture: PlayerPageBackdropCapture?,
     shouldShowDanmakuLayer: Boolean,
     danmakuRenderWorkActive: Boolean,
+    pauseDanmakuForTransition: Boolean,
     hdrPresentation: State<VideoHdrPresentationState>,
     danmakuHotBarEnabled: Boolean,
     danmakuFontScale: Float,
@@ -629,7 +630,9 @@ internal fun VideoPlayerDanmakuLayerHost(
         isInPipMode = isInPipMode,
         fullscreenAmbientGlowEnabled = fullscreenAmbientGlowEnabled,
     )
-    val renderingPaused = !shouldShowDanmakuLayer || !danmakuRenderWorkActive
+    val renderingPaused = !shouldShowDanmakuLayer ||
+        !danmakuRenderWorkActive ||
+        pauseDanmakuForTransition
     val targetFrameRateHz = rememberPlayerDanmakuTargetFrameRateHz(
         danmakuRenderLoad = danmakuManager.danmakuRenderLoad,
         player = playerState.player,
@@ -706,6 +709,7 @@ internal fun VideoPlayerDanmakuLayerHost(
                 viewport = viewport,
                 useFullscreenTextSize = useFullscreenDanmakuBaseline,
                 renderingPaused = renderingPaused,
+                preserveFrameOnPause = shouldShowDanmakuLayer,
                 brightnessFactor = danmakuBrightnessFactor,
                 useIndependentSurface = useIndependentSurface,
                 surfaceVisible = shouldShowDanmakuLayer,
@@ -852,6 +856,7 @@ internal fun VideoPlayerDanmakuLayerHost(
                 isFavorited = isFavorited,
                 isFollowSubmitting = isFollowSubmitting,
                 isTripleSubmitting = isTripleSubmitting,
+                renderingPaused = renderingPaused,
                 modifier = Modifier.fillMaxSize(),
             )
             // 关联视频命令弹幕：跳转前确认

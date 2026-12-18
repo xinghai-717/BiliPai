@@ -80,6 +80,7 @@ import kotlinx.coroutines.withContext
  */
 @Stable
 internal class VideoPlayerSuccessOverlayRuntime(
+    val videoPageStoryEnabled: Boolean,
     val context: Context,
     val scope: CoroutineScope,
     val settingsScope: CoroutineScope,
@@ -88,6 +89,7 @@ internal class VideoPlayerSuccessOverlayRuntime(
     val adaptiveInfo: AppWindowAdaptiveInfo,
     val playerInsightMode: PlayerSettingsStore.PlayerInsightMode,
     val measuredPlayerViewportSize: MutableState<IntSize>,
+    val playerHostSizePx: IntSize,
     val uiLayoutWidthDp: Int,
     val showControls: Boolean,
     val onShowControlsChange: (Boolean) -> Unit,
@@ -177,9 +179,9 @@ internal fun BoxScope.VideoPlayerSectionSuccessOverlay(
     )
 
     val tabletopPolicy = if (runtime.tabletopPlayback) {
-        val hostWidthPx = runtime.measuredPlayerViewportSize.value.width.takeIf { it > 0 }
+        val hostWidthPx = runtime.playerHostSizePx.width.takeIf { it > 0 }
             ?: with(runtime.localDensity) { runtime.configuration.screenWidthDp.dp.roundToPx() }
-        val hostHeightPx = runtime.measuredPlayerViewportSize.value.height.takeIf { it > 0 }
+        val hostHeightPx = runtime.playerHostSizePx.height.takeIf { it > 0 }
             ?: with(runtime.localDensity) { runtime.configuration.screenHeightDp.dp.roundToPx() }
         resolvePlayerTabletopLayoutPolicy(
             foldPosture = runtime.adaptiveInfo.posture,
@@ -312,6 +314,7 @@ private fun VideoPlayerOverlayContentBridge(
             !isPortraitFullscreen &&
             runtime.gestureMode == VideoGestureMode.None,
         isFullscreen = isFullscreen,
+        singleVideoFullscreen = isFullscreen && !isPortraitFullscreen,
         currentQualityLabel = uiState.qualityLabels.getOrNull(uiState.qualityIds.indexOf(displayedQualityId)) ?: "自动",
         qualityLabels = uiState.qualityLabels,
         qualityIds = uiState.qualityIds,
@@ -561,7 +564,7 @@ private fun VideoPlayerOverlayContentBridge(
         onSetAbLoopPointA = runtime.abLoopController.setPointA,
         onSetAbLoopPointB = runtime.abLoopController.setPointB,
         onClearAbLoop = runtime.abLoopController.clear,
-        onPortraitFullscreen = actions.onPortraitFullscreen,
+        onPortraitFullscreen = actions.onPortraitFullscreen.takeIf { runtime.videoPageStoryEnabled },
         onPipClick = actions.onPipClick,
         onSeekStart = { runtime.danmakuManager.prepareForSeekScrub() },
         onSeekDragStart = { position ->

@@ -50,6 +50,10 @@ import com.android.purebilibili.core.ui.AppShapes
 import com.android.purebilibili.core.ui.AppSurfaceTokens
 import com.android.purebilibili.core.ui.ContainerLevel
 import com.android.purebilibili.core.ui.components.AppSurface
+import com.android.purebilibili.core.ui.LocalAppThemeConfig
+import com.android.purebilibili.core.ui.blur.ChromeBackdropSource
+import com.android.purebilibili.core.ui.blur.LocalChromeBackdropRecordingAllowed
+import com.android.purebilibili.core.ui.performance.isLowBlurBudgetForced
 import com.android.purebilibili.core.ui.blur.hazeSourceCompat
 import com.android.purebilibili.core.ui.blur.shouldAllowRuntimeShaderBackedHazeEffect
 import com.android.purebilibili.core.ui.rememberAppChevronUpIcon
@@ -72,10 +76,7 @@ import com.android.purebilibili.feature.video.viewmodel.VideoEngagementUiState
 import com.android.purebilibili.feature.video.viewmodel.VideoPlaybackUiState
 import com.android.purebilibili.feature.video.viewmodel.withEngagementUiState
 import com.android.purebilibili.feature.video.viewmodel.toEngagementSeed
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.android.purebilibili.feature.video.player.PlaylistItem
-import top.yukonga.miuix.kmp.blur.layerBackdrop
-import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import dev.chrisbanes.haze.HazeState
 import com.android.purebilibili.core.ui.blur.hazeEffectCompat
 import dev.chrisbanes.haze.blur.materials.HazeMaterials
@@ -83,6 +84,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.ui.res.stringResource
 import com.android.purebilibili.R
+import com.android.purebilibili.core.store.SettingsManager
 
 @Composable
 internal fun VideoDetailPhoneBody(
@@ -97,7 +99,7 @@ internal fun VideoDetailPhoneBody(
     isLeaving: Boolean,
     deferVideoDetailEntryContent: Boolean,
     entryRelatedReady: Boolean,
-    danmakuSettingReady: Boolean,
+    headerSettings: SettingsManager.VideoDetailHeaderSettings?,
     detailRelatedVisibility: DetailRelatedVisibility,
     suppressPhoneDetailBodyForDirectPortrait: Boolean,
     detachSecondaryContentForReturn: Boolean,
@@ -105,16 +107,8 @@ internal fun VideoDetailPhoneBody(
     phoneTheaterController: TabletTheaterModeController?,
     onRetry: () -> Unit,
     modifier: Modifier,
-    successContent: @Composable (VideoPlaybackUiState.Success, Boolean, Boolean, State<Float>, VideoDetailPhoneEntrySettings) -> Unit,
+    successContent: @Composable (VideoPlaybackUiState.Success, Boolean, Boolean, State<Float>, SettingsManager.VideoDetailHeaderSettings) -> Unit,
 ) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val showVideoDetailCommentCount by remember(context) {
-        com.android.purebilibili.core.store.SettingsManager.getShowVideoDetailCommentCount(context)
-    }.collectAsStateWithLifecycle(initialValue = null)
-    val showOnlineCount by remember(context) {
-        com.android.purebilibili.core.store.SettingsManager.getShowOnlineCount(context)
-    }.collectAsStateWithLifecycle(initialValue = null)
-    val entrySettingsReady = showVideoDetailCommentCount != null && showOnlineCount != null && danmakuSettingReady
     // 「竖屏直达」morph 期间不绘制详情 body，避免先露出简介/评论再跳竖全屏。
     // 错误态仍展示，避免黑屏无法重试。
     key(currentBvid) {
@@ -131,7 +125,7 @@ internal fun VideoDetailPhoneBody(
         )
         val readyForSkeletonReveal = shouldRevealPhoneDetailContentFromSkeleton(
             hasDetailContent = detailContentState != null,
-            detailContentVisible = detailContentVisible && entrySettingsReady,
+            detailContentVisible = detailContentVisible && headerSettings != null,
             entryRelatedReady = entryRelatedReady,
             relatedAlreadyLoaded = detailContentState?.relatedLoadState ==
                 VideoPlaybackUiState.RelatedLoadState.READY,
@@ -220,15 +214,12 @@ internal fun VideoDetailPhoneBody(
                         }
                     }
 
-                    detailContentState != null -> successContent(
+                    detailContentState != null && headerSettings != null -> successContent(
                         detailContentState,
                         detailContentVisible,
                         navigationOwnsContentVisibility,
                         skeletonHandoffReveal,
-                        VideoDetailPhoneEntrySettings(
-                            showCommentCount = showVideoDetailCommentCount == true,
-                            showOnlineCount = showOnlineCount == true,
-                        ),
+                        headerSettings,
                     )
 
                     uiState is VideoPlaybackUiState.Error -> {
@@ -243,10 +234,23 @@ internal fun VideoDetailPhoneBody(
     }
 }
 
-internal data class VideoDetailPhoneEntrySettings(
-    val showCommentCount: Boolean,
-    val showOnlineCount: Boolean,
-)
+/** 顶部渐进模糊、评论输入栏和队列共用正文，避免底栏再次录入整页及其玻璃层。 */
+@Composable
+internal fun rememberVideoContentBackdrop(
+    dockVisibility: MutableTransitionState<Boolean>,
+    floatingDock: Boolean,
+    showCommentEntry: Boolean,
+    showQueue: Boolean,
+): ChromeBackdropSource? {
+    val headerGlass = LocalAppThemeConfig.current.liquidGlassEnabled
+    if (!headerGlass && !floatingDock) return null
+    return rememberCommentDockBackdrop(
+        visibilityState = dockVisibility,
+        contentReady = floatingDock && showCommentEntry,
+        otherConsumerVisible = headerGlass || (floatingDock && showQueue),
+        recordingAllowed = LocalChromeBackdropRecordingAllowed.current && !isLowBlurBudgetForced(),
+    )
+}
 
 @Composable
 internal fun VideoDetailPhoneSuccessContentLayer(
@@ -307,7 +311,7 @@ internal fun VideoDetailPhoneSuccessContentLayer(
     commentThreadCoveredBlurProgressProvider: () -> Float = { 0f },
     commentPullToRefreshEnabled: Boolean = true,
     contentReveal: androidx.compose.runtime.State<Float>,
-    entrySettings: VideoDetailPhoneEntrySettings,
+    entrySettings: SettingsManager.VideoDetailHeaderSettings,
     onBodyPlaced: () -> Unit,
     detailRelatedVisibility: DetailRelatedVisibility = rememberDetailRelatedVisibility(),
 ) {
@@ -396,14 +400,13 @@ internal fun VideoDetailPhoneSuccessContentLayer(
                         val commentDockVisibility = remember(showCommentEntry) {
                             MutableTransitionState(showCommentEntry)
                         }
-                        val bottomInputBarBackdropSource = if (floatingLiquidBottomInputBar) {
-                            rememberCommentDockBackdrop(
-                                visibilityState = commentDockVisibility,
-                                contentReady = showCommentEntry,
-                                otherConsumerVisible = showExternalPlaylistQueueBarOnCurrentTab,
-                            )
-                        } else null
-                        val bottomInputBarBackdrop = bottomInputBarBackdropSource?.backdrop
+                        val contentBackdrop = rememberVideoContentBackdrop(
+                            dockVisibility = commentDockVisibility,
+                            floatingDock = floatingLiquidBottomInputBar,
+                            showCommentEntry = showCommentEntry,
+                            showQueue = showExternalPlaylistQueueBarOnCurrentTab,
+                        )
+                        val bottomInputBarBackdrop = if (floatingLiquidBottomInputBar) contentBackdrop?.backdrop else null
                         val showInteractionActions = shouldShowVideoDetailActionButtons()
                         val videoContentBottomPadding = resolveBottomInputBarContentBottomPadding(
                             showBar = showFrozenCommentBar,
@@ -418,10 +421,9 @@ internal fun VideoDetailPhoneSuccessContentLayer(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .then(bottomInputBarBackdropSource?.modifier ?: Modifier)
                                 .then(
                                     if (
-                                        com.android.purebilibili.core.ui.blur.LocalChromeBackdropRecordingAllowed.current &&
+                                        LocalChromeBackdropRecordingAllowed.current &&
                                             showExternalPlaylistQueueBarOnCurrentTab &&
                                             !floatingLiquidBottomInputBar
                                     ) {
@@ -492,6 +494,7 @@ internal fun VideoDetailPhoneSuccessContentLayer(
                                         videoNoteState = success.videoNoteState,
                                     ),
                                     presentationState = VideoContentPresentationState(
+                                        contentBackdrop = contentBackdrop,
                                         sponsorVideoLabel = success.sponsorVideoLabel,
                                         danmakuEnabled = danmakuEnabledForDetail,
                                         transitionEnabled = transitionEnabled,
@@ -499,8 +502,7 @@ internal fun VideoDetailPhoneSuccessContentLayer(
                                         sourceRouteForSharedElement = sourceRouteForSharedElement,
                                         isPlayerCollapsed = isPlayerCollapsed,
                                         onlineCount = success.onlineCount,
-                                        showOnlineCount = entrySettings.showOnlineCount,
-                                        showVideoDetailCommentCount = entrySettings.showCommentCount,
+                                        headerSettings = entrySettings,
                                         ownerFollowerCount = success.ownerFollowerCount,
                                         ownerVideoCount = success.ownerVideoCount,
                                         showUpBadge = homeUpBadgesVisible,
@@ -688,7 +690,7 @@ internal fun VideoDetailPhoneSuccessContentLayer(
                                 onClick = onShowExternalPlaylistQueueSheet,
                                 hazeState = hazeState,
                                 liquidGlassEnabled = floatingLiquidBottomInputBar,
-                                backdrop = if (floatingLiquidBottomInputBar) bottomInputBarBackdrop else null,
+                                backdrop = bottomInputBarBackdrop,
                                 isScrollInProgressProvider = {
                                     introListState.isScrollInProgress ||
                                         commentListState.isScrollInProgress ||

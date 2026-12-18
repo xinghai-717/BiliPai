@@ -1079,7 +1079,7 @@
     <string name="home_settings_display_mode_grid">多列网格</string>
     <string name="home_settings_display_mode_grid_desc">按屏幕宽度排列多列视频</string>
     <string name="home_settings_display_mode_single">单列视频</string>
-    <string name="home_settings_display_mode_single_desc">每行显示一个视频</string>
+    <string name="home_settings_display_mode_single_desc">按窗口宽度自动显示一列或两列大封面视频</string>
     <string name="home_settings_single_column_style_title">单列样式</string>
     <string name="home_settings_single_column_style_horizontal">横向列表</string>
     <string name="home_settings_single_column_style_horizontal_desc">列数为 1 时封面在左，标题和信息在右</string>
@@ -1367,6 +1367,7 @@
     <string name="filtered_content_history_comments">评论</string>
     <string name="filtered_content_history_videos">视频</string>
     <string name="filtered_content_history_dynamics">动态</string>
+    <string name="filtered_content_history_lives">直播</string>
     <string name="filtered_content_history_empty">本次会话暂无记录</string>
     <string name="filtered_content_history_no_text">无文字内容</string>
     <string name="filtered_content_reason_user">用户黑名单</string>
@@ -1394,6 +1395,9 @@
     <string name="filtered_content_reason_dynamic_reserve">隐藏预约动态</string>
     <string name="filtered_content_reason_dynamic_article">隐藏专栏动态</string>
     <string name="filtered_content_reason_dynamic_live">隐藏直播动态</string>
+    <string name="filtered_content_reason_dynamic_charging_exclusive">隐藏充电专属动态</string>
+    <string name="filtered_content_reason_live_danmaku_keyword">直播弹幕屏蔽词</string>
+    <string name="filtered_content_reason_live_danmaku_user">直播屏蔽用户</string>
     <string name="hot_danmaku_send_plus_one">加一，发送同款弹幕</string>
     <string name="hot_danmaku_send_error">发送失败，请重试</string>
     <string name="message_select_conversation">选择一个会话</string>
@@ -1781,4 +1785,19 @@
     <string name="nav_back_label_article">专栏</string>
     <string name="nav_back_label_dynamic">动态</string>
     <string name="nav_back_label_web">网页</string>
+    <string name="live_open_room_number">直达直播间 %1$d</string>
+    <string name="live_quality_failed">画质切换失败，请重试</string>
+    <string name="live_follow_failed">关注状态更新失败，请重试</string>
+    <string name="live_discard_tags">放弃常用标签的修改并退出？</string>
+    <string name="live_discard_exit">放弃并退出</string>
+    <string name="live_unread_count">%1$d 条新消息，回到底部</string>
+    <string name="live_probing">测速中…</string>
+    <string name="live_probe">线路测速</string>
+    <string name="live_fastest">当前已是最快 (%1$dms)</string>
+    <string name="live_switch_fastest">切到最快 (%1$dms)</string>
+    <string name="live_no_route">暂未探测到可用线路</string>
+    <string name="live_connect_failed">连接失败</string>
+    <string name="live_cooling">冷却中</string>
+    <string name="live_switched_route">已切换至实测最快直播线路</string>
+    <string name="live_already_fastest">当前已是实测最快线路</string>
 </resources>

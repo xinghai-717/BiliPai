@@ -268,7 +268,6 @@ import com.android.purebilibili.core.util.LocalAppWindowAdaptiveInfo
 import androidx.compose.ui.geometry.Offset
 import com.android.purebilibili.core.store.navigation.PhoneDockPlacement
 import com.android.purebilibili.feature.home.components.LocalVerticalPhoneDockSpace
-import com.android.purebilibili.feature.home.components.VerticalPhoneDockEdgePadding
 import com.android.purebilibili.feature.home.components.verticalPhoneDockProtectedEdges
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.input.pointer.pointerInput
@@ -404,6 +403,7 @@ internal fun ProfileScreen(
     onAccountSwitchSuccess: () -> Unit = {},
     onSettingsClick: () -> Unit,
     onAccountLedgerClick: ((AccountLedgerKind) -> Unit)? = null,
+    onAnnualReportClick: ((BiliPaiNavKey.Web) -> Unit)? = null,
     onCommentSourceClick: (String) -> Unit = {},
     onSearchClick: () -> Unit = {},
     onHistoryClick: () -> Unit,
@@ -440,6 +440,7 @@ internal fun ProfileScreen(
     }
     CompositionLocalProvider(
         LocalProfileLedgerNavigation provides onAccountLedgerClick,
+        LocalProfileAnnualReportNavigation provides onAnnualReportClick,
         LocalProfileCommentsNavigation provides { showMyComments = true },
     ) {
         ProfileScreenContent(
@@ -924,9 +925,23 @@ private fun ProfileScreenContent(
                     useSplitLayout = windowSizeClass.shouldUseSplitLayout,
                     hasWallpaper = hasTabletBanner,
                 )
+                var tabletFeedTabsHeightPx by remember { mutableIntStateOf(0) }
+                val tabletFeedScrollPxState = remember(
+                    tabletFeedListState,
+                    tabletFeedTabsHeightPx,
+                ) {
+                    derivedStateOf {
+                        val bodyItem = tabletFeedListState.layoutInfo.visibleItemsInfo
+                            .firstOrNull { it.index == 1 }
+                        resolveProfileTabletFeedScrollOffsetPx(
+                            bodyItemOffsetPx = bodyItem?.offset,
+                            stickyHeaderHeightPx = tabletFeedTabsHeightPx,
+                        )
+                    }
+                }
                 val tabletTopBarScrimProgress by remember(
                     tabletRailScrollState,
-                    tabletFeedListState,
+                    tabletFeedScrollPxState,
                     windowSizeClass.shouldUseSplitLayout,
                 ) {
                     derivedStateOf {
@@ -936,8 +951,7 @@ private fun ProfileScreenContent(
                             resolveProfileTabletTopChromeProgress(
                                 scrollOffsetPx = resolveProfileTabletScrollOffsetPx(
                                     railScrollPx = tabletRailScrollState.value,
-                                    feedFirstVisibleItemIndex = tabletFeedListState.firstVisibleItemIndex,
-                                    feedFirstVisibleItemScrollOffset = tabletFeedListState.firstVisibleItemScrollOffset,
+                                    feedScrollPx = tabletFeedScrollPxState.value,
                                 ),
                             )
                         }
@@ -1064,13 +1078,16 @@ private fun ProfileScreenContent(
                     }
                     val density = LocalDensity.current
                     val tabletBannerHeightPx = with(density) { (tabletBannerHeight ?: 0.dp).toPx() }
-                    val tabletBackgroundMotion = remember(tabletRailScrollState, tabletFeedListState, tabletBannerHeightPx) {
+                    val tabletBackgroundMotion = remember(
+                        tabletRailScrollState,
+                        tabletFeedScrollPxState,
+                        tabletBannerHeightPx,
+                    ) {
                         ProfileBackgroundMotion(
                             scrollOffsetPx = {
                                 resolveProfileTabletScrollOffsetPx(
                                     railScrollPx = tabletRailScrollState.value,
-                                    feedFirstVisibleItemIndex = tabletFeedListState.firstVisibleItemIndex,
-                                    feedFirstVisibleItemScrollOffset = tabletFeedListState.firstVisibleItemScrollOffset,
+                                    feedScrollPx = tabletFeedScrollPxState.value,
                                 )
                             },
                             pullOffsetPx = { 0f },
@@ -1078,8 +1095,7 @@ private fun ProfileScreenContent(
                                 resolveProfileTabletBannerParallaxShiftPx(
                                     scrollOffsetPx = resolveProfileTabletScrollOffsetPx(
                                         railScrollPx = tabletRailScrollState.value,
-                                        feedFirstVisibleItemIndex = tabletFeedListState.firstVisibleItemIndex,
-                                        feedFirstVisibleItemScrollOffset = tabletFeedListState.firstVisibleItemScrollOffset,
+                                        feedScrollPx = tabletFeedScrollPxState.value,
                                     ),
                                     bannerHeightPx = tabletBannerHeightPx,
                                 )
@@ -1177,6 +1193,11 @@ private fun ProfileScreenContent(
                             progressiveTopChrome = profileProgressiveChrome,
                             tabletRailScrollState = tabletRailScrollState,
                             tabletFeedListState = tabletFeedListState,
+                            onTabletFeedTabsHeightChanged = { height ->
+                                if (tabletFeedTabsHeightPx != height) {
+                                    tabletFeedTabsHeightPx = height
+                                }
+                            },
                             captureBackground = {
                                 if (!windowSizeClass.shouldUseSplitLayout) {
                                     ProfileBackground(
@@ -1477,6 +1498,7 @@ private fun ProfileSpaceContent(
     progressiveTopChrome: ProfileProgressiveTopChrome = ProfileProgressiveTopChrome(null, false),
     tabletRailScrollState: androidx.compose.foundation.ScrollState = rememberScrollState(),
     tabletFeedListState: LazyListState = rememberLazyListState(),
+    onTabletFeedTabsHeightChanged: (Int) -> Unit = {},
     captureBackground: @Composable BoxScope.() -> Unit = {},
 ) {
     var showEditDialog by rememberSaveable(user.mid) { mutableStateOf(initialEditAccount) }
@@ -1867,27 +1889,7 @@ private fun ProfileSpaceContent(
             },
     ) {
         if (isTablet) {
-            // 悬浮底栏与悬浮侧栏会盖在双栏内容上，同时兼顾左右侧栏安全避让与折痕安全分栏。
             val bottomDockClearance = LocalBottomBarContentPadding.current
-            val dockSpace = LocalVerticalPhoneDockSpace.current
-            val layoutDirection = LocalLayoutDirection.current
-            val dockEdges = verticalPhoneDockProtectedEdges()
-            val dockOnLeft = when (dockSpace?.placement) {
-                PhoneDockPlacement.Left -> true
-                PhoneDockPlacement.Right -> false
-                PhoneDockPlacement.Horizontal, null -> null
-            }
-            val safeEdgeDp = when (dockOnLeft) {
-                true -> with(density) { dockEdges.getLeft(density, layoutDirection).toDp().value }
-                false -> with(density) { dockEdges.getRight(density, layoutDirection).toDp().value }
-                null -> 0f
-            }
-            val dockClearance = resolveProfileDockClearanceDp(
-                dockOnLeft = dockOnLeft,
-                dockWidthDp = dockSpace?.width?.value ?: 0f,
-                edgePaddingDp = VerticalPhoneDockEdgePadding.value,
-                safeEdgeDp = safeEdgeDp,
-            )
             val tabletMotionEnabled = com.android.purebilibili.core.ui.LocalComponentMotionEnabled.current &&
                 !com.android.purebilibili.core.ui.motion.rememberSystemReduceMotion()
             val tabletEntrance = remember(user.mid) {
@@ -1999,6 +2001,7 @@ private fun ProfileSpaceContent(
                     ),
                     listState = tabletFeedListState,
                     pagerState = pagerState,
+                    onTabsHeightChanged = onTabletFeedTabsHeightChanged,
                 )
             }
 
@@ -2007,11 +2010,17 @@ private fun ProfileSpaceContent(
                     .fillMaxSize()
                     .then(if (hazeState != null) Modifier.hazeSourceCompat(hazeState) else Modifier)
                     .padding(paddingValues)
-                    .absolutePadding(
-                        left = dockClearance.leftDp.dp,
-                        right = dockClearance.rightDp.dp,
-                    )
-                    .then(if (dockSpace != null) Modifier.clipToBounds() else Modifier),
+                    .then(
+                        when (LocalVerticalPhoneDockSpace.current?.placement) {
+                            PhoneDockPlacement.Left -> Modifier.windowInsetsPadding(
+                                verticalPhoneDockProtectedEdges().only(WindowInsetsSides.Left),
+                            )
+                            PhoneDockPlacement.Right -> Modifier.windowInsetsPadding(
+                                verticalPhoneDockProtectedEdges().only(WindowInsetsSides.Right),
+                            )
+                            else -> Modifier
+                        },
+                    ),
             ) {
                 if (useVerticalHingePanes) {
                     AppHingePaneLayout(
@@ -2445,6 +2454,7 @@ private fun ProfileSpaceFeedColumn(
     contentPadding: PaddingValues,
     listState: LazyListState,
     pagerState: PagerState,
+    onTabsHeightChanged: (Int) -> Unit = {},
 ) {
     var feedRootTopPx by remember { mutableStateOf(0f) }
     var tabsRootBottomPx by remember { mutableStateOf(Float.POSITIVE_INFINITY) }
@@ -2481,11 +2491,12 @@ private fun ProfileSpaceFeedColumn(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .onSizeChanged { onTabsHeightChanged(it.height) }
                         .then(
                             if (isTabsPinned) Modifier.background(pinnedTabsBackdrop)
                             else Modifier
                         )
-                        .padding(vertical = if (isTabsPinned) 4.dp else 0.dp),
+                        .padding(vertical = 4.dp),
                 ) {
                     ProfileSpaceTabs(
                         selectedTab = space.selectedTab,
@@ -2706,58 +2717,13 @@ private fun ProfileQuickAccessDashboard(
                 }
             }
         }
+        ProfileAnnualReportCard(contentColor)
         if (onPersonalRecapClick != null) {
-            val recapShape = AppShapes.container(ContainerLevel.Card)
-            val recapControl = rememberSystemWindowNavigationControl(
-                BiliPaiNavKey.PersonalRecap,
-                recapShape,
-                onPersonalRecapClick,
+            ProfileReportCard(
+                BiliPaiNavKey.PersonalRecap, Icons.Outlined.BarChart,
+                stringResource(R.string.history_activity_stats),
+                stringResource(R.string.profile_stats_recap_subtitle), contentColor, onPersonalRecapClick,
             )
-            AppSurface(
-                onClick = recapControl.onClick,
-                modifier = Modifier.fillMaxWidth().then(recapControl.modifier),
-                shape = recapShape,
-                color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.88f),
-                border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.24f)),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(AppContentColors.accent().copy(alpha = 0.12f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        AppIcon(
-                            imageVector = Icons.Outlined.BarChart,
-                            contentDescription = null,
-                            tint = AppContentColors.accent(),
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        AppText(
-                            text = stringResource(R.string.history_activity_stats),
-                            style = com.android.purebilibili.core.ui.appSectionLabelTextStyle(),
-                            fontWeight = FontWeight.SemiBold,
-                            color = contentColor,
-                        )
-                        AppText(
-                            text = stringResource(R.string.profile_stats_recap_subtitle),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = contentColor.copy(alpha = 0.72f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
         }
         if (favoriteFolderShortcuts.isNotEmpty()) {
             Row(
@@ -2780,6 +2746,86 @@ private fun ProfileQuickAccessDashboard(
                 compactHorizontal = true,
                 onMoreClick = onFavoriteClick,
             )
+        }
+    }
+}
+
+private val LocalProfileAnnualReportNavigation =
+    androidx.compose.runtime.staticCompositionLocalOf<((BiliPaiNavKey.Web) -> Unit)?> { null }
+
+@Composable
+private fun ProfileAnnualReportCard(contentColor: Color, guest: Boolean = false) {
+    if (!com.android.purebilibili.feature.web.annualReportAvailable()) return
+    LocalProfileAnnualReportNavigation.current?.let { openReport ->
+        val title = stringResource(R.string.annual_report_title)
+        val report = BiliPaiNavKey.Web(
+            com.android.purebilibili.feature.web.ANNUAL_REPORT_URL, title,
+        )
+        ProfileReportCard(
+            if (guest) BiliPaiNavKey.Login else report, com.android.purebilibili.core.ui.rememberAppTvIcon(),
+            title, stringResource(if (guest) R.string.annual_report_login else R.string.annual_report_subtitle), contentColor,
+        ) { openReport(report) }
+    }
+}
+
+@Composable
+private fun ProfileReportCard(
+    target: BiliPaiNavKey,
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    contentColor: Color,
+    onClick: () -> Unit,
+) {
+    val recapShape = AppShapes.container(ContainerLevel.Card)
+    val recapControl = rememberSystemWindowNavigationControl(
+        target,
+        recapShape,
+        onClick,
+    )
+    AppSurface(
+        onClick = recapControl.onClick,
+        modifier = Modifier.fillMaxWidth().then(recapControl.modifier),
+        shape = recapShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.88f),
+        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.24f)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(AppContentColors.accent().copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                AppIcon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = AppContentColors.accent(),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                AppText(
+                    text = title,
+                    style = com.android.purebilibili.core.ui.appSectionLabelTextStyle(),
+                    fontWeight = FontWeight.SemiBold,
+                    color = contentColor,
+                )
+                AppText(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = contentColor.copy(alpha = 0.72f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
@@ -3369,6 +3415,7 @@ private fun ProfileSpaceTabs(
         onSelectionChange = onTabSelected,
         indicatorPositionProvider = { pagerState.tabIndicatorPosition },
         isScrollInProgressProvider = { pagerState.isScrollInProgress || pagerState.isTabSelectionInProgress },
+        forceEqualWidth = true,
         scrollable = false,
         dragSelectionEnabled = tabs.size > 1,
         tapPressRefractionEnabled = true,
@@ -5182,8 +5229,11 @@ private fun MobileProfileContent(
                     )
                 }
             } else {
-                 // [Fix] Guest mode spacer to compensate for missing stats section
-                 item { Spacer(modifier = Modifier.height(56.dp)) }
+                item(key = "guest_annual_report", contentType = "profile_report") {
+                    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        ProfileAnnualReportCard(AppContentColors.primaryText(), guest = true)
+                    }
+                }
             }
 
 

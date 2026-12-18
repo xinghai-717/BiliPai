@@ -277,6 +277,7 @@ internal data class VideoDetailReturnMediaFrame(
  * and SurfaceView, including entry bootstrap before the player renders its first frame. The outer
  * navigation entry alpha is no longer responsible for hiding platform video surfaces.
  */
+@Suppress("UNUSED_PARAMETER")
 internal fun resolveVideoDetailReturnMediaFrame(
     transitionProgress: Float,
     isCommittedCardReturn: Boolean,
@@ -293,7 +294,8 @@ internal fun resolveVideoDetailReturnMediaFrame(
     if (showResidentCoverUntilFirstFrame) {
         return VideoDetailReturnMediaFrame(coverAlpha = 1f, playerAlpha = 0f)
     }
-    val returnActive = isCommittedCardReturn || isReturnGestureInProgress
+    // 未提交的预测手势只由导航层冻结整页绘制，媒体层保持当前帧与原布局。
+    val returnActive = isCommittedCardReturn
     if (!returnActive) {
         // First frame is already rendered: keep it opaque beneath the fading cover.
         // Return/seek ownership below deliberately ignores this entry-only effect.
@@ -486,11 +488,22 @@ internal fun shouldTreatVideoDetailCardExitAsReturning(
     sharedBoundsActive: Boolean,
     keepLoadedContentForBackPreview: Boolean = false,
     entryOwnsCardTransition: Boolean = true,
+    isCommittedCardReturn: Boolean = true,
 ): Boolean {
     return entryOwnsCardTransition &&
         isExitTransitionInProgress &&
         sharedBoundsActive &&
-        !keepLoadedContentForBackPreview
+        !keepLoadedContentForBackPreview &&
+        isCommittedCardReturn
+}
+
+internal fun shouldFreezeVideoDetailSecondaryContentDuringBackGesture(
+    isCommittedCardReturn: Boolean,
+    isExitTransitionInProgress: Boolean,
+    predictiveBackFrozen: Boolean,
+): Boolean {
+    return !isCommittedCardReturn &&
+        (isExitTransitionInProgress || predictiveBackFrozen)
 }
 
 /**
@@ -536,8 +549,12 @@ internal fun shouldExpandPlayerViewportForSharedReturn(
     isCommittedCardReturn: Boolean = false,
     keepLoadedContentForBackPreview: Boolean = false,
     navigationOwnsSharedContainer: Boolean = false,
+    isPredictiveBackGestureInProgress: Boolean = false,
 ): Boolean {
     if (navigationOwnsSharedContainer || !sharedReturnLikely || keepLoadedContentForBackPreview) {
+        return false
+    }
+    if (isPredictiveBackGestureInProgress && !isCommittedCardReturn) {
         return false
     }
     return isCommittedCardReturn || isExitTransitionInProgress ||
@@ -619,6 +636,21 @@ internal fun shouldShowVideoDetailContent(
     if (!isLeaving && rootTransitionOwnsContentAlpha && !deferFreshEntryContent) return true
     return isTransitionFinished && (!isLeaving || rootTransitionOwnsContentAlpha)
 }
+
+/** 详情页在入场、预测返回或被覆盖页回退落稳期间暂停玻璃/渐进模糊背景录制，避免与外层缩放/降采样图层叠加。 */
+internal fun shouldAllowVideoDetailChromeBackdropRecording(
+    parentAllowed: Boolean,
+    isTransitionFinished: Boolean,
+    predictiveBackFrozen: Boolean,
+    navigationTransitionRunning: Boolean,
+    navigationGestureActive: Boolean,
+    navigationRemoving: Boolean,
+): Boolean = parentAllowed &&
+    isTransitionFinished &&
+    !predictiveBackFrozen &&
+    !navigationTransitionRunning &&
+    !navigationGestureActive &&
+    !navigationRemoving
 
 internal fun resolveCoverTakeoverDelayBeforeBackNavigationMillis(): Long {
     // 封面常驻并直接读取根过渡进度，不再需要先抢一帧切换封面再导航。
@@ -711,9 +743,11 @@ internal fun resolveVideoDetailMotionSpec(
 
 internal fun resolveVideoDetailRouteSheetMotion(
     sourceRoute: String?,
-    transitionEnabled: Boolean
+    transitionEnabled: Boolean,
+    navigationOwnsSharedContainer: Boolean = false,
 ): VideoDetailRouteSheetMotion {
-    val enabled = transitionEnabled &&
+    // 安卓共享容器独立于 Compose sharedBounds，取消预览后也不能接回局部缩放。
+    val enabled = transitionEnabled && !navigationOwnsSharedContainer &&
         com.android.purebilibili.navigation.isVideoCardReturnTargetRoute(sourceRoute)
     return VideoDetailRouteSheetMotion(
         enabled = enabled,
