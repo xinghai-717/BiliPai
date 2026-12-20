@@ -1281,10 +1281,10 @@ fun AppNavigation(
             if (manager.isMiniMode || !manager.shouldShowInAppMiniPlayer()) return false
             return motion.tryStart(
                 player = player,
-                canCommit = { stillLeavingSource() && manager.player === player },
+                canCommit = stillLeavingSource,
                 onCommit = { hasMotion ->
                     if (hasMotion) {
-                        if (manager.shouldShowInAppMiniPlayer()) {
+                        if (manager.player === player && manager.shouldShowInAppMiniPlayer()) {
                             // Transfer ownership before the departing page disposes its surface.
                             manager.enterMiniMode()
                         } else {
@@ -1335,12 +1335,13 @@ fun AppNavigation(
             return motion.tryStart(
                 player = player,
                 nowPlayingLanding = landing,
-                canCommit = {
-                    stillLeavingSource() && manager.player === player &&
-                        manager.currentBvid == landing.bvid && manager.currentCid == landing.cid
-                },
+                canCommit = stillLeavingSource,
                 onCommit = { hasMotion ->
-                    val prepared = manager.prepareAudioNowPlayingForNavigationExit(videoKey.bvid)
+                    val playbackMatches = manager.player === player &&
+                        manager.currentBvid == landing.bvid && manager.currentCid == landing.cid
+                    val prepared = if (playbackMatches) {
+                        manager.prepareAudioNowPlayingForNavigationExit(videoKey.bvid)
+                    } else false
                     if (hasMotion && !prepared) motion.handoff?.let { motion.finish(it) }
                     onCommit(prepared)
                     landing.committed = hasMotion && prepared
@@ -3018,6 +3019,11 @@ fun AppNavigation(
         val bottomBarBackdropSource = backdropAndMotion.bottomBarBackdropSource
         val bottomBarBackdrop = backdropAndMotion.bottomBarBackdrop
         val componentMotionEnabled = backdropAndMotion.componentMotionEnabled
+        val nowPlayingOverlayPadding = if (showAudioNowPlayingInDock || showAudioNowPlayingIndependent) {
+            com.android.purebilibili.core.ui.NowPlayingBarOverlayAvoidancePadding
+        } else {
+            0.dp
+        }
         AppNavigationChromeCompositionLocals(
             navigationWindowVisible = navigationWindowVisible,
             homeSettings = homeSettings,
@@ -3033,7 +3039,7 @@ fun AppNavigation(
             onPushTarget = ::pushNavigation3Target,
             setBottomBarVisible = setBottomBarVisible,
             bottomBarVisible = finalBottomBarVisible && !driveBottomBarByProgress,
-            bottomBarContentPadding = bottomBarContentPadding,
+            bottomBarContentPadding = bottomBarContentPadding + nowPlayingOverlayPadding,
             verticalDockSpace = verticalDockSpace.takeIf { bottomBarReservesSpace },
             globalWallpaperEnabled = globalWallpaperEnabled,
             wallpaperIsStatic = wallpaperIsStatic,
@@ -5755,7 +5761,7 @@ fun AppNavigation(
                             )
                             CompositionLocalProvider(
                                 LocalBottomBarVisible provides mainHostBottomBarVisible,
-                                LocalBottomBarContentPadding provides mainHostBottomBarContentPadding,
+                                LocalBottomBarContentPadding provides (mainHostBottomBarContentPadding + nowPlayingOverlayPadding),
                                 LocalVerticalPhoneDockSpace provides mainHostVerticalDockSpace,
                             ) {
                                 // MainHost 已由 NavDisplay entry 外层的
@@ -5893,6 +5899,7 @@ fun AppNavigation(
                         BiliPaiNavEntryContentRole.PROCESS_MEMORY,
                         BiliPaiNavEntryContentRole.PERFORMANCE_HISTORY,
                         BiliPaiNavEntryContentRole.SETTINGS_SEARCH,
+                        BiliPaiNavEntryContentRole.SETTINGS_ASSISTANT,
                         BiliPaiNavEntryContentRole.OPEN_SOURCE_LICENSES,
                         BiliPaiNavEntryContentRole.APPEARANCE_SETTINGS,
                         BiliPaiNavEntryContentRole.HOME_SETTINGS,
@@ -6114,7 +6121,7 @@ fun AppNavigation(
                                 layout(constraints.maxWidth, placeable.height) {
                                     if (feedPaneVisible) placeable.placeRelative(0, 0)
                                 }
-                            } else Modifier,
+                            }.clipToBounds() else Modifier,
                         )
                         .companionFeedPaneMotion(
                             motionState = companionPaneMotionState,
@@ -6184,6 +6191,7 @@ fun AppNavigation(
                                     }
                                 }
                             }
+                            .clipToBounds()
                             .companionVideoPaneMotion(
                                 motionState = companionPaneMotionState,
                                 layoutDirection = windowLayoutDirection,
@@ -7054,6 +7062,13 @@ private fun rememberDynamicUnreadDisplay(
     val dynamicUnreadWorkActive = currentNavigation3Key == BiliPaiNavKey.MainHost &&
         !isInPipMode && hostWindowFocused && dynamicBadgeIdentity.mid != null &&
         navigationWindowLifecycle.isAtLeast(Lifecycle.State.RESUMED)
+    LaunchedEffect(dynamicBadgeIdentity) {
+        com.android.purebilibili.data.repository.DynamicRepository.unreadClearedSignal.collect { clearedIdentity ->
+            if (clearedIdentity == dynamicBadgeIdentity) {
+                dynamicUnreadCount = 0
+            }
+        }
+    }
     LaunchedEffect(dynamicBadgeIdentity, dynamicUnreadPollingEnabled, dynamicUnreadWorkActive) {
         if (!dynamicUnreadPollingEnabled) {
             dynamicUnreadCount = 0

@@ -1374,12 +1374,7 @@ fun SearchScreen(
             extraBottomPadding = 16.dp
         ),
         com.android.purebilibili.core.ui.LocalBottomBarContentPadding.current,
-    ) + if (com.android.purebilibili.core.ui.rememberNowPlayingBarOverlayVisible()) {
-        // 听视频小横条悬浮时统一上浮避让（与首页/稍后再看一致）
-        com.android.purebilibili.core.ui.NowPlayingBarOverlayAvoidancePadding
-    } else {
-        0.dp
-    }
+    )
 
     val searchSnackbarHostState = remember { androidx.compose.material3.SnackbarHostState() }
     val bulletinController = com.android.purebilibili.core.ui.components.LocalAppBulletinController.current
@@ -2393,6 +2388,7 @@ private fun SearchResultTypeTabRow(
             liquidGlassIndicatorMeasurementLabels = tabLabels,
             liquidGlassAdaptIndicatorToLabel = true,
             liquidGlassAnimateLabelWidthChanges = false,
+            liquidGlassAllowHorizontalOverflow = false,
             // Both renderers center on wide devices; each keeps its own sizing and indicator style.
             centerGlassContent = LocalWindowSizeClass.current.let { it.isTabletDevice && it.isTablet },
             centerNativeContent = LocalWindowSizeClass.current.let { it.isTabletDevice && it.isTablet },
@@ -2432,17 +2428,10 @@ private fun SearchResultTypeTabRow(
                 }
             },
             modifier = if (useScrollableRail) {
-                val horizontalBloom = com.android.purebilibili.feature.home.components
-                    .resolveFloatingDockCaptureInsets(
-                        shellHeightDp = AppChromeSizeTokens.BottomBarMatchedSegmentedControlHeightDp.toFloat(),
-                        requestedIndicatorHeightDp = AppChromeSizeTokens.BottomBarMatchedSegmentedIndicatorHeightDp.toFloat(),
-                        indicatorWidthDp = itemWidth.value,
-                        geometryMode = com.android.purebilibili.feature.home.components.FloatingBottomBarGeometryMode.Segmented,
-                    ).horizontalDp.dp
+                // 横向收口在搜索 dock 壳内，纵向保留玻璃指示器按压/滑动光学余量，避免上下被切平。
                 Modifier.liquidDockScrollViewport(
                     scrollState = scrollState,
                     verticalOverflow = AppChromeSizeTokens.MinimumTouchTarget,
-                    horizontalBloomOverflow = horizontalBloom,
                     allowNativeOverflow = true,
                 )
             } else {

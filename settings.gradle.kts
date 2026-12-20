@@ -37,8 +37,8 @@ providers.gradleProperty("bili.miuix.source").orNull?.let { sourcePath ->
                 .using(project(":miuix-preference"))
             substitute(module("top.yukonga.miuix.kmp:miuix-squircle-android"))
                 .using(project(":miuix-squircle"))
-            substitute(module("top.yukonga.miuix.kmp:miuix-icons-android"))
-                .using(project(":miuix-icons"))
+            substitute(module("top.yukonga.miuix.kmp:miuix-icons-symbol-android"))
+                .using(project(":miuix-icons-symbol"))
             substitute(module("top.yukonga.miuix.kmp:miuix-nav-android"))
                 .using(project(":miuix-nav"))
         }
@@ -48,7 +48,9 @@ providers.gradleProperty("bili.miuix.source").orNull?.let { sourcePath ->
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        google()
+        google {
+            content { excludeModule("org.jetbrains.kotlin", "compose-group-mapping") }
+        }
         mavenCentral()
         maven {
             url = uri("https://jitpack.io")

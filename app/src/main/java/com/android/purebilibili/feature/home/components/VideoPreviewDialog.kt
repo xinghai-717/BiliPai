@@ -1,5 +1,6 @@
 package com.android.purebilibili.feature.home.components
 
+import com.android.purebilibili.feature.plugin.FeedVideoStatusBadges
 import com.android.purebilibili.core.plugin.bpx.BpxActionTarget
 import com.android.purebilibili.feature.plugin.bpx.rememberBpxMenu
 import com.android.purebilibili.core.plugin.bpx.cardActionContext
@@ -221,11 +222,8 @@ fun VideoPreviewDialog(
         LocalBottomBarContentPadding.current,
         safeDrawingPadding.calculateBottomPadding(),
     )
-    val nowPlayingPadding = if (rememberNowPlayingBarOverlayVisible()) {
-        NowPlayingBarOverlayAvoidancePadding
-    } else {
-        AppSpacingTokens.None
-    }
+    // LocalBottomBarContentPadding 已统一包含悬浮播放条避让高度。
+    val nowPlayingPadding = AppSpacingTokens.None
     val allowBackgroundBlur = backgroundBlurEnabled &&
         shouldAllowRenderEffectBackedHazeEffect(android.os.Build.VERSION.SDK_INT) &&
         !isLowBlurBudgetForced()
@@ -394,13 +392,6 @@ fun VideoPreviewDialog(
                                     modifier = Modifier.fillMaxSize(),
                                     contentScale = com.android.purebilibili.feature.home.resolveHomeFeedCoverContentScale(previewCoverAspectRatio)
                                 )
-                                com.android.purebilibili.core.ui.components.VideoStatusBadges(
-                                    labels = video.statusLabels,
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(AppSpacingTokens.Small),
-                                )
-
                                 // Video Player (Visible when playing)
                                 if (isPlaying) {
                                     videoUrl?.let { url ->
@@ -435,6 +426,13 @@ fun VideoPreviewDialog(
                                             .padding(AppSpacingTokens.Medium)
                                     )
                                 }
+                                FeedVideoStatusBadges(
+                                    bvid = video.bvid,
+                                    labels = video.statusLabels,
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(AppSpacingTokens.Small),
+                                )
                             }
 
                             // 2. Title & Info
