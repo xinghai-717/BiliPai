@@ -1495,6 +1495,7 @@ fun OfflineVideoPlayerScreen(
                                             thresholdPx = fullscreenSwipeThresholdPx,
                                         )
                                     }
+                                    VideoGestureMode.SwipeSwitchEpisode,
                                     VideoGestureMode.None -> Unit
                                 }
                             }

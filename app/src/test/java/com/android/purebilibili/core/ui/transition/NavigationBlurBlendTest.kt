@@ -20,6 +20,18 @@ class NavigationBlurBlendTest {
     }
 
     @Test
+    fun lockedDownsampledPreviewFadesSmoothlyIntoClearTailWithoutResolutionSnap() {
+        assertEquals(1f, resolveNavigationBlurDisplayAlpha(1f, radiusPx = 12f, fineRadiusSteps = true, rasterScale = 0.5f))
+        assertEquals(1f, resolveNavigationBlurDisplayAlpha(1f, radiusPx = 3f, fineRadiusSteps = true, rasterScale = 0.5f))
+        val mid = resolveNavigationBlurDisplayAlpha(1f, radiusPx = 1.5f, fineRadiusSteps = true, rasterScale = 0.5f)
+        assertEquals(0.5f, mid, 0.001f)
+        assertEquals(0f, resolveNavigationBlurDisplayAlpha(1f, radiusPx = 0f, fineRadiusSteps = true, rasterScale = 0.5f))
+        // Full-res or non-preview keeps original alpha unchanged.
+        assertEquals(1f, resolveNavigationBlurDisplayAlpha(1f, radiusPx = 1.5f, fineRadiusSteps = true, rasterScale = 1f))
+        assertEquals(1f, resolveNavigationBlurDisplayAlpha(1f, radiusPx = 1.5f, fineRadiusSteps = false, rasterScale = 0.5f))
+    }
+
+    @Test
     fun freeDragShrinksTheRadiusAndOnlyFadesBelowOnePixel() {
         fun at(step: Int) = resolveQuantizedNavigationBlurBlendFrame(
             progress = step / 108f, density = 3f, sdkInt = 35, fineRadiusSteps = true,
@@ -227,5 +239,29 @@ class NavigationBlurBlendTest {
                 freezeDuringPreview = true,
             ),
         )
+    }
+
+    @Test
+    fun blurRegistryReleasesActiveHandlesAndIgnoresUnregisteredOnes() {
+        var activeReleases = 0
+        var removedReleases = 0
+        val active = NavigationBlurBlendReleaseHandle { activeReleases++ }
+        val removed = NavigationBlurBlendReleaseHandle { removedReleases++ }
+
+        NavigationBlurBlendRegistry.register(active)
+        NavigationBlurBlendRegistry.register(removed)
+        try {
+            NavigationBlurBlendRegistry.releaseAll()
+            assertEquals(1, activeReleases)
+            assertEquals(1, removedReleases)
+
+            NavigationBlurBlendRegistry.unregister(removed)
+            NavigationBlurBlendRegistry.releaseAll()
+            assertEquals(2, activeReleases)
+            assertEquals(1, removedReleases)
+        } finally {
+            NavigationBlurBlendRegistry.unregister(active)
+            NavigationBlurBlendRegistry.unregister(removed)
+        }
     }
 }
