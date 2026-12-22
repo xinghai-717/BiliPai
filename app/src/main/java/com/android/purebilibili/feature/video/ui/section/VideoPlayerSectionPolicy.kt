@@ -296,10 +296,17 @@ internal fun resolveLongPressSpeedStartDecision(
         } else {
             currentPlaybackParameters
         },
-        targetPlaybackParameters = resolveLongPressPlaybackParameters(
-            requestedSpeed = requestedSpeed,
-            currentAudioQuality = currentAudioQuality
-        ),
+        targetPlaybackParameters = if (longPressSpeedLocked) {
+            resolveLongPressPlaybackParameters(
+                requestedSpeed = currentPlaybackParameters.speed,
+                currentAudioQuality = currentAudioQuality
+            )
+        } else {
+            resolveLongPressPlaybackParameters(
+                requestedSpeed = requestedSpeed,
+                currentAudioQuality = currentAudioQuality
+            )
+        },
         clearExistingLock = false
     )
 }
@@ -508,6 +515,7 @@ internal fun resolveGestureSeekStartPositionMs(
 internal fun shouldUnlockLockedLongPressSpeedFromRightDownDrag(
     longPressSpeedLocked: Boolean,
     isLongPressing: Boolean,
+    lockedAtGestureStart: Boolean,
     startX: Float,
     startY: Float,
     currentY: Float,
@@ -516,7 +524,7 @@ internal fun shouldUnlockLockedLongPressSpeedFromRightDownDrag(
     minDownDragPx: Float,
     minHoldDurationMs: Long = LONG_PRESS_SPEED_UNLOCK_HOLD_MS
 ): Boolean {
-    if (!longPressSpeedLocked || !isLongPressing) return false
+    if (!longPressSpeedLocked || !isLongPressing || !lockedAtGestureStart) return false
     if (containerWidthPx <= 0f || startX < containerWidthPx * 0.5f) return false
     if (holdDurationMs < minHoldDurationMs.coerceAtLeast(0L)) return false
     return currentY - startY >= minDownDragPx.coerceAtLeast(0f)
