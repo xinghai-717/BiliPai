@@ -107,7 +107,7 @@ internal fun rememberVideoPlayerSubtitleControls(
     }
     // 本项目的音量是应用级独立音量（PlayerVolumeController），系统媒体音量不一定跟着变，
     // 因此这里同时把应用静音与播放器音量纳入判定。
-    val subtitleAutoModeMuted = PlayerVolumeController.isMuted() ||
+    val subtitleAutoModeMuted = PlayerVolumeController.isMutedSync ||
         runCatching {
             audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) <= 0
         }.getOrDefault(false) || player.volume <= 0f

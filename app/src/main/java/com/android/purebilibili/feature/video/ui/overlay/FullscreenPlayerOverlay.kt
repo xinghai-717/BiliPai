@@ -550,8 +550,8 @@ private fun FullscreenPlayerOverlayContent(
                 AppWindowSystemUiController.requestDesktopFullscreen(activity, enter = false)
             }
 
-            // 取消屏幕常亮
-            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            // 取消屏幕常亮（若无其他活跃播放租约）
+            com.android.purebilibili.feature.video.screen.AppWindowKeepScreenOnCoordinator.clearIfIdle(window)
         }
     }
 
@@ -563,19 +563,10 @@ private fun FullscreenPlayerOverlayContent(
         )
     }
 
-    DisposableEffect(context, keepFullscreenPlaybackAwake) {
-        val hostWindow = context.findHostActivity()?.window
-        if (keepFullscreenPlaybackAwake) {
-            hostWindow?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        } else {
-            hostWindow?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
-        onDispose {
-            if (keepFullscreenPlaybackAwake) {
-                hostWindow?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            }
-        }
-    }
+    com.android.purebilibili.feature.video.screen.WindowKeepScreenOnEffect(
+        window = context.findHostActivity()?.window,
+        keepAwake = keepFullscreenPlaybackAwake,
+    )
 
     val progressSamplingActive = rememberPlayerProgressSamplingActive()
     val needsProgressTicks = showControls || gestureMode == FullscreenGestureMode.Seek ||
@@ -738,7 +729,7 @@ private fun FullscreenPlayerOverlayContent(
                     }
                 }
                 com.android.purebilibili.core.input.gamepad.GamepadPlayerAction.ToggleMute -> {
-                    PlayerVolumeController.toggleMute(context)
+                    com.android.purebilibili.core.player.PlayerVolumeController.toggleMuted(targetPlayer)
                 }
                 com.android.purebilibili.core.input.gamepad.GamepadPlayerAction.ToggleDanmaku -> {
                     val newValue = !latestGamepadDanmakuEnabled
@@ -833,7 +824,7 @@ private fun FullscreenPlayerOverlayContent(
                         true
                     }
                     FullscreenKeyboardAction.ToggleMute -> {
-                        PlayerVolumeController.toggleMute(context)
+                        com.android.purebilibili.core.player.PlayerVolumeController.toggleMuted(player)
                         true
                     }
                     FullscreenKeyboardAction.ToggleDanmaku -> {

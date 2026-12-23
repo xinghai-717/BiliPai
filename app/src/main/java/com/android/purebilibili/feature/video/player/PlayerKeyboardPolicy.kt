@@ -6,10 +6,8 @@ import androidx.compose.foundation.focusable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -201,7 +199,6 @@ internal fun Modifier.basicPlayerKeyboardShortcuts(
         shouldRequestFocus = pageActive && keyboardConnected && player != null &&
             !isInPipMode && !isTextInputActive,
     )
-    var volumeBeforeMute by remember { mutableFloatStateOf(1f) }
     val currentPlayer by rememberUpdatedState(player)
     val currentInPip by rememberUpdatedState(isInPipMode)
     val currentTextInputActive by rememberUpdatedState(isTextInputActive)
@@ -246,15 +243,7 @@ internal fun Modifier.basicPlayerKeyboardShortcuts(
                     true
                 }
                 PlayerKeyAction.ToggleMute -> {
-                    if (targetPlayer.volume > 0f) {
-                        volumeBeforeMute = targetPlayer.volume
-                        targetPlayer.volume = 0f
-                    } else {
-                        // 恢复时回到应用内音量，避免把用户调低的音量顶回 100%
-                        targetPlayer.volume = PlayerVolumeController.preferredVolumeSync()
-                            .takeIf { it > 0f }
-                            ?: volumeBeforeMute.coerceAtLeast(0.5f)
-                    }
+                    com.android.purebilibili.core.player.PlayerVolumeController.toggleMuted(targetPlayer)
                     true
                 }
                 PlayerKeyAction.ToggleFullscreen -> {
@@ -315,7 +304,6 @@ internal fun Modifier.twoPanePlayerKeyboardFallback(
 ): Modifier {
     val inputDevicePolicy = resolveInputDevicePolicy(LocalAppWindowAdaptiveInfo.current)
     if (!inputDevicePolicy.enableKeyboardNavigation) return this
-    val context = LocalContext.current
     val currentPlayer by rememberUpdatedState(player)
     val currentInPip by rememberUpdatedState(isInPipMode)
     val currentTextInputActive by rememberUpdatedState(isTextInputActive)
@@ -354,7 +342,7 @@ internal fun Modifier.twoPanePlayerKeyboardFallback(
             PlayerKeyAction.ToggleMute -> {
                 // 本 fork 的音量走应用内偏好（PlayerVolumeController），不碰系统媒体流；
                 // 静音键也必须走同一份偏好，否则调 ADJUST_TOGGLE_MUTE 对播放器没有任何效果。
-                PlayerVolumeController.toggleMute(context)
+                com.android.purebilibili.core.player.PlayerVolumeController.toggleMuted(targetPlayer)
                 true
             }
             PlayerKeyAction.ToggleFullscreen -> {
