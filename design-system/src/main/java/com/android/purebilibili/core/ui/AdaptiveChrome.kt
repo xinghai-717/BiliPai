@@ -262,7 +262,7 @@ fun AdaptiveScaffold(
         CompositionLocalProvider(
             LocalAdaptiveScaffoldHaze provides scaffoldHaze,
             com.android.purebilibili.core.ui.components.LocalAppTopBarIconBackdrop provides
-                iconBackdropSource?.takeIf { it.isReady }?.backdrop,
+                iconBackdropSource?.takeIf { it.canDrawTopChrome }?.backdrop,
         ) { topBar() }
     }
     val recordedContent: @Composable (PaddingValues) -> Unit = { padding ->
@@ -360,7 +360,7 @@ private fun Modifier.nonEmptyHorizontalEdgeInset(
     }
 }
 
-val LocalTopBarActionTransition = androidx.compose.runtime.staticCompositionLocalOf<Modifier> { Modifier }
+val LocalTopBarActionTransition = androidx.compose.runtime.compositionLocalOf<Modifier> { Modifier }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

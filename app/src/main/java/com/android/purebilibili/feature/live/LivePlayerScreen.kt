@@ -602,10 +602,12 @@ private fun LiveRoomScreen(
         }
     }
     val livePageActive = LocalVisualWorkAllowed.current
+    val liveInMultiWindowPlayback = rememberIsInMultiWindowPlaybackMode() ||
+        (isLiveActivityInMultiWindowMode && !pipPresentation)
     val liveDanmakuInVisibleMultiWindow = shouldKeepLiveDanmakuActiveInMultiWindow(
         pageActive = livePageActive,
         lifecycleState = liveHostLifecycleState,
-        inMultiWindowPlayback = rememberIsInMultiWindowPlaybackMode(),
+        inMultiWindowPlayback = liveInMultiWindowPlayback,
     )
     val liveChatWorkActive = liveVisualWorkActive || liveDanmakuInVisibleMultiWindow
     val landscapeInteractionAvailable = isLandscape &&
@@ -778,12 +780,14 @@ private fun LiveRoomScreen(
         if (canInteractWithRoom) panels.reportTarget = item
         else showLiveFeedback(context.getString(R.string.sm_live_not_logged_in))
     }
-    // 房间内的原生菜单和醒目留言窗口可以接管焦点，画面仍在可见的直播页面内。
+    // 弹幕是画面内容，打开菜单/弹层或在系统分屏/自由小窗可见时不因失焦暂停，进后台后停止。
     val liveDanmakuVisualWorkActive = {
-        keepLiveDanmakuForReturn || liveChatWorkActive || shouldRunVisualWork(
+        com.android.purebilibili.feature.video.ui.overlay.shouldRunLiveDanmakuRenderWork(
             pageActive = livePageActive,
-            resumed = liveHostLifecycleState.isAtLeast(Lifecycle.State.RESUMED),
-            focused = panels.chatWindowFocused,
+            lifecycleState = liveHostLifecycleState,
+            isInPipMode = pipPresentation,
+            inMultiWindowPlayback = liveInMultiWindowPlayback,
+            keepForReturn = keepLiveDanmakuForReturn,
         )
     }
 
@@ -1583,14 +1587,13 @@ private fun LivePortraitOverlayAppBar(
                         style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                     if (onlineRankText.isNotBlank()) {
-                        AppText(
-                            onlineRankText,
+                        com.android.purebilibili.core.ui.components.AppAnimatedCounterText(
+                            text = onlineRankText,
                             modifier = Modifier.clickable(onClick = onOpenRank),
                             color = LiveStatusPalette.MediaContent,
                             style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
+                            identity = anchorInfo.uid,
+                            tabularFigures = true,
                         )
                     }
                 }
@@ -1601,13 +1604,12 @@ private fun LivePortraitOverlayAppBar(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (watchedText.isNotBlank()) {
-                        AppText(
-                            watchedText,
+                        com.android.purebilibili.core.ui.components.AppAnimatedCounterText(
+                            text = watchedText,
                             color = subtitleColor,
                             style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
+                            identity = anchorInfo.uid,
+                            tabularFigures = true,
                         )
                     }
                     if (durationText.isNotBlank()) {

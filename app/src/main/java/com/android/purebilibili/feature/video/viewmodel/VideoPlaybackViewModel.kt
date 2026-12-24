@@ -49,6 +49,7 @@ import com.android.purebilibili.core.store.SettingsManager
 import com.android.purebilibili.core.util.AnalyticsHelper
 import com.android.purebilibili.core.util.CrashReporter
 import com.android.purebilibili.core.util.Logger
+import com.android.purebilibili.core.util.toUserFriendlyMessage
 import com.android.purebilibili.core.util.NetworkUtils
 import com.android.purebilibili.data.model.VideoLoadError
 import com.android.purebilibili.data.model.response.*
@@ -1290,7 +1291,8 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
                     )
                 },
                 onFailure = { e ->
-                    toast(w10bStr(R.string.w10b_fav_folders_failed_fmt, "加载收藏夹失败: ${e.message}", e.message.toString()))
+                    val detail = e.toUserFriendlyMessage(w10bStr(R.string.w10b_please_retry_later, "请稍后重试"))
+                    toast(w10bStr(R.string.w10b_fav_folders_failed_fmt, "加载收藏夹失败: $detail", detail))
                 }
             )
             _isFavoriteFoldersLoading.value = false
@@ -1365,7 +1367,8 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
                 dismissFavoriteFolderDialog()
                 toast(if (selectedFolderIds.isEmpty()) w10bStr(R.string.w10b_unfavorited, "已取消收藏") else w10bStr(R.string.w10b_fav_saved, "收藏设置已保存"))
             }.onFailure { e ->
-                toast(w10bStr(R.string.w10b_fav_failed_fmt, "收藏失败: ${e.message}", e.message.toString()))
+                val detail = e.toUserFriendlyMessage(w10bStr(R.string.w10b_please_retry_later, "请稍后重试"))
+                toast(w10bStr(R.string.w10b_fav_failed_fmt, "收藏失败: $detail", detail))
             }
             _isSavingFavoriteFolders.value = false
         }
@@ -1415,7 +1418,8 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
                 toast(w10bStr(R.string.w10b_folder_created, "创建收藏夹成功"))
                 loadFavoriteFolders(aid = favoriteFoldersBoundAid, keepCurrentSelection = true)
             }.onFailure { e ->
-                toast(w10bStr(R.string.w10b_create_failed_fmt, "创建失败: ${e.message}", e.message.toString()))
+                val detail = e.toUserFriendlyMessage(w10bStr(R.string.w10b_please_retry_later, "请稍后重试"))
+                toast(w10bStr(R.string.w10b_create_failed_fmt, "创建失败: $detail", detail))
             }
         }
     }
@@ -1453,7 +1457,8 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
                     toast(w10bStr(R.string.w10b_group_saved, "分组设置已保存"))
                 }
                 .onFailure { e ->
-                    toast(w10bStr(R.string.w10b_group_save_failed_fmt, "分组设置失败: ${e.message}", e.message.toString()))
+                    val detail = e.toUserFriendlyMessage(w10bStr(R.string.w10b_please_retry_later, "请稍后重试"))
+                    toast(w10bStr(R.string.w10b_group_save_failed_fmt, "分组设置失败: $detail", detail))
                 }
             _isSavingFollowGroups.value = false
         }
@@ -1471,7 +1476,8 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
                 _followGroupTags.value = tags.filter { it.tagid != 0L }
             }.onFailure { e ->
                 _followGroupTags.value = emptyList()
-                toast(w10bStr(R.string.w10b_group_load_failed_fmt, "加载分组失败: ${e.message}", e.message.toString()))
+                val detail = e.toUserFriendlyMessage(w10bStr(R.string.w10b_please_retry_later, "请稍后重试"))
+                toast(w10bStr(R.string.w10b_group_load_failed_fmt, "加载分组失败: $detail", detail))
             }
 
             userGroupResult.onSuccess { groupIds ->
@@ -4789,7 +4795,7 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
                         )
                     }
                     onResult?.invoke(liked)
-                    if (appContext?.let(com.android.purebilibili.core.store.SettingsManager::isLikeFeedbackBannerEnabledSync) != false) {
+                    if (appContext?.let(com.android.purebilibili.core.store.SettingsManager::isLikeFeedbackBannerEnabledSync) == true) {
                         //  彩蛋：使用趣味消息（如果设置开启）
                         val message = if (liked && appContext?.let { ctx -> com.android.purebilibili.core.store.SettingsManager.isEasterEggEnabledSync(ctx) } == true) {
                             com.android.purebilibili.core.util.EasterEggs.getLikeMessage()
@@ -5284,7 +5290,7 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
                                 )
                             }
                         }
-                        if (appContext?.let(com.android.purebilibili.core.store.SettingsManager::isLikeFeedbackBannerEnabledSync) != false) {
+                        if (appContext?.let(com.android.purebilibili.core.store.SettingsManager::isLikeFeedbackBannerEnabledSync) == true) {
                             toast(
                                 if (confirmedLike) w10bStr(R.string.w10b_liked, "已点赞") else w10bStr(R.string.w10b_unliked, "已取消点赞"),
                                 PlayerToastPresentation.LikeFeedback,

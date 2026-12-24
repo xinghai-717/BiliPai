@@ -71,7 +71,9 @@ import com.android.purebilibili.core.ui.AdaptivePlainTooltipBox
 import com.android.purebilibili.core.theme.AppUiStyle
 import com.android.purebilibili.core.theme.LocalAppUiStyle
 import com.android.purebilibili.core.ui.LocalBottomBarContentPadding
+import com.android.purebilibili.core.ui.LocalBottomBarVisible
 import com.android.purebilibili.core.ui.LocalSetBottomBarVisible
+import com.android.purebilibili.core.ui.rememberStickyBottomBarContentPadding
 import com.android.purebilibili.core.ui.appTopBarNestedScroll
 import com.android.purebilibili.core.ui.isMiuixNonGlassEnabled
 import com.android.purebilibili.core.ui.rememberAppTopBarCollapseBehavior
@@ -199,9 +201,15 @@ internal fun SettingsPageScaffold(
     if (scrollHost == SettingsPageScrollHost.LazyColumn) {
         SettingsBottomBarScrollEffect(listState)
     }
-    val resolvedBottomContentPadding = maxOf(
+    // 底栏滚动隐藏期间钉住已预留的底部空间，避免 contentPadding 骤降把滚动偏移 clamp 回顶部引发抽动震荡。
+    val liveBottomContentPadding = maxOf(
         bottomContentPadding,
         LocalBottomBarContentPadding.current,
+    )
+    val resolvedBottomContentPadding = rememberStickyBottomBarContentPadding(
+        autoHideEnabled = true,
+        liveBottomPadding = liveBottomContentPadding,
+        isBottomBarVisible = LocalBottomBarVisible.current,
     )
     val appThemeConfig = LocalAppThemeConfig.current
     // 设置页导航槽补足窗口边距；大标题沿用顶栏自身的原生边距。
@@ -241,10 +249,11 @@ internal fun SettingsPageScaffold(
     // 顶栏与固定搜索框只采样下方列表，二者都留在录制节点之外。
     val chromeSource = if (progressiveBlurEnabled || glassSearchHeader != null) {
         rememberChromeBackdropSource(
-            recordingEnabled = LocalChromeBackdropRecordingAllowed.current && !lowBlurBudget,
+            progressiveTopBlur = progressiveBlurEnabled,
+            recordingEnabled = com.android.purebilibili.core.ui.blur.chromeBackdropAllowed(progressiveBlurEnabled) && !lowBlurBudget,
         )
     } else null
-    val backdrop = chromeSource?.takeIf { it.isReady }?.backdrop
+    val backdrop = chromeSource?.takeIf { it.canDrawTopChrome }?.backdrop
     val hazeState = if (
         headerBlurEnabled && !lowBlurBudget &&
         shouldAllowRenderEffectBackedHazeEffect(android.os.Build.VERSION.SDK_INT)

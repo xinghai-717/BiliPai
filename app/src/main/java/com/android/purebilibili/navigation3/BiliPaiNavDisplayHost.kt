@@ -996,6 +996,7 @@ internal fun BiliPaiNavDisplayHost(
             )
         }
     }
+    val latestSourceMetadata = rememberUpdatedState(sourceMetadata)
     val miuixCardTransitionState = remember(
         cardMorphAvailable,
         heroMotion,
@@ -1003,9 +1004,7 @@ internal fun BiliPaiNavDisplayHost(
         videoCardGestureProvider,
         videoCardLayoutWidthProvider,
         videoCardLayoutHeightProvider,
-        sourceMetadata.sourceBounds,
-        sourceMetadata.sourceCoverBounds,
-        sourceMetadata.sourceInfoBounds,
+        latestSourceMetadata,
         sourceMetadata.sourceLayout,
         sourceMetadata.sourceChromeSnapshot,
     ) {
@@ -1016,9 +1015,9 @@ internal fun BiliPaiNavDisplayHost(
             isGestureInProgressProvider = videoCardGestureProvider,
             layoutWidthProvider = videoCardLayoutWidthProvider,
             layoutHeightProvider = videoCardLayoutHeightProvider,
-            sourceBoundsProvider = { sourceMetadata.sourceBounds },
-            sourceCoverBoundsProvider = { sourceMetadata.sourceCoverBounds },
-            sourceInfoBoundsProvider = { sourceMetadata.sourceInfoBounds },
+            sourceBoundsProvider = { latestSourceMetadata.value.sourceBounds },
+            sourceCoverBoundsProvider = { latestSourceMetadata.value.sourceCoverBounds },
+            sourceInfoBoundsProvider = { latestSourceMetadata.value.sourceInfoBounds },
             sourceLayout = sourceMetadata.sourceLayout,
             sourceChromeSnapshot = sourceMetadata.sourceChromeSnapshot,
         )
@@ -1107,6 +1106,8 @@ internal fun BiliPaiNavDisplayHost(
     val dynamicCommentPreviewVisible by remember(context) { com.android.purebilibili.core.store.home.DynamicSettingsStore.observeCommentPreviewVisible(context) }
         .collectAsStateWithLifecycle(initialValue = false)
 
+    val lastCornerWindowBounds = remember { arrayOfNulls<Rect>(1) }
+    val lastCornerMultiWindow = remember { booleanArrayOf(false) }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1118,13 +1119,19 @@ internal fun BiliPaiNavDisplayHost(
                 navigationSharedSources.hostSize = coordinates.size
                 chatSpaceSources.hostOrigin = coordinates.positionInRoot()
                 chatSpaceSources.hostSize = coordinates.size
-                val resolvedCorners = resolveWindowCornerRadii(
-                    view = hostView,
-                    destinationInWindow = Rect(coordinates.positionInWindow(), coordinates.size.toSize()),
-                    isInMultiWindow = hostActivity?.isInMultiWindowMode == true,
-                )
-                if (hostWindowCornerRadii != resolvedCorners) {
-                    hostWindowCornerRadii = resolvedCorners
+                val destinationInWindow = Rect(coordinates.positionInWindow(), coordinates.size.toSize())
+                val isMultiWindow = hostActivity?.isInMultiWindowMode == true
+                if (lastCornerWindowBounds[0] != destinationInWindow || lastCornerMultiWindow[0] != isMultiWindow) {
+                    lastCornerWindowBounds[0] = destinationInWindow
+                    lastCornerMultiWindow[0] = isMultiWindow
+                    val resolvedCorners = resolveWindowCornerRadii(
+                        view = hostView,
+                        destinationInWindow = destinationInWindow,
+                        isInMultiWindow = isMultiWindow,
+                    )
+                    if (hostWindowCornerRadii != resolvedCorners) {
+                        hostWindowCornerRadii = resolvedCorners
+                    }
                 }
             }
             .background(
@@ -1481,6 +1488,9 @@ internal fun BiliPaiNavDisplayHost(
                                         } else {
                                             null
                                         },
+                                    // 在收紧普通录制权限前固定父级曝光值，避免渐进顶栏的默认值跟着转场关闭。
+                                    com.android.purebilibili.core.ui.blur.LocalProgressiveBackdropExposed provides
+                                        com.android.purebilibili.core.ui.blur.LocalProgressiveBackdropExposed.current,
                                     com.android.purebilibili.core.ui.blur.LocalChromeBackdropRecordingAllowed provides
                                         (com.android.purebilibili.core.ui.blur.LocalChromeBackdropRecordingAllowed.current &&
                                             !containerBackdropPaused),
@@ -1627,6 +1637,8 @@ private fun ProvideBiliPaiMotionEntry(
         LocalVideoDetailNavigationTransitionScope provides entryTransition,
         com.android.purebilibili.core.ui.components.LocalPageImageLoadingAllowed provides
             (com.android.purebilibili.core.ui.components.LocalPageImageLoadingAllowed.current && exposed),
+        com.android.purebilibili.core.ui.blur.LocalProgressiveBackdropExposed provides
+            (com.android.purebilibili.core.ui.blur.LocalProgressiveBackdropExposed.current && exposed),
         com.android.purebilibili.core.ui.blur.LocalChromeBackdropRecordingAllowed provides
             (com.android.purebilibili.core.ui.blur.LocalChromeBackdropRecordingAllowed.current && exposed),
     ) {
