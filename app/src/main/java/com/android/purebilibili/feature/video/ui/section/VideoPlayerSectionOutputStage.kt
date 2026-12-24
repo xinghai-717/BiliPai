@@ -46,6 +46,7 @@ import com.android.purebilibili.feature.video.ambient.PlayerAmbientGlow
 import com.android.purebilibili.feature.video.player.MiniPlayerManager
 import com.android.purebilibili.feature.video.screen.LocalCompanionVideoFillsWindow
 import com.android.purebilibili.feature.video.screen.LocalLargeScreenInWindowFullscreenMotion
+import com.android.purebilibili.feature.video.screen.LocalPortraitInWindowFullscreenMotion
 import com.android.purebilibili.feature.video.state.VideoPlayerState
 import com.android.purebilibili.feature.video.ui.components.VideoAspectRatio
 import com.android.purebilibili.feature.video.ui.components.resolvePlayerHandoffContentScale
@@ -129,9 +130,11 @@ internal fun VideoPlayerOutputStage(
     val playerState = params.playerState
     val playerViewRef = params.playerViewState.value
     val fullscreenMotion = LocalLargeScreenInWindowFullscreenMotion.current
+    val portraitFullscreenMotion = LocalPortraitInWindowFullscreenMotion.current
     SideEffect {
-        fullscreenMotion?.surfaceTransformSupported =
-            params.useTextureSurface && !params.shouldUseAnime4kPipeline
+        val transformSupported = params.useTextureSurface && !params.shouldUseAnime4kPipeline
+        fullscreenMotion?.surfaceTransformSupported = transformSupported
+        portraitFullscreenMotion?.surfaceTransformSupported = transformSupported
     }
 
     // 诊断日志开关变化频率极低；在此局部收集，只影响本区域的重组。
@@ -316,6 +319,7 @@ internal fun VideoPlayerOutputStage(
                 outputHandoffFrameState = params.outputHandoffFrameState,
                 measuredPlayerViewportSize = params.measuredPlayerViewportSize,
                 useTextureSurface = params.useTextureSurface,
+                surfaceRebuildKey = surfaceViewFullscreenKey,
                 isFullscreen = params.isFullscreen,
                 isPortraitFullscreen = params.isPortraitFullscreen,
                 shouldBindDirectPlayerView = params.shouldBindDirectPlayerView,
@@ -355,7 +359,22 @@ internal fun VideoPlayerOutputStage(
                 },
             )
 
-            (portraitExitPreview(params) ?: params.outputHandoffFrame)?.let { frame ->
+            val syncPortraitHandoff = LocalPortraitTransitionHandoff.current
+            val syncPortraitHandoffFrame = if (!params.isPortraitFullscreen && !params.isInPipMode &&
+                !params.isAudioOnly && !params.requiresHdrSurface && !params.shouldUseAnime4kPipeline
+            ) {
+                syncPortraitHandoff?.matchingFrame(playerState.player)
+            } else {
+                null
+            }
+            LaunchedEffect(syncPortraitHandoff, syncPortraitHandoffFrame, params.hasCurrentOutputFrame) {
+                if (syncPortraitHandoff != null && syncPortraitHandoffFrame != null && params.hasCurrentOutputFrame) {
+                    androidx.compose.runtime.withFrameNanos { }
+                    androidx.compose.runtime.withFrameNanos { }
+                    syncPortraitHandoff.clear()
+                }
+            }
+            (syncPortraitHandoffFrame ?: portraitExitPreview(params) ?: params.outputHandoffFrame)?.let { frame ->
                 Image(
                     bitmap = frame,
                     contentDescription = null,

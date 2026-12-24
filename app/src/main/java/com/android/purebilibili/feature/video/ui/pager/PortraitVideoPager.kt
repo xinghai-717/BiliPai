@@ -4287,8 +4287,11 @@ private fun VideoPageItem(
         }
 
         // Wait for persisted surface settings while retaining format-aware HDR selection.
+        val portraitFullscreenMotion =
+            com.android.purebilibili.feature.video.screen.LocalPortraitInWindowFullscreenMotion.current
         val preferTexture = com.android.purebilibili.feature.video.ui.section.shouldUsePlayerPageTexture(
             hdr = surfaceHdrRequired,
+            inWindowFullscreenHost = !enhancement.pipelineActive && portraitFullscreenMotion != null,
             glassSupported = portraitGlassSupported,
             existingTextureRequest = shouldUseTextureSurfaceForFlip(
                 isFlippedHorizontal = portraitFlippedHorizontal && !surfaceHdrRequired,
@@ -4298,6 +4301,12 @@ private fun VideoPageItem(
                 requiresHdrSurfaceOutput = surfaceHdrRequired,
             ),
         )
+        androidx.compose.runtime.SideEffect {
+            if (isCurrentPage) {
+                portraitFullscreenMotion?.surfaceTransformSupported =
+                    preferTexture && !enhancement.pipelineActive
+            }
+        }
         val portraitDanmakuVisible = danmakuEnabled && pipDanmakuVisible && !portraitCleanScreen
         val portraitDanmakuPaused = !isCurrentPage || !portraitVisualWorkActive ||
             !portraitDanmakuVisible || !isPortraitPlaybackAllowed
@@ -4426,11 +4435,18 @@ private fun VideoPageItem(
             hasRenderedFirstFrame = hasRenderedFirstFrame,
             hasRenderedSurfaceFrame = enhancement.hasRenderedOutputFrame,
         )
+        val portraitHandoffFrame = if (isCurrentPage && !isAudioOnly && !surfaceHdrRequired && !enhancement.pipelineActive) {
+            com.android.purebilibili.feature.video.ui.section.LocalPortraitTransitionHandoff.current
+                ?.matchingFrame(exoPlayer)
+        } else {
+            null
+        }
         PortraitVideoCoverLayer(
             visible = isAudioOnly || showCover,
             animateReveal = preferTexture && !enhancement.pipelineActive && portraitVisualWorkActive &&
                 isCurrentPage && !isInPipMode && !com.android.purebilibili.core.ui.LocalSystemReduceMotion.current,
             cover = cover,
+            handoffFrame = portraitHandoffFrame,
             currentVideoAspect = currentVideoAspect,
             viewportAspect = portraitPagerViewportAspect,
             fillContainer = portraitPagerFillContainer,
@@ -5184,10 +5200,20 @@ private fun VideoPageItem(
             )
         // 竖屏与横屏共用功能组件，玻璃材质在控制栏内部适配。
         if (isCurrentPage && !portraitCleanScreen) {
-            com.android.purebilibili.feature.video.ui.overlay.VideoPlayerOverlay(
-                state = portraitOverlayState,
-                actions = portraitOverlayActions,
-            )
+            val portraitOverlayMotion =
+                com.android.purebilibili.feature.video.screen.LocalPortraitInWindowFullscreenMotion.current
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = portraitOverlayMotion?.enterChromeAlpha() ?: 1f
+                    },
+            ) {
+                com.android.purebilibili.feature.video.ui.overlay.VideoPlayerOverlay(
+                    state = portraitOverlayState,
+                    actions = portraitOverlayActions,
+                )
+            }
             val portraitDecoderContext = androidx.compose.ui.platform.LocalContext.current
             val portraitDecoderState by remember(exoPlayer) {
                 com.android.purebilibili.core.player.VideoDecoderDiagnostics.observe(exoPlayer)
