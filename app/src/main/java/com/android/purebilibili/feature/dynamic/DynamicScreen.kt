@@ -567,6 +567,9 @@ fun DynamicScreen(
     }.collectAsStateWithLifecycle(
         initialValue = com.android.purebilibili.core.store.home.DynamicUpListSortMode.UPDATES_FIRST
     )
+    val upListRedDotSink by remember(context) {
+        com.android.purebilibili.core.store.home.DynamicSettingsStore.observeUpListRedDotSink(context)
+    }.collectAsStateWithLifecycle(initialValue = false)
     val shouldShowHorizontalUserList = upListVisible && displayMode.isHorizontalUserList()
 
     val appThemeConfig = com.android.purebilibili.core.ui.LocalAppThemeConfig.current
@@ -1740,6 +1743,12 @@ fun DynamicScreen(
                     com.android.purebilibili.core.store.home.DynamicSettingsStore.setUpListSortMode(context, mode)
                 }
             },
+            upListRedDotSink = upListRedDotSink,
+            onUpListRedDotSinkChange = { enabled ->
+                scope.launch {
+                    com.android.purebilibili.core.store.home.DynamicSettingsStore.setUpListRedDotSink(context, enabled)
+                }
+            },
             onFilterChange = updateFeedTypeFilter,
             onSelectFollowGroup = selectFollowGroup,
             onDismiss = { showFilterSheet = false },
@@ -2290,41 +2299,12 @@ private fun DynamicEmptyState(
     subtitle: String,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = AppSpacingTokens.ExtraLarge),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(AppSpacingTokens.TripleExtraLarge + AppSpacingTokens.Large)
-                .clip(CircleShape)
-                .background(AppSurfaceTokens.surfaceContainerHigh()),
-            contentAlignment = Alignment.Center,
-        ) {
-            AppIcon(
-                imageVector = rememberAppDynamicIcon(),
-                contentDescription = null,
-                modifier = Modifier.size(AppSpacingTokens.DoubleExtraLarge),
-                tint = AppContentColors.accent(),
-            )
-        }
-        Spacer(modifier = Modifier.height(AppSpacingTokens.Large))
-        AppText(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(modifier = Modifier.height(AppSpacingTokens.ExtraSmall))
-        AppText(
-            text = subtitle,
-            style = MaterialTheme.typography.bodyMedium,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            color = AppSurfaceTokens.onSurfaceVariantActions(),
-        )
-    }
+    com.android.purebilibili.core.ui.components.AppEmptyState(
+        title = title,
+        message = subtitle.takeIf { it.isNotBlank() },
+        iconOverride = rememberAppDynamicIcon(),
+        modifier = modifier.fillMaxWidth(),
+    )
 }
 
 @Composable

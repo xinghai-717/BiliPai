@@ -129,6 +129,21 @@ internal fun resolveVideoTagFailureCode(message: String?): Int {
     return match.groupValues[1].toIntOrNull() ?: 0
 }
 
+private val sharedVideoTagLookupUpdates = MutableSharedFlow<Unit>(
+    extraBufferCapacity = 1,
+    onBufferOverflow = BufferOverflow.DROP_OLDEST,
+)
+
+internal val videoTagLookupUpdates: Flow<Unit> = sharedVideoTagLookupUpdates
+
+internal fun notifyVideoTagLookupUpdated() {
+    sharedVideoTagLookupUpdates.tryEmit(Unit)
+}
+
+internal fun hasAnyEnabledVideoTagRules(): Boolean =
+    PluginManager.getEnabledPlugin(AdFilterPlugin::class)?.hasVideoTagRules() == true ||
+        PluginManager.getEnabledPlugin(BiliPaiFeedFilterPlugin::class)?.hasVideoTagRules() == true
+
 internal suspend fun <T> filterVideoTagMatches(
     items: List<T>,
     bvid: (T) -> String,
@@ -136,8 +151,11 @@ internal suspend fun <T> filterVideoTagMatches(
 ): List<T> {
     if (items.isEmpty()) return items
     PluginManager.awaitPluginReady(BuiltinPluginIds.AD_FILTER)
-    return PluginManager.getEnabledPlugin(AdFilterPlugin::class)
+    PluginManager.awaitPluginReady(BuiltinPluginIds.FEED_FILTER)
+    val afterAd = PluginManager.getEnabledPlugin(AdFilterPlugin::class)
         ?.filterVideoTags(items, bvid, asVideoItem) ?: items
+    return PluginManager.getEnabledPlugin(BiliPaiFeedFilterPlugin::class)
+        ?.filterVideoTags(afterAd, bvid, asVideoItem) ?: afterAd
 }
 
 /** 按 UP 主找规则：有 mid 优先按 mid 精确匹配，没有 mid 时按昵称匹配。 */
@@ -181,8 +199,11 @@ internal suspend fun <T> filterVideoTagMatchesFromCache(
 ): List<T> {
     if (items.isEmpty()) return items
     PluginManager.awaitPluginReady(BuiltinPluginIds.AD_FILTER)
-    return PluginManager.getEnabledPlugin(AdFilterPlugin::class)
+    PluginManager.awaitPluginReady(BuiltinPluginIds.FEED_FILTER)
+    val afterAd = PluginManager.getEnabledPlugin(AdFilterPlugin::class)
         ?.filterVideoTagsFromCache(items, bvid, asVideoItem) ?: items
+    return PluginManager.getEnabledPlugin(BiliPaiFeedFilterPlugin::class)
+        ?.filterVideoTagsFromCache(afterAd, bvid, asVideoItem) ?: afterAd
 }
 
 internal suspend fun <T> filterVideoTagMatchesCachedAndPrefetch(
@@ -192,8 +213,11 @@ internal suspend fun <T> filterVideoTagMatchesCachedAndPrefetch(
 ): List<T> {
     if (items.isEmpty()) return items
     PluginManager.awaitPluginReady(BuiltinPluginIds.AD_FILTER)
-    return PluginManager.getEnabledPlugin(AdFilterPlugin::class)
+    PluginManager.awaitPluginReady(BuiltinPluginIds.FEED_FILTER)
+    val afterAd = PluginManager.getEnabledPlugin(AdFilterPlugin::class)
         ?.filterVideoTagsCachedAndPrefetch(items, bvid, asVideoItem) ?: items
+    return PluginManager.getEnabledPlugin(BiliPaiFeedFilterPlugin::class)
+        ?.filterVideoTagsCachedAndPrefetch(afterAd, bvid, asVideoItem) ?: afterAd
 }
 
 /**
@@ -248,7 +272,10 @@ class AdFilterPlugin : BuiltinPlugin, FeedPlugin<VideoItem> {
             }
         },
         onFailure = { bvid, error -> Logger.w(TAG, "视频 $bvid 标签加载失败，保留条目: ${error.message}") },
-        onCacheUpdated = { _ -> _tagLookupUpdates.tryEmit(Unit) },
+        onCacheUpdated = {
+            _tagLookupUpdates.tryEmit(Unit)
+            notifyVideoTagLookupUpdated()
+        },
     )
 
     internal fun hasVideoTagRules(): Boolean =
@@ -504,7 +531,7 @@ class AdFilterPlugin : BuiltinPlugin, FeedPlugin<VideoItem> {
             AdFilterReasonType.UP_TAG_BLACKLIST -> ContentFilterReason.TAG
             AdFilterReasonType.LOW_VIEW -> ContentFilterReason.PLAY_COUNT
         }
-        recordFilteredVideo(item, reason)
+        recordFilteredVideo(item, reason, matchedRule = matchedText)
         val record = buildAdFilterRecord(
             item = item,
             reasonType = reasonType,
