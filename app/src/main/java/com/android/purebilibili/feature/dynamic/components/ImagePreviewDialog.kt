@@ -635,10 +635,10 @@ private fun ImagePreviewOverlayContent(
         !com.android.purebilibili.core.ui.LocalComponentMotionEnabled.current
     val predictiveBackGestureEnabled = LocalPredictiveBackGestureEnabled.current
     val latestPredictiveBackGestureEnabled = rememberUpdatedState(predictiveBackGestureEnabled)
-    val readBackProgress: () -> Float = remember(backEventState) {
+    val readBackProgress: () -> Float = remember(backEventStateL) {
         {
             if (latestPredictiveBackGestureEnabled.value) {
-                (backEventState.transitionState as? NavigationEventTransitionState.InProgress)
+                (backEventStateL.transitionState as? NavigationEventTransitionState.InProgress)
                     ?.latestEvent
                     ?.progress
                     ?: 0f
