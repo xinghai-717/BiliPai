@@ -2210,7 +2210,13 @@ internal fun MusicPlayerContent(
                                 title = stringResource(R.string.pm_aud_player_actions),
                                 maxHeight = 440.dp,
                             ) { Column { actionsContent() } }
-                            if (!glassActions) {
+                            if (!glassActions && LocalAppUiStyle.current == com.android.purebilibili.core.theme.AppUiStyle.MATERIAL3) {
+                                com.android.purebilibili.core.ui.components.AppDropdownMenu(
+                                    expanded = showActions,
+                                    onDismissRequest = { showActions = false },
+                                    modifier = Modifier.widthIn(max = 288.dp).heightIn(max = 440.dp),
+                                ) { actionsContent() }
+                            } else if (!glassActions) {
                                 WindowListPopup(
                                     show = showActions,
                                     onDismissRequest = { showActions = false },
@@ -4816,10 +4822,12 @@ private fun LyricsPage(
         }
     }
     val currentIndex = stableCurrentIndex
+    val lowBlurBudgetForced = com.android.purebilibili.core.ui.performance.isLowBlurBudgetForced()
     val blurEnabled = resolveMusicLyricsBlurEnabled(
         sdkInt = Build.VERSION.SDK_INT,
         effectsEnabled = blurEffectsEnabled,
-        reduceMotion = reduceMotion
+        reduceMotion = reduceMotion,
+        lowBlurBudgetForced = lowBlurBudgetForced,
     )
     val listState = rememberLazyListState()
     val isLyricsDragged by listState.interactionSource.collectIsDraggedAsState()
@@ -5013,7 +5021,7 @@ private fun LyricsPage(
                     AppleMusicLyricsView(
                         lyrics = halcyonLines,
                         currentIndex = halcyonIndex,
-                        currentPositionMs = (positionState?.value ?: fallbackPositionMs) - document.offsetMs,
+                        positionProvider = { (positionState?.value ?: fallbackPositionMs) - document.offsetMs },
                         isPlaying = state.isPlaying,
                         playbackSpeed = state.playbackSpeed,
                         isPaused = !state.isPlaying,

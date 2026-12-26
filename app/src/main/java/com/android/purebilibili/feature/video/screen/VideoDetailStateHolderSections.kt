@@ -78,6 +78,7 @@ import com.android.purebilibili.feature.video.viewmodel.VideoEngagementUiState
 import com.android.purebilibili.feature.video.viewmodel.VideoPlaybackUiState
 import androidx.compose.ui.res.stringResource
 import com.android.purebilibili.R
+import com.android.purebilibili.feature.video.viewmodel.resolveReplyCount
 import com.android.purebilibili.core.ui.AppStatusPillBus
 
 /**
@@ -161,7 +162,10 @@ internal fun BoxScope.VideoDetailLandscapeCommentPanelHost(
             info = success.info,
             listState = landscapeCommentListState,
             replies = commentState.replies,
-            replyCount = commentState.replyCount,
+            replyCount = commentState.resolveReplyCount(
+                subject = com.android.purebilibili.feature.video.viewmodel.CommentSubjectKey(success.info.aid),
+                detailCount = success.info.stat.knownReplyCount,
+            ),
             emoteMap = success.emoteMap,
             isRepliesLoading = commentState.isRepliesLoading,
             isRepliesRefreshing = commentState.isRepliesRefreshing,

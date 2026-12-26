@@ -246,27 +246,20 @@ internal fun <T> AppMaterial3TabRow(
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val labelSizes = remember(options, textMeasurer, labelStyle) {
+        val medium = labelStyle.copy(fontWeight = FontWeight.Medium)
+        val bold = labelStyle.copy(fontWeight = FontWeight.SemiBold)
+        fun measure(text: String): IntSize {
+            val normal = textMeasurer.measure(text, style = medium, maxLines = 1, softWrap = false).size
+            val selected = textMeasurer.measure(text, style = bold, maxLines = 1, softWrap = false).size
+            return IntSize(maxOf(normal.width, selected.width), maxOf(normal.height, selected.height))
+        }
         options.map { option ->
-            val medium = textMeasurer.measure(
-                text = option.label,
-                style = labelStyle.copy(
-                    fontWeight = FontWeight.Medium,
-                ),
-                maxLines = 1,
-                softWrap = false,
-            ).size
-            val semiBold = textMeasurer.measure(
-                text = option.label,
-                style = labelStyle.copy(
-                    fontWeight = FontWeight.SemiBold,
-                ),
-                maxLines = 1,
-                softWrap = false,
-            ).size
-            IntSize(
-                width = maxOf(medium.width, semiBold.width),
-                height = maxOf(medium.height, semiBold.height),
-            )
+            val seed = option.measurementLabel ?: option.label
+            val reserved = measure(seed)
+            if (option.fixedMeasurementLabelWidth || seed == option.label) reserved else {
+                val visible = measure(option.label)
+                IntSize(maxOf(visible.width, reserved.width), maxOf(visible.height, reserved.height))
+            }
         }
     }
     val labelContentWidths = remember(labelSizes, density) {
@@ -276,9 +269,16 @@ internal fun <T> AppMaterial3TabRow(
         maxOf(AppChromeSizeTokens.MinimumTouchTarget, labelWidth + 32.dp)
     }
     val labelContentHeight = with(density) { labelSizes.maxOfOrNull { it.height }?.toDp() }
+    val effectiveTabHeight = height?.let { requestedHeight ->
+        labelContentHeight?.let { maxOf(requestedHeight, it + 16.dp) } ?: requestedHeight
+    }
+    val effectiveAllowLabelOverflow = allowLabelOverflow && density.fontScale <= 1.15f
     val tabs: @Composable (Dp?) -> Unit = { slotWidth ->
-        options.forEach { option ->
+        options.forEachIndexed { index, option ->
             val selected = option.value == selectedValue
+            val reservedWidth = slotWidth ?: measuredTabItemWidths[index].takeIf {
+                scrollable && option.measurementLabel != null
+            }
             // Keep Tab's `text =` slot so TabRow can subtract HorizontalTextPadding
             // when sizing the underline. Overflow the 16.dp padding instead of
             // ellipsizing 直播间 / UP主 / 默认排序 when many tabs share one row.
@@ -289,15 +289,15 @@ internal fun <T> AppMaterial3TabRow(
                 onClick = { onSelectionChange(option.value) },
                 enabled = enabled,
                 modifier = Modifier
-                    .then(if (slotWidth != null) Modifier.width(slotWidth).clipToBounds() else Modifier)
-                    .then(if (height != null) Modifier.height(height) else Modifier),
+                    .then(if (reservedWidth != null) Modifier.width(reservedWidth).clipToBounds() else Modifier)
+                    .then(if (effectiveTabHeight != null) Modifier.height(effectiveTabHeight) else Modifier),
                 selectedContentColor = AppContentColors.link(),
                 unselectedContentColor = AppContentColors.secondaryText(),
                 text = {
                     Text(
                         text = option.label,
                         modifier = Modifier.then(
-                            if (allowLabelOverflow) {
+                            if (effectiveAllowLabelOverflow) {
                                 Modifier.wrapContentWidth(
                                     align = Alignment.CenterHorizontally,
                                     unbounded = true,
@@ -308,10 +308,10 @@ internal fun <T> AppMaterial3TabRow(
                         ),
                         maxLines = 1,
                         softWrap = false,
-                        overflow = if (allowLabelOverflow) {
+                        overflow = if (effectiveAllowLabelOverflow) {
                             TextOverflow.Visible
                         } else {
-                            TextOverflow.Clip
+                            TextOverflow.Ellipsis
                         },
                         style = labelStyle,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
@@ -366,11 +366,8 @@ internal fun <T> AppMaterial3TabRow(
             }
         }
     } else if (scrollable) {
-        val style = labelStyle.copy(fontWeight = FontWeight.SemiBold)
-        val contentWidth = options.fold(containerHorizontalPadding * 2) { width, option ->
-            width + maxOf(minTabWidth, with(density) {
-                textMeasurer.measure(option.label, style = style, maxLines = 1).size.width.toDp()
-            } + 32.dp)
+        val contentWidth = labelContentWidths.fold(containerHorizontalPadding * 2) { width, labelWidth ->
+            width + maxOf(minTabWidth, labelWidth + 32.dp)
         }
         BoxWithConstraints(modifier = modifier, contentAlignment = Alignment.Center) {
             AppPrimaryScrollableTabRow(

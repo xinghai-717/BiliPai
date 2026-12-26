@@ -1,12 +1,12 @@
 package com.android.purebilibili.feature.home
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.content.Context
 import android.os.SystemClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -89,7 +89,7 @@ internal fun HomeFeedCoverPreload(
     val context = LocalContext.current
     val loader = imageLoader ?: context.imageLoader
     val memory = LocalPageImageMemory.current
-    val highPriorityMotionActive = HighPriorityMotionLock.isActive.collectAsState()
+    val highPriorityMotionActive = HighPriorityMotionLock.isActive.collectAsStateWithLifecycle()
     val enabled = allowed && !memory.released && !isDataSaverActive && aheadCount > 0
     val generation = memory.generation
     val ledger = remember(loader, memory, generation) { HomeCoverPrefetchLedger() }

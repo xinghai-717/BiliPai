@@ -1,6 +1,7 @@
 // 文件路径: feature/home/components/BottomBar.kt
 package com.android.purebilibili.feature.home.components
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.android.purebilibili.core.ui.liquidglass.primitives.withGlassCorners
 import com.android.purebilibili.core.ui.liquidglass.primitives.drawGlassFrontRim
 
@@ -5441,7 +5442,7 @@ private fun BiliPaiBottomBarSearchSlot(
     if (!visible) return
     val viewModel = rememberBottomBarSuggestionViewModel()
     val suggestionConfig = LocalBottomBarSuggestionConfig.current
-    val suggestions by viewModel.suggestions.collectAsState()
+    val suggestions by viewModel.suggestions.collectAsStateWithLifecycle()
     var capsuleBounds by remember { mutableStateOf<Rect?>(null) }
     var suggestionDismissed by remember { mutableStateOf(false) }
     val lowBlurBudgetForced = isLowBlurBudgetForced()

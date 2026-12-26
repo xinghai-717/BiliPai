@@ -893,11 +893,7 @@ object LogCollector {
     fun init(context: Context) {
         if (appContext === context.applicationContext) return
         appContext = context.applicationContext
-        runCatching {
-            resolveLogPersistenceDir(context.filesDir).mkdirs()
-        }.onFailure {
-            Log.e("LogCollector", "初始化持久化日志目录失败", it)
-        }
+        // The rolling log and crash snapshot writers create their parent before writing.
     }
     
     /**

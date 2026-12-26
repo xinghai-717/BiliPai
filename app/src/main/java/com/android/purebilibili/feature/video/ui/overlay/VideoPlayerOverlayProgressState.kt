@@ -3,7 +3,6 @@ package com.android.purebilibili.feature.video.ui.overlay
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.key
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.media3.common.Player
 import com.android.purebilibili.core.player.rememberVisiblePlaybackWorkActive
@@ -80,14 +79,38 @@ internal fun rememberVideoPlayerOverlayProgress(
     highFrequencyProgressActive: Boolean,
     onProgress: (PlayerProgress) -> Unit = {},
 ): State<PlayerProgress> {
+    val snapshot = androidx.compose.runtime.remember(player, bvid, cid) {
+        androidx.compose.runtime.mutableStateOf(PlayerProgress())
+    }
+    VideoPlayerProgressEffect(
+        player, bvid, cid, videoDuration, controlsVisible, samplingActive,
+        hasPendingSeekResume, highFrequencyProgressActive,
+    ) {
+        snapshot.value = it
+        onProgress(it)
+    }
+    return snapshot
+}
+
+@Composable
+internal fun VideoPlayerProgressEffect(
+    player: Player,
+    bvid: String,
+    cid: Long,
+    videoDuration: Long,
+    controlsVisible: Boolean,
+    samplingActive: Boolean,
+    hasPendingSeekResume: Boolean,
+    highFrequencyProgressActive: Boolean,
+    onProgress: (PlayerProgress) -> Unit,
+) {
     val currentOnProgress = rememberUpdatedState(onProgress)
-    return key(player, bvid, cid) {
-        produceState(
-            initialValue = PlayerProgress(),
+    key(player, bvid, cid) {
+        androidx.compose.runtime.LaunchedEffect(
             player, bvid, cid, videoDuration, controlsVisible, samplingActive,
             hasPendingSeekResume, highFrequencyProgressActive,
         ) {
-            if (!samplingActive) return@produceState
+            if (!samplingActive) return@LaunchedEffect
             var lastEmitted: PlayerProgress? = null
             observeVideoPlayerProgress(
                 player = player,
@@ -102,7 +125,6 @@ internal fun rememberVideoPlayerOverlayProgress(
             ) { progress ->
                 if (progress != lastEmitted) {
                     lastEmitted = progress
-                    value = progress
                     currentOnProgress.value(progress)
                 }
             }

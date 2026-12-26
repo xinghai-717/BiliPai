@@ -116,7 +116,10 @@ internal fun BackdropEffectScope.applyPopupFrost(
         GlassQualityTier.T1_LIGHT -> 0.65f
         GlassQualityTier.T0_SAFE -> return
     }
-    val frost = radiusPx * scale * (0.21f + 0.79f * progress)
+    val rawFrost = radiusPx * scale * (0.21f + 0.79f * progress)
+    // Quantize transitional blur radius into 2px buckets so miuix-blur reuses cached RenderEffects
+    // during morph animations instead of rebuilding every frame.
+    val frost = if (progress >= 0.99f) rawFrost else kotlin.math.round(rawFrost * 0.5f) * 2f
     if (frost > 0.5f) materialBlur(frost)
     colorControls(brightness = 0f, saturation = if (neutral) 1f else if (darkTheme) 1.75f else 2f)
 }

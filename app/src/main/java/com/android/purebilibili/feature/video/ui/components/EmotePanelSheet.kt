@@ -162,7 +162,9 @@ private fun EmoteGridItem(
     val emoteRequest = remember(context, emote.url) {
         ImageRequest.Builder(context)
             .data(emote.url)
-            .crossfade(true)
+            .size(128, 128)
+            .precision(coil3.size.Precision.INEXACT)
+            .crossfade(false)
             .build()
     }
     Box(

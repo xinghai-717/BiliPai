@@ -361,7 +361,8 @@ fun PlainMiuixFloatingBottomBar(
                 .width(itemWidth + indicatorHorizontalOverflow * 2)
                 .fillMaxHeight()
                 .clip(shape)
-                .background(indicatorContainerColor, shape),
+                // 外层已按胶囊轮廓裁剪，内部改用单矩形填充，避免半透明路径/圆角在 y=h/2 处出现 2x alpha 接缝。
+                .background(indicatorContainerColor),
         )
         CompositionLocalProvider(
             LocalFloatingBottomBarContentColor provides colors.contentColor,
@@ -2374,11 +2375,12 @@ private fun BoxScope.FloatingBottomBarIndicatorAndHitLayer(
                     } else Modifier
                 )
                 .clip(indicatorShape)
+                // 外层已按 indicatorShape 裁剪，内部直接矩形填充，避免 Android 17 Skia 对半透明
+                // Outline.Generic(Path) 胶囊填充时在 y=h/2 中线产生双倍 alpha 横线。
                 .background(
                     indicatorIdleSurfaceColorOverride ?: if (isLiquidGlassMode) {
                         if (isInDark) Color.White.copy(alpha = 0.1f) else Color.Black.copy(alpha = 0.1f)
                     } else colors.indicatorColor.copy(alpha = 0.14f),
-                    indicatorShape,
                 )
                 .height(fittedIndicatorHeight)
                 .then(effectiveIndicatorWidthModifier),

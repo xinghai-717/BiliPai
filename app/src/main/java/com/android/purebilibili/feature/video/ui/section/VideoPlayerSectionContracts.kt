@@ -1,5 +1,7 @@
 package com.android.purebilibili.feature.video.ui.section
 
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.flow.SharedFlow
 import com.android.purebilibili.feature.video.viewmodel.PlaybackEndResult
 import com.android.purebilibili.feature.video.viewmodel.SponsorContributionEditorAction
@@ -27,6 +29,7 @@ import com.android.purebilibili.feature.video.viewmodel.VideoPlaybackUiState
  * Keep the public composable parameter list small. Adding another playback or presentation value
  * here must not add another JVM parameter to the generated Compose entry point.
  */
+@androidx.compose.runtime.Stable
 internal data class VideoPlayerSectionState(
     val playerState: VideoPlayerState,
     val uiState: VideoPlaybackUiState,
@@ -65,14 +68,14 @@ internal data class VideoPlayerSectionState(
     val sponsorContributionState: SponsorContributionUiState = SponsorContributionUiState(),
     val currentCdnIndex: Int = 0,
     val cdnCount: Int = 1,
-    val cdnLineDiagnostics: List<CdnLineDiagnostic> = emptyList(),
+    val cdnLineDiagnostics: ImmutableList<CdnLineDiagnostic> = persistentListOf(),
     val isCdnProbing: Boolean = false,
     val isAudioOnly: Boolean = false,
     val sleepTimerMinutes: Int? = null,
     val videoshotData: VideoshotData? = null,
-    val viewPoints: List<ViewPoint> = emptyList(),
-    val sponsorMarkers: List<SponsorProgressMarker> = emptyList(),
-    val sponsorSegmentInfo: List<SponsorProgressMarker> = emptyList(),
+    val viewPoints: ImmutableList<ViewPoint> = persistentListOf(),
+    val sponsorMarkers: ImmutableList<SponsorProgressMarker> = persistentListOf(),
+    val sponsorSegmentInfo: ImmutableList<SponsorProgressMarker> = persistentListOf(),
     val pbpProgressData: PbpProgressData? = null,
     val isVerticalVideo: Boolean = false,
     val isPortraitFullscreen: Boolean = false,
@@ -82,7 +85,7 @@ internal data class VideoPlayerSectionState(
     val currentAudioQuality: Int = -1,
     val onlineCount: String = "",
     val currentPlayMode: PlayMode = PlayMode.SEQUENTIAL,
-    val relatedVideos: List<RelatedVideo> = emptyList(),
+    val relatedVideos: ImmutableList<RelatedVideo> = persistentListOf(),
     val ugcSeason: UgcSeason? = null,
     val isFollowed: Boolean = false,
     val followStatusKnown: Boolean,
@@ -112,6 +115,7 @@ internal data class VideoPlayerSectionState(
  * Event boundary for the player renderer. Keep callbacks grouped here so new actions do not grow
  * the generated Compose method signature or mix navigation with rendering state.
  */
+@androidx.compose.runtime.Stable
 internal data class VideoPlayerSectionActions(
     val resolveNextWatch: () -> com.android.purebilibili.feature.video.playback.next.NextWatchSuggestion? = { null },
     val playNextWatch: (com.android.purebilibili.feature.video.playback.next.NextWatchSuggestion) -> Boolean = { false },

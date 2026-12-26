@@ -1356,7 +1356,7 @@ internal fun BiliPaiNavDisplayHost(
                                     // 展开贴近全屏（>-0.02f）且非返回/手势时提前交还播放器 Surface。
                                     containerOwnsPresentation && !navScope.isSharedReturnReceiver() && (
                                         navScope.isRemoving ||
-                                            navScope.gesture != null ||
+                                            navScope.isGestureActive ||
                                             navScope.relativeDepth <= -0.02f
                                         )
                                 }
@@ -1466,7 +1466,7 @@ internal fun BiliPaiNavDisplayHost(
                                 val containerBackdropHost = containerOwnsPresentation || chatSpace != null
                                 val containerBackdropPaused by remember(navScope, containerBackdropHost) {
                                     derivedStateOf(structuralEqualityPolicy()) {
-                                        shouldPauseContainerDestinationBackdropRecording(containerBackdropHost, navScope.isRemoving, navScope.gesture != null, navScope.relativeDepth)
+                                        shouldPauseContainerDestinationBackdropRecording(containerBackdropHost, navScope.isRemoving, navScope.isGestureActive, navScope.relativeDepth)
                                     }
                                 }
                                 // 窗口首屏及共享容器的内容随各自的转场入场。
@@ -1619,15 +1619,12 @@ private fun ProvideBiliPaiMotionEntry(
     ObserveNavEntryPerformance()
     val exposed = top.yukonga.miuix.kmp.nav.core.LocalNavEntryContentVisible.current
     val transitionScope = LocalNavTransitionScope.current
-    val gestureActiveState = remember(transitionScope) {
-        derivedStateOf(structuralEqualityPolicy()) { transitionScope.gesture != null }
-    }
-    val entryTransition = remember(transitionScope, gestureActiveState) {
+    val entryTransition = remember(transitionScope) {
         object : NavigationEntryTransition {
             override val isTop: Boolean get() = transitionScope.role == NavRole.Top
             override val isRunning: Boolean get() = transitionScope.isRunning
             override val isRemoving: Boolean get() = transitionScope.isRemoving
-            override val gestureActive: Boolean get() = gestureActiveState.value
+            override val gestureActive: Boolean get() = transitionScope.isGestureActive
             override val relativeDepth: Float get() = transitionScope.relativeDepth
         }
     }
@@ -1661,9 +1658,7 @@ private fun ObserveNavEntryPerformance() {
     val performanceWindow = LocalView.current.rootView
     val performanceTransition = LocalNavTransitionScope.current
     val navigationTransitionRunning = performanceTransition.isRunning
-    val performanceGestureActive by remember(performanceTransition) {
-        derivedStateOf(structuralEqualityPolicy()) { performanceTransition.gesture != null }
-    }
+    val performanceGestureActive = performanceTransition.isGestureActive
     val performancePhase = performanceTransition.settle?.phase?.name
     val performanceChange = if (performanceGestureActive || performancePhase == "Commit" || performancePhase == "Cancel") {
         "gesture_back"

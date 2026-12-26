@@ -953,9 +953,6 @@ private fun BangumiFollowContent(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             val followKeys = state.content.items.map(::resolveMyFollowItemBusinessKey)
-                            val alignedFollowRows = if (alignRows) {
-                                com.android.purebilibili.feature.home.resolveHomeFeedAlignedRows(state.content.items.size, columns)
-                            } else emptyList()
                             val renderFollow: @Composable (Int, Modifier) -> Unit = { index, cardModifier ->
                                 val item = state.content.items[index]
                                 FollowInfoCard(
@@ -983,23 +980,8 @@ private fun BangumiFollowContent(
                                     }
                                 }
                             }
-                            if (!alignRows) {
-                                itemsIndexed(state.content.items, key = { index, _ -> followKeys[index] }, contentType = { _, _ -> "follow_info_card" }) { index, _ ->
-                                    renderFollow(index, Modifier)
-                                }
-                            } else {
-                                alignedFollowRows.forEach { row ->
-                                    item(key = "follow_row_${followKeys[row.first]}", contentType = "follow_info_row", span = { GridItemSpan(maxLineSpan) }) {
-                                        com.android.purebilibili.feature.home.HomeAlignedVideoRow(
-                                            indices = row,
-                                            itemKeys = followKeys,
-                                            columns = columns,
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                            modifier = Modifier.fillMaxWidth(),
-                                            content = renderFollow,
-                                        )
-                                    }
-                                }
+                            itemsIndexed(state.content.items, key = { index, _ -> followKeys[index] }, contentType = { _, _ -> "follow_info_card" }) { index, _ ->
+                                renderFollow(index, Modifier)
                             }
                             if (state.content.isLoadingMore) item(key = "follow_more", contentType = "loading", span = { GridItemSpan(maxLineSpan) }) { InlineLoading() }
                             if (state.content.error != null && state.content.items.isNotEmpty()) item(

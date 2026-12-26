@@ -516,6 +516,19 @@ internal fun shouldPauseBufferingOnEnterBackground(
     return shouldPauseBuffering && !shouldContinueBackgroundAudio
 }
 
+/**
+ * 切后台或息屏时，只要当前策略不允许继续后台音频（例如用户选择「停止播放」），
+ * 无论此前是在详情页、小窗、音频模式还是直播，都必须在后台入口强制暂停播放。
+ */
+internal fun shouldPausePlaybackOnEnterBackground(
+    shouldPauseBuffering: Boolean,
+    shouldContinueBackgroundAudio: Boolean,
+    isPlaybackActive: Boolean,
+): Boolean {
+    if (shouldContinueBackgroundAudio) return false
+    return shouldPauseBuffering || isPlaybackActive
+}
+
 internal fun resolveNotificationIsPlaying(
     playerIsPlaying: Boolean?,
     cachedIsPlaying: Boolean
@@ -1713,6 +1726,7 @@ class MiniPlayerManager private constructor(private val context: Context) :
 
     override fun onEnterBackground() {
         if (remoteAudio.active) return
+        if (com.android.purebilibili.feature.web.WebHostBridgeProvider.hasVisibleWebWindow) return
         if (shouldKeepPlaybackForPipTransition()) return
         tryTransferDetachedAudio()
         if (!isActive) return
@@ -1741,9 +1755,10 @@ class MiniPlayerManager private constructor(private val context: Context) :
                 refreshMediaSessionBinding()
             }
         }
-        val shouldPauseOnBackground = shouldPauseBufferingOnEnterBackground(
+        val shouldPauseOnBackground = shouldPausePlaybackOnEnterBackground(
             shouldPauseBuffering = shouldPauseBuffering,
-            shouldContinueBackgroundAudio = shouldKeepBackgroundAudio
+            shouldContinueBackgroundAudio = shouldKeepBackgroundAudio,
+            isPlaybackActive = foregroundResumeIntent,
         )
         val shouldDisableVideoTrack = shouldDisableVideoTrackOnEnterBackground(
             shouldPauseBuffering = shouldPauseOnBackground,
@@ -1751,7 +1766,15 @@ class MiniPlayerManager private constructor(private val context: Context) :
         )
         if (shouldPauseOnBackground) {
             currentPlayer.pause()
-            Logger.d(TAG, "🔋 后台轻量模式：未播放，先暂停缓冲")
+            if (!shouldKeepBackgroundAudio && playbackServiceRequested) {
+                playbackServiceRequested = false
+                clearPlaybackNotificationArtifacts(stopServiceDirectly = false)
+            }
+            Logger.d(
+                TAG,
+                if (foregroundResumeIntent) "🔋 后台策略禁止继续播放：切后台/息屏立即暂停"
+                else "🔋 后台轻量模式：未播放，先暂停缓冲"
+            )
         } else if (shouldKeepBackgroundAudio) {
             Logger.d(TAG, "🔋 后台轻量模式：音频继续，按详情页是否驻留优化视频链路")
         }
@@ -4874,7 +4897,9 @@ class MiniPlayerManager private constructor(private val context: Context) :
             ))
         cachedArtworkBitmap?.let { builder.setLargeIcon(it) }
         notificationThemeSettings?.let { settings ->
-            builder.setColor(resolvePlaybackNotificationColor(context, settings)).setColorized(true)
+            val useDarkTheme = isPlaybackNotificationDarkTheme(context, settings)
+            builder.setColor(resolvePlaybackNotificationColor(context, settings))
+                .setColorized(shouldColorizePlaybackNotification(darkTheme = useDarkTheme))
         }
         if (notificationSuperIslandShareEnabled) {
             resolvePlaybackSuperIslandMediaParamJson(

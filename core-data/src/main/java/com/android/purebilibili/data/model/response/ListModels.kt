@@ -1,8 +1,22 @@
 package com.android.purebilibili.data.model.response
 
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.descriptors.buildClassSerialDescriptor
+import kotlinx.serialization.descriptors.element
+import kotlinx.serialization.encoding.CompositeDecoder
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.encoding.decodeStructure
+import kotlinx.serialization.encoding.encodeStructure
+import kotlinx.serialization.json.JsonDecoder
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
 
 /**
  * 核心列表模型 - 视频、推荐、热门、分区相关
@@ -351,7 +365,7 @@ data class Owner(
     val face: String = ""
 )
 
-@Serializable
+@Serializable(with = StatSerializer::class)
 data class Stat(
     val view: Int = 0,
     val danmaku: Int = 0,
@@ -359,8 +373,98 @@ data class Stat(
     val like: Int = 0,
     val coin: Int = 0,
     val favorite: Int = 0,
-    val share: Int = 0
-)
+    val share: Int = 0,
+    val replyKnown: Boolean = false
+) {
+    /** Distinguishes an explicit server zero ("reply": 0) from an omitted or default field. */
+    val knownReplyCount: Int?
+        get() = if (replyKnown || reply > 0) reply.coerceAtLeast(0) else null
+}
+
+object StatSerializer : KSerializer<Stat> {
+    override val descriptor: SerialDescriptor = buildClassSerialDescriptor(
+        "com.android.purebilibili.data.model.response.Stat"
+    ) {
+        element<Int>("view", isOptional = true)
+        element<Int>("danmaku", isOptional = true)
+        element<Int>("reply", isOptional = true)
+        element<Int>("like", isOptional = true)
+        element<Int>("coin", isOptional = true)
+        element<Int>("favorite", isOptional = true)
+        element<Int>("share", isOptional = true)
+    }
+
+    override fun deserialize(decoder: Decoder): Stat {
+        if (decoder is JsonDecoder) {
+            val element = decoder.decodeJsonElement()
+            val obj = element as? JsonObject ?: return Stat()
+            fun intField(name: String): Int? {
+                val raw = obj[name]
+                if (raw == null || raw is JsonNull) return null
+                val primitive = raw as? JsonPrimitive ?: return null
+                return primitive.intOrNull ?: primitive.content.toIntOrNull()
+            }
+            val replyValue = intField("reply")
+            return Stat(
+                view = intField("view") ?: 0,
+                danmaku = intField("danmaku") ?: 0,
+                reply = replyValue ?: 0,
+                like = intField("like") ?: 0,
+                coin = intField("coin") ?: 0,
+                favorite = intField("favorite") ?: 0,
+                share = intField("share") ?: 0,
+                replyKnown = replyValue != null,
+            )
+        }
+        var view = 0
+        var danmaku = 0
+        var reply = 0
+        var like = 0
+        var coin = 0
+        var favorite = 0
+        var share = 0
+        var replyKnown = false
+        decoder.decodeStructure(descriptor) {
+            while (true) {
+                when (val index = decodeElementIndex(descriptor)) {
+                    0 -> view = decodeIntElement(descriptor, 0)
+                    1 -> danmaku = decodeIntElement(descriptor, 1)
+                    2 -> {
+                        reply = decodeIntElement(descriptor, 2)
+                        replyKnown = true
+                    }
+                    3 -> like = decodeIntElement(descriptor, 3)
+                    4 -> coin = decodeIntElement(descriptor, 4)
+                    5 -> favorite = decodeIntElement(descriptor, 5)
+                    6 -> share = decodeIntElement(descriptor, 6)
+                    CompositeDecoder.DECODE_DONE -> break
+                }
+            }
+        }
+        return Stat(
+            view = view,
+            danmaku = danmaku,
+            reply = reply,
+            like = like,
+            coin = coin,
+            favorite = favorite,
+            share = share,
+            replyKnown = replyKnown,
+        )
+    }
+
+    override fun serialize(encoder: Encoder, value: Stat) {
+        encoder.encodeStructure(descriptor) {
+            encodeIntElement(descriptor, 0, value.view)
+            encodeIntElement(descriptor, 1, value.danmaku)
+            encodeIntElement(descriptor, 2, value.reply)
+            encodeIntElement(descriptor, 3, value.like)
+            encodeIntElement(descriptor, 4, value.coin)
+            encodeIntElement(descriptor, 5, value.favorite)
+            encodeIntElement(descriptor, 6, value.share)
+        }
+    }
+}
 
 // --- 2. 通用列表响应包装类 ---
 @Serializable

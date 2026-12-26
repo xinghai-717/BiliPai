@@ -245,7 +245,7 @@ internal fun legacyRouteToBiliPaiNavKey(route: String?): BiliPaiNavKey {
             BiliPaiNavKey.TopicDetail(topicId = segments[1].toLongOrNull() ?: 0L)
         }
         normalized == ScreenRoutes.Settings.route -> BiliPaiNavKey.Settings
-        routeBase == "settings_category" && segments.size >= 2 -> {
+        segments.firstOrNull() == "settings_category" && segments.size >= 2 -> {
             val category = SettingsRootCategory.entries.firstOrNull { it.name == segments[1] }
                 ?: SettingsRootCategory.APPEARANCE_THEME
             BiliPaiNavKey.SettingsCategory(category = category)

@@ -2407,9 +2407,9 @@ private fun SearchResultTypeTabRow(
 
         BottomBarLiquidSegmentedControl(
             items = tabLabels,
-            // 玻璃槽位按计数上限预留，指示器按当前文字适配；原生路径不使用这些测量参数。
+            // 异步计数只更新文字，槽位和指示器保持同一测量基准。
             liquidGlassMeasurementLabels = glassMeasurementLabels,
-            liquidGlassIndicatorMeasurementLabels = tabLabels,
+            liquidGlassIndicatorMeasurementLabels = glassMeasurementLabels,
             liquidGlassAdaptIndicatorToLabel = true,
             liquidGlassAnimateLabelWidthChanges = false,
             liquidGlassAllowHorizontalOverflow = false,
@@ -3241,7 +3241,7 @@ fun SearchResultCard(
                             ImageRequest.Builder(cardContext)
                                 .data(FormatUtils.fixImageUrl(video.owner.face))
                                 .size(72, 72)
-                                .crossfade(true)
+                                .crossfade(false)
                                 .build()
                         }
                         PageAwareAsyncImage(
@@ -3318,7 +3318,7 @@ internal fun UpSearchResultCard(
                     ImageRequest.Builder(upAvatarContext)
                         .data(cleanedItem.upic)
                         .size(168, 168)
-                        .crossfade(true)
+                        .crossfade(false)
                         .build()
                 }
                 PageAwareAsyncImage(
@@ -3493,7 +3493,7 @@ internal fun BangumiSearchResultCard(
                 ImageRequest.Builder(bangumiContext)
                     .data(item.cover)
                     .size(240, 330)
-                    .crossfade(true)
+                    .crossfade(false)
                     .build()
             }
             PageAwareAsyncImage(
@@ -3813,7 +3813,7 @@ internal fun LiveSearchResultCard(
                     ImageRequest.Builder(liveCoverContext)
                         .data(liveCoverUrl)
                         .size(360, 204)
-                        .crossfade(true)
+                        .crossfade(false)
                         .build()
                 }
                 PageAwareAsyncImage(
@@ -4011,7 +4011,7 @@ internal fun LiveUserSearchResultCard(
                 ImageRequest.Builder(liveUserContext)
                     .data(cleaned.uface)
                     .size(216, 216)
-                    .crossfade(true)
+                    .crossfade(false)
                     .build()
             }
             PageAwareAsyncImage(
@@ -4094,7 +4094,7 @@ internal fun TopicSearchResultCard(
                 ImageRequest.Builder(topicContext)
                     .data(cleaned.cover)
                     .size(256, 256)
-                    .crossfade(true)
+                    .crossfade(false)
                     .build()
             }
             PageAwareAsyncImage(
@@ -4168,7 +4168,7 @@ internal fun PhotoSearchResultCard(
                 ImageRequest.Builder(photoContext)
                     .data(cleaned.cover)
                     .size(320, 224)
-                    .crossfade(true)
+                    .crossfade(false)
                     .build()
             }
             PageAwareAsyncImage(
@@ -4305,7 +4305,7 @@ internal fun ArticleSearchResultCard(
                         ImageRequest.Builder(articleContext)
                             .data(FormatUtils.buildSizedImageUrl(articleCoverUrl, width = 480, height = 320))
                             .size(480, 320)
-                            .crossfade(true)
+                            .crossfade(false)
                             .build()
                     }
                     PageAwareAsyncImage(

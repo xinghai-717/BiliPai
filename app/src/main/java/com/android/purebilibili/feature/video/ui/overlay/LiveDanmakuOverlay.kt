@@ -232,10 +232,12 @@ fun LiveDanmakuOverlay(
     LaunchedEffect(engine, renderingActive) {
         if (renderingActive) engine?.start(SystemClock.elapsedRealtime() - startTime)
         else {
-            engine?.pause()
+            engine?.stop()
             cancelInFlightImageRequests()
             pendingItems.clear()
             pendingItemsBeforeStart.clear()
+            sources.clear()
+            activeItems.clear()
         }
     }
 

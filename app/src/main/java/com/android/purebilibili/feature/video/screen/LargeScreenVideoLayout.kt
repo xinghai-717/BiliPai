@@ -1,5 +1,9 @@
 package com.android.purebilibili.feature.video.screen
 
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.toImmutableList
+import com.android.purebilibili.feature.video.viewmodel.CommentSubjectKey
+import com.android.purebilibili.feature.video.viewmodel.resolveReplyCount
 import com.android.purebilibili.feature.video.ambient.PlayerAmbientLayout
 import com.android.purebilibili.core.ui.foldable.FoldableHingePaneSide
 import com.android.purebilibili.core.ui.foldable.foldableHingePaneParallax
@@ -588,7 +592,10 @@ internal fun LargeScreenVideoLayout(
                                     isFavorited = engagementState.isFavorited,
                                     likeCount = engagementState.likeCount
                                         .takeIf { engagementState.likeStatusKnown }?.toLong(),
-                                    commentCount = success.info.stat.reply.toLong(),
+                                    commentCount = commentStateHandle.value.resolveReplyCount(
+                                        subject = CommentSubjectKey(success.info.aid),
+                                        detailCount = success.info.stat.knownReplyCount,
+                                    )?.toLong(),
                                     coinCount = success.info.stat.coin.toLong(),
                                     shareCount = success.info.stat.share.toLong(),
                                     favoriteCount = engagementState.favoriteCount
@@ -880,13 +887,15 @@ private fun LargeScreenPlayerHost(
                     bvid = bvid,
                     coverUrl = coverUrl,
                     cdnCount = (uiState as? VideoPlaybackUiState.Success)?.cdnCount ?: 1,
-                    cdnLineDiagnostics = (uiState as? VideoPlaybackUiState.Success)
-                        ?.cdnLineDiagnostics.orEmpty(),
+                    cdnLineDiagnostics = remember((uiState as? VideoPlaybackUiState.Success)?.cdnLineDiagnostics) {
+                        (uiState as? VideoPlaybackUiState.Success)?.cdnLineDiagnostics?.toImmutableList()
+                            ?: persistentListOf()
+                    },
                     isCdnProbing = (uiState as? VideoPlaybackUiState.Success)?.isCdnProbing ?: false,
                     isAudioOnly = false,
                     sleepTimerMinutes = sleepTimerMinutes,
                     videoshotData = (uiState as? VideoPlaybackUiState.Success)?.videoshotData,
-                    viewPoints = viewPoints,
+                    viewPoints = remember(viewPoints) { viewPoints.toImmutableList() },
                     pbpProgressData = pbpProgressData,
                     isVerticalVideo = isVerticalVideo,
                     isPortraitFullscreen = isPortraitFullscreen,

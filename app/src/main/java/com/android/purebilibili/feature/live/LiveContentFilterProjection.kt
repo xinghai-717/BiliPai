@@ -22,7 +22,7 @@ internal fun countVisibleLiveRecommendRooms(
 ): Int {
     if (rules == null) return rooms.size
     return rooms.count { room ->
-        rules.liveBlockMatch(room.title, room.uname, room.areaName) == null
+        rules.liveBlockMatch(room.title, room.uname, room.areaName, room.parentAreaName) == null
     }
 }
 
@@ -50,13 +50,23 @@ internal fun StateFlow<LiveListUiState>.filteredLiveContent(
     scope: CoroutineScope,
     snapshots: Flow<ContentFilterSnapshot> = ContentFilterRules.current.filterNotNull(),
 ): StateFlow<LiveListUiState> {
-    val contentRooms = ContentListProjection<LiveRoomItem>()
+    val recommendRooms = ContentListProjection<LiveRoomItem>()
+    val areaRooms = ContentListProjection<LiveRoomItem>()
     return contentFiltered(scope, snapshots) { state, rules ->
+        val ignoreAreas = state.selectedAreaIndex != LIVE_HOME_RECOMMEND_INDEX &&
+            rules.liveAreaBlocksRecommendOnly
+        val projection = if (ignoreAreas) areaRooms else recommendRooms
         state.copy(
             // 仅过滤展示列表；原始分页保留，撤销或删除规则后可直接恢复。
-            contentItems = contentRooms.filter(state.contentItems, rules) { room ->
+            contentItems = projection.filter(state.contentItems, rules) { room ->
                 // 直播标题/主播名/分区名单在内容过滤插件中管理，也必须随插件开关生效。
-                val match = rules.liveBlockMatch(room.title, room.uname, room.areaName)
+                val match = rules.liveBlockMatch(
+                    title = room.title,
+                    upName = room.uname,
+                    areaName = room.areaName,
+                    parentAreaName = room.parentAreaName,
+                    ignoreAreas = ignoreAreas,
+                )
                 if (match != null) {
                     recordFilteredLiveRoom(room, match.first.reason, match.second)
                     false
@@ -74,11 +84,12 @@ internal fun ContentFilterSnapshot.liveBlockMatch(
     title: String,
     upName: String,
     areaName: String = "",
+    parentAreaName: String = "",
     ignoreAreas: Boolean = false,
 ): Pair<com.android.purebilibili.core.store.LiveBlockField, String>? {
     if (!keywordFilteringEnabled) return null
     val rules = if (ignoreAreas) liveBlocks.copy(areas = emptySet()) else liveBlocks
-    return rules.firstMatch(title, upName, areaName)
+    return rules.firstMatch(title, upName, areaName, parentAreaName)
 }
 
 internal fun recordFilteredLiveRoom(

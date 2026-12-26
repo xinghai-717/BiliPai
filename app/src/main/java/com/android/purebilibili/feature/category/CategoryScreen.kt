@@ -363,10 +363,10 @@ fun CategoryScreen(
                             coverRequestSpec = categoryCoverRequestSpec,
                             coverAspectRatio = cardLayout.coverAspectRatio,
                             compactMetadata = cardLayout.compactMetadata,
-                            titleMinLines = cardLayout.titleMinLines,
+                            titleMinLines = if (alignRows) cardLayout.titleMaxLines else cardLayout.titleMinLines,
                             titleMaxLines = cardLayout.titleMaxLines,
                             compactCornerFooter = true,
-                            bottomAlignedMetadata = alignRows,
+                            bottomAlignedMetadata = false,
                             showOnlineCount = showOnlineCount,
                             singleColumn = useHorizontalSingleColumnCard(
                                 gridColumns,
@@ -413,9 +413,6 @@ fun CategoryScreen(
                                 id = video.id, aid = video.aid, cid = video.cid,
                             )
                         }
-                        val alignedRows = if (alignRows) {
-                            com.android.purebilibili.feature.home.resolveHomeFeedAlignedRows(videos.size, gridColumns)
-                        } else emptyList()
                         val renderCard: @Composable (Int, Modifier) -> Unit = { index, cardModifier ->
                             val video = videos[index]
                             //  [修复] 根据首页设置选择卡片样式（与 HomeScreen 一致）
@@ -446,22 +443,7 @@ fun CategoryScreen(
                                 }
                             }
                         }
-                        if (!alignRows) {
-                            itemsIndexed(videos, key = { index, _ -> videoKeys[index] }, contentType = { _, _ -> displayMode }) { index, _ -> renderCard(index, Modifier) }
-                        } else {
-                            alignedRows.forEach { row ->
-                                item(key = "category_row_${videoKeys[row.first]}", contentType = "category_row", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
-                                    com.android.purebilibili.feature.home.HomeAlignedVideoRow(
-                                        indices = row,
-                                        itemKeys = videoKeys,
-                                        columns = gridColumns,
-                                        horizontalArrangement = Arrangement.spacedBy(cardLayout.itemSpacingDp.dp),
-                                        modifier = Modifier.fillMaxWidth(),
-                                        content = renderCard,
-                                    )
-                                }
-                            }
-                        }
+                        itemsIndexed(videos, key = { index, _ -> videoKeys[index] }, contentType = { _, _ -> displayMode }) { index, _ -> renderCard(index, Modifier) }
 
                         // 加载更多指示器
                         if (isLoading) {

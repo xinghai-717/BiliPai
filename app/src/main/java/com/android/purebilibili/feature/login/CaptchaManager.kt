@@ -205,9 +205,11 @@ class CaptchaManager(private val activity: Activity) {
             .also { call ->
                 call.enqueue(object : Callback {
                     override fun onFailure(call: Call, e: IOException) {
-                        if (call.isCanceled()) return
+                        if (call.isCanceled() || activity.isDestroyed) return
                         activity.runOnUiThread {
-                            if (webView != null) onFailed(localizedString(R.string.w14_cap_config_failed_fmt, "验证配置加载失败: ${e.message}", e.message.orEmpty()))
+                            if (!activity.isDestroyed && webView != null) {
+                                onFailed(localizedString(R.string.w14_cap_config_failed_fmt, "验证配置加载失败: ${e.message}", e.message.orEmpty()))
+                            }
                         }
                     }
 
@@ -222,8 +224,9 @@ class CaptchaManager(private val activity: Activity) {
                                 )
                             }
                         }
+                        if (activity.isDestroyed) return
                         activity.runOnUiThread {
-                            if (webView == null || call.isCanceled()) return@runOnUiThread
+                            if (activity.isDestroyed || webView == null || call.isCanceled()) return@runOnUiThread
                             result.onSuccess(onSuccess).onFailure { error ->
                                 onFailed(
                                     if (error is GeetestConfigRejectedException) error.message.orEmpty()
@@ -398,8 +401,14 @@ class CaptchaManager(private val activity: Activity) {
     }
 
     private fun releaseWebView(rendererGone: Boolean = false) {
+        if (rendererGone) {
+            WebViewProcessTimerBudget.discard(timerOwner)
+        } else {
+            WebViewProcessTimerBudget.deactivate(timerOwner)
+        }
         val view = webView ?: return
         webView = null
+        runCatching { view.removeJavascriptInterface("Android") }
         (view.parent as? ViewGroup)?.removeView(view)
         if (!rendererGone) view.stopLoading()
         view.destroy()

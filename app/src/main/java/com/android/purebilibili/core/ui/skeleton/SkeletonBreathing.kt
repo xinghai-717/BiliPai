@@ -1,5 +1,6 @@
 package com.android.purebilibili.core.ui.skeleton
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Shader
@@ -11,7 +12,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -44,7 +44,7 @@ fun rememberSkeletonSweepState(
     val enabled = rememberSkeletonBreathingEnabled()
     val active = com.android.purebilibili.core.ui.rememberVisualWorkActive()
     val reduceMotion = com.android.purebilibili.core.ui.motion.rememberSystemReduceMotion()
-    val highPriorityMotion = com.android.purebilibili.core.ui.HighPriorityMotionLock.isActive.collectAsState()
+    val highPriorityMotion = com.android.purebilibili.core.ui.HighPriorityMotionLock.isActive.collectAsStateWithLifecycle()
     if (!animated || !enabled || !active || reduceMotion || highPriorityMotion.value) {
         return rememberUpdatedState(Float.NaN)
     }

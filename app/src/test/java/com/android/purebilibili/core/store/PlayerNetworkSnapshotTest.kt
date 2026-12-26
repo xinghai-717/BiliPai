@@ -47,7 +47,10 @@ class PlayerNetworkSnapshotTest {
         every { context.getSharedPreferences("data_saver", Context.MODE_PRIVATE) } returns preferences
         every { context.getSystemService(ConnectivityManager::class.java) } returns connectivity
 
+        every { wifiCapabilities.linkDownstreamBandwidthKbps } returns 20_000
+        every { mobileCapabilities.linkDownstreamBandwidthKbps } returns 5_000
         val state = DataSaverState.get(context)
+        kotlinx.coroutines.runBlocking { state.initialization.join() }
         assertTrue(state.isOnWifi)
         assertFalse(state.active.value)
 

@@ -1165,7 +1165,7 @@ private fun NavEntryHost(
         derivedStateOf {
             val d = presentation.animatedTop.value - entryIndex
             var mask = navMaxLifecycleFor(
-                entry.presentation, d, presentation.gesture != null, upperTransition.opaqueDepth,
+                entry.presentation, d, presentation.gestureActive, upperTransition.opaqueDepth,
             ).ordinal
             if (navEntryContentVisible(d, upperTransition.opaqueDepth, entry.presentation.isRemoving)) {
                 mask = mask or DEPTH_BUCKET_CONTENT_VISIBLE

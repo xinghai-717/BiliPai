@@ -508,7 +508,7 @@ internal class VideoContentData(
     val pagerState: PagerState,
     val relatedVideos: List<RelatedVideo>,
     val replies: List<ReplyItem>,
-    val replyCount: Int,
+    val replyCount: Int?,
     val emoteMap: Map<String, String>,
     val followingMids: Set<Long>,
     val videoTags: List<VideoTag>,
@@ -661,7 +661,8 @@ internal fun VideoContentSection(
     val pagerDragHeld by contentPagerInteractions.collectIsDraggedAsState()
     val relatedVideos = data.relatedVideos
     val replies = data.replies
-    val replyCount = data.replyCount
+    val displayReplyCount = data.replyCount
+    val replyCount = displayReplyCount ?: 0
     val emoteMap = data.emoteMap
     val followingMids = data.followingMids
     val videoTags = data.videoTags
@@ -771,10 +772,10 @@ internal fun VideoContentSection(
         // Reserve the common plain/abbreviated count width before the live count is published.
         listOf(introTabLabel, if (showVideoDetailCommentCount) commentCountPattern else commentTabLabel)
     }
-    val tabs = remember(replyCount, showVideoDetailCommentCount, context) {
+    val tabs = remember(displayReplyCount, showVideoDetailCommentCount, context) {
         listOf(
             context.getString(R.string.w10v_intro),
-            if (showVideoDetailCommentCount) {
+            if (showVideoDetailCommentCount && displayReplyCount != null) {
                 context.getString(R.string.w10v_comments_count_fmt, com.android.purebilibili.core.util.LocalizedFormatUtils.formatStat(lfmtContext, replyCount.coerceAtLeast(0).toLong()))
             } else {
                 context.getString(R.string.w10v_comments)
@@ -2000,7 +2001,7 @@ internal fun LandscapeCommentPanel(
     info: ViewInfo,
     listState: LazyListState,
     replies: List<ReplyItem>,
-    replyCount: Int,
+    replyCount: Int?,
     emoteMap: Map<String, String>,
     isRepliesLoading: Boolean,
     isRepliesRefreshing: Boolean,
@@ -2089,7 +2090,7 @@ internal fun LandscapeCommentPanel(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         AppText(
-                            if (showVideoDetailCommentCount && replyCount > 0) {
+                            if (showVideoDetailCommentCount && replyCount != null) {
                                 stringResource(R.string.w10v_comments_count_fmt, com.android.purebilibili.core.util.LocalizedFormatUtils.formatStat(lfmtContext, replyCount.toLong()))
                             } else {
                                 stringResource(R.string.w10v_comments)
@@ -2151,7 +2152,7 @@ internal fun LandscapeCommentPanel(
                                     replies = replies,
                                     pageControl = pageControl,
                                     pinnedReplyIds = pinnedReplyIds,
-                                    replyCount = replyCount,
+                                    replyCount = replyCount ?: 0,
                                     emoteMap = emoteMap,
                                     isRepliesLoading = isRepliesLoading,
                                     isRepliesRefreshing = isRepliesRefreshing,

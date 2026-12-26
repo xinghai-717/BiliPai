@@ -1,6 +1,7 @@
 // 文件路径: feature/video/ui/components/CommentInputDialog.kt
 package com.android.purebilibili.feature.video.ui.components
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.android.purebilibili.core.ui.components.PageAwareAsyncImage
 import com.android.purebilibili.core.ui.AppContentColors
 
@@ -290,7 +291,7 @@ fun CommentInputDialog(
     val isTablet = LocalWindowSizeClass.current.isTablet
     val uiSkinState = LocalUiSkinState.current
     val activeUiSkin = uiSkinState.activeSkin
-    val installedBpxExtensions by BpxInstaller.extensionsFlow.collectAsState()
+    val installedBpxExtensions by BpxInstaller.extensionsFlow.collectAsStateWithLifecycle()
     val bpxComposerTabs = remember(installedBpxExtensions) {
         BpxComposerPolicy.resolveEnabledTabs(installedBpxExtensions)
     }

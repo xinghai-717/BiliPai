@@ -2325,7 +2325,7 @@ private fun LivePlaybackWindowLifecycleEffect(
             miniPlayerManager.releasePlayerFromPage(exoPlayer)
         }
     }
-    DisposableEffect(lifecycleOwner, activity) {
+    DisposableEffect(lifecycleOwner, activity, exoPlayer) {
         val playbackLifecycle = PlaybackWindowLifecycle()
         val observer = LifecycleEventObserver { _, event ->
             val keepVisiblePlayback = activity.isInMultiWindowPlaybackMode() ||

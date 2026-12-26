@@ -1,5 +1,6 @@
 package com.android.purebilibili.feature.home.components
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.android.purebilibili.core.ui.liquidglass.primitives.setGlassRoundRect
 import com.android.purebilibili.core.ui.liquidglass.primitives.withGlassCorners
 import androidx.compose.ui.res.stringResource
@@ -47,7 +48,6 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.runtime.collectAsState
 import com.android.purebilibili.core.ui.components.AppIcon
 import com.android.purebilibili.core.ui.components.appElasticPress
 import com.android.purebilibili.core.ui.components.rememberAppElasticPressState
@@ -179,7 +179,7 @@ internal fun LinkedBottomDock(
         // 联想 ViewModel 必须在这里持有并随输入更新，否则永远不会发 main/suggest。
         val suggestionViewModel = rememberBottomBarSuggestionViewModel()
         val suggestionConfig = LocalBottomBarSuggestionConfig.current
-        val suggestions by suggestionViewModel.suggestions.collectAsState()
+        val suggestions by suggestionViewModel.suggestions.collectAsStateWithLifecycle()
         var suggestionDismissed by remember { mutableStateOf(false) }
         var capsuleBounds by remember { mutableStateOf<Rect?>(null) }
         val lowBlurBudgetForced = isLowBlurBudgetForced()

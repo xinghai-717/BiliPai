@@ -283,16 +283,7 @@ private fun <T> PodcastAnchoredOptionMenu(
                 }
             }
         } else if (expanded) {
-            WindowListPopup(
-                show = expanded,
-                onDismissRequest = onDismissRequest,
-                alignment = fallbackAlignment,
-                popupPositionProvider = ListPopupDefaults.dropdownPositionProvider(
-                    verticalMargin = 8.dp,
-                    horizontalMargin = 12.dp,
-                ),
-                enableWindowDim = false,
-            ) {
+            val menuContent: @Composable () -> Unit = {
                 Column(modifier = Modifier.widthIn(min = 148.dp, max = 240.dp)) {
                     options.forEach { option ->
                         val selected = option.value == selectedValue
@@ -318,6 +309,25 @@ private fun <T> PodcastAnchoredOptionMenu(
                         )
                     }
                     footerContent?.invoke()
+                }
+            }
+            if (com.android.purebilibili.core.theme.LocalAppUiStyle.current == com.android.purebilibili.core.theme.AppUiStyle.MATERIAL3) {
+                com.android.purebilibili.core.ui.components.AppDropdownMenu(
+                    expanded = true,
+                    onDismissRequest = onDismissRequest,
+                ) { menuContent() }
+            } else {
+                WindowListPopup(
+                    show = expanded,
+                    onDismissRequest = onDismissRequest,
+                    alignment = fallbackAlignment,
+                    popupPositionProvider = ListPopupDefaults.dropdownPositionProvider(
+                        verticalMargin = 8.dp,
+                        horizontalMargin = 12.dp,
+                    ),
+                    enableWindowDim = false,
+                ) {
+                    menuContent()
                 }
             }
         }

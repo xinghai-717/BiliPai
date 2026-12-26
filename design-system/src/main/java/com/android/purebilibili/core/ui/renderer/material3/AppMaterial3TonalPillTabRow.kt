@@ -34,7 +34,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CollectionInfo
+import androidx.compose.ui.semantics.CollectionItemInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.collectionInfo
+import androidx.compose.ui.semantics.collectionItemInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -96,29 +101,37 @@ fun <T> AppTonalPillTabRow(
     )
 
     val textMeasurer = rememberTextMeasurer()
-    val measuredItemWidths: List<Dp> = remember(options, textStyle, density, textMeasurer) {
+    val measuredItemSizes: List<androidx.compose.ui.unit.IntSize> = remember(options, textStyle, density, textMeasurer) {
         options.map { option ->
-            with(density) {
-                val measurementLabel = option.measurementLabel
-                val labelForWidth = if (option.fixedMeasurementLabelWidth) {
-                    measurementLabel ?: option.label
-                } else option.label
-                val labelWidthPx = textMeasurer.measure(
-                    labelForWidth, style = textStyle, maxLines = 1, softWrap = false,
-                ).size.width
-                val measurementWidthPx = measurementLabel
-                    ?.takeIf { it != labelForWidth }
-                    ?.let { candidate ->
-                        textMeasurer.measure(
-                            candidate, style = textStyle, maxLines = 1, softWrap = false,
-                        ).size.width
-                    } ?: 0
-                // Padding rounds each edge separately. Adding dp first can leave the
-                // label one pixel short and ellipsize even a two-character title.
-                val paddingPx = resolveTonalPillTabItemHorizontalPadding().roundToPx()
-                (maxOf(labelWidthPx, measurementWidthPx) + paddingPx * 2).toDp()
-            }
+            val measurementLabel = option.measurementLabel
+            val labelForWidth = if (option.fixedMeasurementLabelWidth) {
+                measurementLabel ?: option.label
+            } else option.label
+            val primarySize = textMeasurer.measure(
+                labelForWidth, style = textStyle, maxLines = 1, softWrap = false,
+            ).size
+            val measurementSize = measurementLabel
+                ?.takeIf { it != labelForWidth }
+                ?.let { candidate ->
+                    textMeasurer.measure(
+                        candidate, style = textStyle, maxLines = 1, softWrap = false,
+                    ).size
+                }
+            androidx.compose.ui.unit.IntSize(
+                width = maxOf(primarySize.width, measurementSize?.width ?: 0),
+                height = maxOf(primarySize.height, measurementSize?.height ?: 0),
+            )
         }
+    }
+    val measuredItemWidths: List<Dp> = remember(measuredItemSizes, density) {
+        with(density) {
+            val paddingPx = resolveTonalPillTabItemHorizontalPadding().roundToPx()
+            measuredItemSizes.map { (it.width + paddingPx * 2).toDp() }
+        }
+    }
+    val effectiveHeight = remember(height, measuredItemSizes, density) {
+        val textHeightDp = with(density) { (measuredItemSizes.maxOfOrNull { it.height } ?: 0).toDp() }
+        maxOf(height, textHeightDp + 12.dp)
     }
     val requiredItemWidth = measuredItemWidths.maxOrNull() ?: 0.dp
     val fixedShellItemWidth = fixedItemWidth?.let { maxOf(it, requiredItemWidth) }
@@ -150,7 +163,7 @@ fun <T> AppTonalPillTabRow(
                 .then(if (fixedShellItemWidth != null) {
                     Modifier.width(fixedShellItemWidth * options.size + containerHorizontalPadding * 2)
                 } else if (scrollable) Modifier.widthIn(max = LocalConfigurationMaxWidth()) else Modifier.fillMaxWidth())
-                .height(height),
+                .height(effectiveHeight),
         ) {
             val layout = resolveTonalPillTabLayout(
                 optionCount = options.size,
@@ -186,15 +199,16 @@ fun <T> AppTonalPillTabRow(
                 }
             }
             Box(
-                modifier = Modifier.width(viewportWidth).height(height)
+                modifier = Modifier.width(viewportWidth).height(effectiveHeight)
                     .horizontalScroll(rowScrollState, enabled = effectiveScrollable)
-                    .selectableGroup(),
+                    .selectableGroup()
+                    .semantics { collectionInfo = CollectionInfo(rowCount = 1, columnCount = options.size) },
             ) {
                 Box(
                     modifier = Modifier.tabIndicatorBounds { pillBounds(lefts, widths) }.fillMaxHeight()
                         .clip(pillShape).background(pillColor),
                 )
-                Row(modifier = Modifier.height(height).padding(horizontal = padding)) {
+                Row(modifier = Modifier.height(effectiveHeight).padding(horizontal = padding)) {
                     options.forEachIndexed { index, option ->
                         TonalPillTabItem(
                             label = option.label,
@@ -205,7 +219,14 @@ fun <T> AppTonalPillTabRow(
                             } else unselectedContentColor ?: com.android.purebilibili.core.ui.AppContentColors.secondaryText(),
                             textStyle = textStyle,
                             onClick = { onSelectionChange(option.value) },
-                            modifier = Modifier.width(widths[index]).fillMaxHeight(),
+                            modifier = Modifier
+                                .width(widths[index])
+                                .fillMaxHeight()
+                                .semantics {
+                                    collectionItemInfo = CollectionItemInfo(
+                                        rowIndex = 0, rowSpan = 1, columnIndex = index, columnSpan = 1,
+                                    )
+                                },
                         )
                     }
                 }
@@ -214,10 +235,17 @@ fun <T> AppTonalPillTabRow(
     }
 }
 
-/** LocalConfiguration 屏宽上限,滚动行不允许超出视口。 */
+/** 窗口可用宽度上限，避免窄分屏下滚动行超出当前窗口。 */
 @Composable
-private fun LocalConfigurationMaxWidth(): Dp =
-    androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
+private fun LocalConfigurationMaxWidth(): Dp {
+    val windowWidthPx = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width
+    val density = LocalDensity.current
+    return if (windowWidthPx > 0) {
+        with(density) { windowWidthPx.toDp() }
+    } else {
+        androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
+    }
+}
 
 @Composable
 private fun TonalPillTabItem(

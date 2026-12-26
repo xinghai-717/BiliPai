@@ -13,6 +13,9 @@ import com.android.purebilibili.feature.video.ui.feedback.canSubmitVideoFollowAc
 import com.android.purebilibili.feature.video.ui.feedback.canSubmitVideoTripleAction
 import com.android.purebilibili.feature.video.usecase.TripleActionResult
 import com.android.purebilibili.feature.video.usecase.VideoInteractionUseCase
+import kotlinx.collections.immutable.ImmutableSet
+import kotlinx.collections.immutable.persistentSetOf
+import kotlinx.collections.immutable.toImmutableSet
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -30,7 +33,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 
-private class VideoEngagementAccountScope(private val value: Any) {
+@androidx.compose.runtime.Immutable
+class VideoEngagementAccountScope internal constructor(private val value: Any) {
     fun matches(session: Any): Boolean = value == session
     override fun equals(other: Any?): Boolean = other is VideoEngagementAccountScope && value == other.value
     override fun hashCode(): Int = value.hashCode()
@@ -39,7 +43,7 @@ private class VideoEngagementAccountScope(private val value: Any) {
 
 internal fun videoEngagementAccountScope(
     session: Any = com.android.purebilibili.data.repository.ActionRepository.interactionSession(),
-): Any = VideoEngagementAccountScope(session)
+): VideoEngagementAccountScope = VideoEngagementAccountScope(session)
 
 internal fun matchesVideoEngagementAccount(
     marker: Any,
@@ -86,6 +90,7 @@ internal fun VideoEngagementUiState.authoritativeSnapshot(): VideoEngagementAuth
 
 enum class VideoActionIndicator { DISLIKE, SHARE, COIN }
 
+@androidx.compose.runtime.Immutable
 data class VideoEngagementUiState(
     val subject: VideoSubjectSnapshot? = null,
     val isLoggedIn: Boolean = false,
@@ -96,7 +101,7 @@ data class VideoEngagementUiState(
     val likeStatusKnown: Boolean = false,
     val followStatusKnown: Boolean = false,
     val relationshipStatusKnown: Boolean = false,
-    val accountSession: Any = videoEngagementAccountScope(),
+    val accountSession: VideoEngagementAccountScope = videoEngagementAccountScope(),
     val isFollowSubmitting: Boolean = false,
     val isTripleSubmitting: Boolean = false,
     val isDisliked: Boolean = false,
@@ -106,7 +111,7 @@ data class VideoEngagementUiState(
     val favoriteCount: Int = 0,
     val isInWatchLater: Boolean = false,
     val isRepost: Boolean = false,
-    val followingMids: Set<Long> = emptySet(),
+    val followingMids: ImmutableSet<Long> = persistentSetOf(),
     val userCoinBalance: Double? = null,
     val coinDialogVisible: Boolean = false,
     val likeBurstVisible: Boolean = false,
@@ -307,7 +312,7 @@ class VideoEngagementViewModel(
             favoriteCount = seed.favoriteCount,
             isInWatchLater = seed.isInWatchLater,
             isRepost = seed.isRepost,
-            followingMids = seed.followingMids
+            followingMids = seed.followingMids.toImmutableSet()
         )
         handoffSnapshots[subject.bvid to subject.aid]?.let { applyAuthoritativeSnapshot(it) }
     }
@@ -336,7 +341,7 @@ class VideoEngagementViewModel(
                 isInWatchLater = if (VideoEngagementField.WATCH_LATER in locallyModifiedFields) current.isInWatchLater else seed.isInWatchLater,
                 isRepost = seed.isRepost,
                 followingMids = if (VideoEngagementField.FOLLOWING_MIDS in locallyModifiedFields ||
-                    (current.followStatusKnown && !seed.followStatusKnown)) current.followingMids else seed.followingMids
+                    (current.followStatusKnown && !seed.followStatusKnown)) current.followingMids else seed.followingMids.toImmutableSet()
             )
         }
     }
@@ -393,7 +398,7 @@ class VideoEngagementViewModel(
                 isFollowing = if (currentSameOwner) source.isFollowing else target.isFollowing,
                 followStatusKnown = if (currentSameOwner) source.followStatusKnown else target.followStatusKnown,
                 followingMids = if (currentSameOwner) {
-                    (target.followingMids - owner.ownerMid) + if (source.isFollowing) setOf(owner.ownerMid) else emptySet()
+                    ((target.followingMids - owner.ownerMid) + if (source.isFollowing) setOf(owner.ownerMid) else emptySet()).toImmutableSet()
                 } else target.followingMids,
             )
         }
@@ -485,7 +490,7 @@ class VideoEngagementViewModel(
                             current.copy(
                                 isFollowing = following,
                                 followStatusKnown = true,
-                                followingMids = if (following) current.followingMids + targetMid else current.followingMids - targetMid,
+                                followingMids = (if (following) current.followingMids + targetMid else current.followingMids - targetMid).toImmutableSet(),
                             )
                         }
                     }
@@ -511,11 +516,11 @@ class VideoEngagementViewModel(
                                 current.copy(
                                     isFollowing = if (isOwner) following else current.isFollowing,
                                     followStatusKnown = current.followStatusKnown || isOwner,
-                                    followingMids = if (following) {
+                                    followingMids = (if (following) {
                                         current.followingMids + targetMid
                                     } else {
                                         current.followingMids - targetMid
-                                    }
+                                    }).toImmutableSet()
                                 )
                             }
                             if (following) _events.send(VideoEngagementEvent.OpenFollowGroups(targetMid))

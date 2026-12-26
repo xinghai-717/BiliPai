@@ -64,6 +64,7 @@ internal fun PortraitVideoCoverLayer(
     videoHeight: Int,
     showBuffering: Boolean,
     networkSpeedBytesPerSecond: Long? = null,
+    player: androidx.media3.common.Player? = null,
     handoffFrame: ImageBitmap? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -135,11 +136,13 @@ internal fun PortraitVideoCoverLayer(
                 }
             }
             if (showBuffering) {
+                val resolvedNetworkSpeed = networkSpeedBytesPerSecond
+                    ?: com.android.purebilibili.feature.video.ui.overlay.rememberPlaybackNetworkSpeed(player)
                 PlayerLoadingIndicator(
                     label = stringResource(R.string.w9v_loading_dots),
                     modifier = Modifier.align(Alignment.Center),
                     tint = AppContentColors.accent(),
-                    networkSpeedBytesPerSecond = networkSpeedBytesPerSecond,
+                    networkSpeedBytesPerSecond = resolvedNetworkSpeed,
                 )
             }
         }

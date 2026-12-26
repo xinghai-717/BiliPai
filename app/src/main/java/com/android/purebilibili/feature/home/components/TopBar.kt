@@ -136,6 +136,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.Role
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sign
@@ -875,13 +877,13 @@ fun FluidHomeTopBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 //  左侧：头像
-                val profileDesc = stringResource(R.string.bottom_nav_profile_desc)
+                val profileDesc = stringResource(if (user.isLogin) R.string.bottom_nav_profile_desc else R.string.home_not_logged_in_tap)
                 Box(
                     modifier = Modifier
                         .size(AppChromeSizeTokens.MinimumTouchTarget)
                         .clip(CircleShape)
                         .premiumClickable { onAvatarClick() }
-                        .semantics { contentDescription = profileDesc },
+                        .semantics(mergeDescendants = true) { role = Role.Button; contentDescription = profileDesc },
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
@@ -897,7 +899,7 @@ fun FluidHomeTopBar(
                                 ImageRequest.Builder(avatarContext)
                                     .data(FormatUtils.fixImageUrl(displayFace))
                                     .size(128, 128)
-                                    .crossfade(true)
+                                    .crossfade(false)
                                     .build()
                             }
                             PageAwareAsyncImage(
@@ -912,9 +914,7 @@ fun FluidHomeTopBar(
                             ) {
                                 AppIcon(
                                     imageVector = Icons.Filled.Person,
-                                    contentDescription = stringResource(
-                                        if (user.isLogin) R.string.home_user_avatar else R.string.home_not_logged_in_tap
-                                    ),
+                                    contentDescription = null,
                                     tint = AppContentColors.accent(),
                                     modifier = Modifier.fillMaxSize(0.6f),
                                 )
@@ -930,9 +930,6 @@ fun FluidHomeTopBar(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(AppSpacingTokens.DoubleExtraLarge + AppSpacingTokens.ExtraSmall)
-                        .clip(AppShapes.container(ContainerLevel.Pill))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
                         .handwritingDetector { onSearchClick() }
                         .appActionClickable(
                             interactionSource = searchClickInteractionSource,
@@ -940,6 +937,11 @@ fun FluidHomeTopBar(
                         ) {
                             onSearchClick()
                         }
+                        .semantics(mergeDescendants = true) { role = Role.Button }
+                        .heightIn(min = AppChromeSizeTokens.MinimumTouchTarget)
+                        .padding(vertical = 6.dp)
+                        .clip(AppShapes.container(ContainerLevel.Pill))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
                         .padding(horizontal = AppSpacingTokens.Medium),
                     contentAlignment = Alignment.CenterStart
                 ) {

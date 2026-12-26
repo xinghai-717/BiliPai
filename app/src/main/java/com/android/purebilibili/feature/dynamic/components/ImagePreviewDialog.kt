@@ -633,14 +633,19 @@ private fun ImagePreviewOverlayContent(
     val backEventStateL = rememberNavigationEventState(NavigationEventInfo.None)
     val reducePreviewMotionL = com.android.purebilibili.core.ui.LocalSystemReduceMotion.current ||
         !com.android.purebilibili.core.ui.LocalComponentMotionEnabled.current
-    val predictiveBackGestureEnabledL = LocalPredictiveBackGestureEnabled.current
-    val backProgressL = if (predictiveBackGestureEnabledL) {
-        (backEventStateL.transitionState as? NavigationEventTransitionState.InProgress)
-            ?.latestEvent
-            ?.progress
-            ?: 0f
-    } else {
-        0f
+    val predictiveBackGestureEnabled = LocalPredictiveBackGestureEnabled.current
+    val latestPredictiveBackGestureEnabled = rememberUpdatedState(predictiveBackGestureEnabled)
+    val readBackProgress: () -> Float = remember(backEventState) {
+        {
+            if (latestPredictiveBackGestureEnabled.value) {
+                (backEventState.transitionState as? NavigationEventTransitionState.InProgress)
+                    ?.latestEvent
+                    ?.progress
+                    ?: 0f
+            } else {
+                0f
+            }
+        }
     }
     val isDismissingStateL = remember { mutableStateOf(false) }
     var isDismissingL by isDismissingStateL
@@ -920,8 +925,6 @@ private fun ImagePreviewOverlayContent(
         val animateTrigger = animateTriggerL
         val backEventState = backEventStateL
         val reducePreviewMotion = reducePreviewMotionL
-        val predictiveBackGestureEnabled = predictiveBackGestureEnabledL
-        val backProgress = backProgressL
         val verticalDismissSnapAnim = verticalDismissSnapAnimL
         val verticalDismissSnapAnimX = verticalDismissSnapAnimXL
         val gifImageLoader = gifImageLoaderL
@@ -1072,19 +1075,17 @@ private fun ImagePreviewOverlayContent(
             // 恢复动画的所有权纪元:被新 scrub/dismiss 接管后,旧协程 finally 里的
             // 状态复位全部作废,防止晚到的写覆盖当前手势进度。
             var backRecoverEpoch by remember { mutableIntStateOf(0) }
-            SideEffect {
-                if (backProgress > 0f) {
-                    lastScrubRawProgress = 1f - backProgress
-                }
-            }
 
             // Read frame-rate state inside the graphics/draw modifier blocks below. This keeps
             // the pager and its image subtree out of composition on every animation frame.
-            fun currentTransitionProgress(): Float = when {
-                isDismissing || backRecovering -> animateTrigger.value
-                backProgress > 0f -> 1f - backProgress
-                lastScrubRawProgress < 1f -> lastScrubRawProgress
-                else -> animateTrigger.value
+            fun currentTransitionProgress(): Float {
+                val backProgress = readBackProgress()
+                return when {
+                    isDismissing || backRecovering -> animateTrigger.value
+                    backProgress > 0f -> 1f - backProgress
+                    lastScrubRawProgress < 1f -> lastScrubRawProgress
+                    else -> animateTrigger.value
+                }
             }
 
             fun dismissRemainingProgress(): Float =
@@ -1347,13 +1348,18 @@ private fun ImagePreviewOverlayContent(
                 },
             )
 
-            // 新一轮预测返回 scrub 开始时立即交还进度读口:
+            // 新一轮预测返回 scrub 开始时立即交还进度读口，并同步记录最新进度：
             // 恢复动画若还在跑,backProgress 分支必须优先,否则恢复动画与手势双驱动跳变。
-            // 纪元 +1 使被接管协程的 finally 复位全部作废。
-            LaunchedEffect(backProgress) {
-                if (backProgress > 0f && backRecovering) {
-                    backRecoverEpoch += 1
-                    backRecovering = false
+            // 纪元 +1 使被接管协程的 finally 复位全部作废；用 snapshotFlow 避免整页逐帧重组与协程反复重启。
+            LaunchedEffect(backEventState) {
+                snapshotFlow { readBackProgress() }.collect { progress ->
+                    if (progress > 0f) {
+                        lastScrubRawProgress = 1f - progress
+                        if (backRecovering) {
+                            backRecoverEpoch += 1
+                            backRecovering = false
+                        }
+                    }
                 }
             }
 
@@ -1549,7 +1555,7 @@ private fun ImagePreviewOverlayContent(
                     // scrollable node when a drag starts; its hit path must survive until release.
                     userScrollEnabled = !isDismissing && !isPreparingDismiss &&
                         activeZoomScale <= 1.01f,
-                    key = { images.getOrElse(it) { "" } }
+                    key = { page -> resolveImagePreviewPagerKey(page, images) }
                 ) { page ->
                     // 所有图片默认平面横滑，可由同一个设置启用轻量 3D。
                     Box(
@@ -1858,6 +1864,7 @@ private fun ImagePreviewOverlayContent(
                         // 门限用 derivedStateOf 供组合期判断，alpha 在 graphicsLayer 内逐帧读取，不触发重组。
                         val livePhotoProgressReady by remember {
                             derivedStateOf {
+                                val backProgress = readBackProgress()
                                 val progress = if (backProgress > 0f) 1f - backProgress else animateTrigger.value
                                 progress >= 0.7f
                             }
@@ -1874,6 +1881,7 @@ private fun ImagePreviewOverlayContent(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .graphicsLayer {
+                                        val backProgress = readBackProgress()
                                         alpha = resolveImagePreviewLivePhotoAlpha(
                                             if (backProgress > 0f) 1f - backProgress else currentTransitionProgress()
                                         )
@@ -3804,3 +3812,7 @@ internal fun LivePhotoIcon(
         }
     }
 }
+
+/** 保持页码唯一，避免多图预览（如个人主页轮播头图）含重复 URL 时 HorizontalPager 因 key 冲突崩溃。 */
+internal fun resolveImagePreviewPagerKey(page: Int, images: List<String>): String =
+    "$page:${images.getOrElse(page) { "" }}"

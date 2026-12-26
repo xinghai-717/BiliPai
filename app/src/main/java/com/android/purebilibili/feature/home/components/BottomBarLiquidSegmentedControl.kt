@@ -16,7 +16,13 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.CollectionInfo
+import androidx.compose.ui.semantics.CollectionItemInfo
+import androidx.compose.ui.semantics.collectionInfo
+import androidx.compose.ui.semantics.collectionItemInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -442,7 +448,7 @@ fun BottomBarLiquidSegmentedControl(
     liquidGlassAdaptIndicatorToLabel: Boolean = true,
     liquidGlassAlignShellStart: Boolean = false,
     liquidGlassLabelHorizontalPadding: Dp? = null,
-    // Geometry-only labels for asynchronous badges. Native renderers and visible text ignore them.
+    // Reserve room for asynchronous counts without changing the displayed labels.
     liquidGlassMeasurementLabels: List<String>? = null,
     liquidGlassAnimateLabelWidthChanges: Boolean = false,
     // Explicit native placement opt-in, independent from glass-only geometry and shared defaults.
@@ -453,10 +459,18 @@ fun BottomBarLiquidSegmentedControl(
 ): Unit = AppExactTouchTargets {
     if (items.isEmpty()) return@AppExactTouchTargets
     val effectiveLabelFontSize = com.android.purebilibili.core.ui.appTabLabelFontSize(labelFontSize)
-    if (com.android.purebilibili.core.ui.isMiuixNonGlassEnabled()) {
-        val nativeOptions = remember(items) {
-            items.mapIndexed { index, label -> AppSegmentOption(index, label) }
+    val reservedLabels = liquidGlassMeasurementLabels?.takeIf { it.size == items.size }
+    val nativeOptions = remember(items, reservedLabels) {
+        items.mapIndexed { index, label ->
+            AppSegmentOption(
+                value = index,
+                label = label,
+                measurementLabel = reservedLabels?.get(index),
+                fixedMeasurementLabelWidth = reservedLabels != null,
+            )
         }
+    }
+    if (com.android.purebilibili.core.ui.isMiuixNonGlassEnabled()) {
         // Fixed liquid slots and capture heights are visual hints, not native
         // content constraints. Let the opaque renderer fit labels and font scale.
         AppNativeTabRow(
@@ -481,7 +495,14 @@ fun BottomBarLiquidSegmentedControl(
         )
         return@AppExactTouchTargets
     }
-    val shellHeight = height.coerceAtLeast(0.dp)
+    val labelHeight = with(LocalDensity.current) {
+        if (effectiveLabelFontSize.isSp) {
+            effectiveLabelFontSize.toDp() * 1.55f + containerVerticalPadding * 2
+        } else {
+            0.dp
+        }
+    }
+    val shellHeight = maxOf(height, labelHeight)
     val horizontalPadding = containerHorizontalPadding.coerceAtLeast(0.dp)
     val fixedItemWidth = itemWidth?.coerceAtLeast(0.dp)
     val androidNativeLiquidGlassEnabled =
@@ -499,7 +520,7 @@ fun BottomBarLiquidSegmentedControl(
         val renderedItemWidth = fixedItemWidth ?: if (!constraints.hasBoundedWidth) {
             rememberMeasuredTabMinWidth(
                 requestedMinWidth = AppChromeSizeTokens.CompactTabMinWidth,
-                labels = items,
+                labels = reservedLabels ?: items,
                 textStyle = MaterialTheme.typography.labelLarge.copy(
                     fontSize = effectiveLabelFontSize,
                     fontWeight = FontWeight.SemiBold,
@@ -511,9 +532,6 @@ fun BottomBarLiquidSegmentedControl(
         val visualPolicy = rememberAppSemanticVisualPolicy()
         // Material selection shares the same resolved theme as its parent and glass child.
         if (!androidNativeLiquidGlassEnabled) {
-            val nativeOptions = remember(items) {
-                items.mapIndexed { index, label -> AppSegmentOption(index, label) }
-            }
             val nativeItemWidth = renderedItemWidth ?:
                 (maxWidth - horizontalPadding * 2).coerceAtLeast(0.dp) / items.size
             val nativeModifier = (if (renderedItemWidth == null) Modifier.fillMaxWidth() else Modifier)
@@ -714,8 +732,12 @@ internal fun AndroidNativeUnderlinedSegmentedControl(
             .height(height)
     ) {
         val segmentWidth = maxWidth / itemCount
+        val effectiveAllowLabelOverflow = allowLabelOverflow && density.fontScale <= 1.15f
         Row(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .selectableGroup()
+                .semantics { collectionInfo = CollectionInfo(rowCount = 1, columnCount = itemCount) },
             verticalAlignment = Alignment.CenterVertically
         ) {
             items.forEachIndexed { index, label ->
@@ -724,13 +746,18 @@ internal fun AndroidNativeUnderlinedSegmentedControl(
                     modifier = Modifier
                         .width(segmentWidth)
                         .fillMaxHeight()
-                        .clickable(enabled = enabled) { onSelected(index) },
+                        .selectable(selected = selected, enabled = enabled, role = Role.Tab) { onSelected(index) }
+                        .semantics {
+                            collectionItemInfo = CollectionItemInfo(
+                                rowIndex = 0, rowSpan = 1, columnIndex = index, columnSpan = 1,
+                            )
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     AppText(
                         text = label,
                         modifier = Modifier.then(
-                            if (allowLabelOverflow) {
+                            if (effectiveAllowLabelOverflow) {
                                 Modifier.wrapContentWidth(unbounded = true)
                             } else {
                                 Modifier
@@ -802,7 +829,15 @@ internal fun BottomBarLiquidSegmentedLabels(
     modifier: Modifier = Modifier
 ) {
     Row(
-        modifier = modifier,
+        modifier = modifier.then(
+            if (interactive) {
+                Modifier
+                    .selectableGroup()
+                    .semantics { collectionInfo = CollectionInfo(rowCount = 1, columnCount = items.size) }
+            } else {
+                Modifier
+            }
+        ),
         verticalAlignment = Alignment.CenterVertically
     ) {
         items.forEachIndexed { index, label ->
@@ -841,15 +876,23 @@ internal fun BottomBarLiquidSegmentedLabels(
                     .clip(RoundedCornerShape(indicatorCorner))
                     .then(
                         if (interactive) {
-                            Modifier.clickable(
-                                enabled = enabled,
-                                interactionSource = interactionSource,
-                                indication = null
-                            ) {
-                                onSelected(index)
-                            }
-                        } else {
                             Modifier
+                                .selectable(
+                                    selected = index == selectedIndex,
+                                    role = Role.Tab,
+                                    enabled = enabled,
+                                    interactionSource = interactionSource,
+                                    indication = null
+                                ) {
+                                    onSelected(index)
+                                }
+                                .semantics {
+                                    collectionItemInfo = CollectionItemInfo(
+                                        rowIndex = 0, rowSpan = 1, columnIndex = index, columnSpan = 1,
+                                    )
+                                }
+                        } else {
+                            Modifier.clearAndSetSemantics { }
                         }
                     ),
                 contentAlignment = Alignment.Center

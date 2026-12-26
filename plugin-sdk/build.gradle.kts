@@ -10,7 +10,7 @@ version = "0.1.0-SNAPSHOT"
 
 android {
     namespace = "com.android.purebilibili.plugin.sdk"
-    compileSdk = 37
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
 
     defaultConfig {
         minSdk = 26

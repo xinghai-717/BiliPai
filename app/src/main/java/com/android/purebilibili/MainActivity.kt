@@ -682,9 +682,12 @@ internal fun resolveSplashIconResIdForComponentClassName(className: String?): In
 internal fun resolveLaunchIconResId(
     context: Context,
     launchIntent: Intent?,
-    launcherInfo: ActivityInfo?
+    launcherInfo: ActivityInfo?,
+    forwardedTargetClassName: String? = null,
 ): Int {
-    resolveSplashIconResIdForComponentClassName(launcherInfo?.targetActivity ?: launcherInfo?.name)
+    resolveSplashIconResIdForComponentClassName(
+        forwardedTargetClassName ?: launcherInfo?.targetActivity ?: launcherInfo?.name
+    )
         .takeIf { it != 0 }
         ?.let { return it }
 
@@ -959,8 +962,16 @@ class MainActivity : AppCompatActivity() {
         }
         Logger.recordStartupStage("main_create")
         applyStoredAppLanguageOnStartup(SettingsManager.getAppLanguageSync(this))
-        val launcherInfo = resolveForwardedLauncherActivityInfo(this, intent)
-        resolveSplashThemeResIdForActivityClassName(launcherInfo?.targetActivity ?: launcherInfo?.name)
+        val forwardedLauncherTargetClass = resolveForwardedLauncherTargetClassName(this, intent)
+        val launcherInfo = if (forwardedLauncherTargetClass == null) {
+            resolveForwardedLauncherActivityInfo(this, intent)
+        } else {
+            null
+        }
+        val effectiveLauncherTargetClass = forwardedLauncherTargetClass
+            ?: launcherInfo?.targetActivity
+            ?: launcherInfo?.name
+        resolveSplashThemeResIdForActivityClassName(effectiveLauncherTargetClass)
             .takeIf { it != 0 }
             ?.let(::setTheme)
         //  安装 SplashScreen
@@ -973,7 +984,12 @@ class MainActivity : AppCompatActivity() {
             agreementAccepted = userAgreementAcked,
             splashIconAnimationEnabled = splashIconVisible
         ) && ValueAnimator.areAnimatorsEnabled()
-        val splashFlyoutIconResId = resolveLaunchIconResId(this, intent, launcherInfo)
+        val splashFlyoutIconResId = resolveLaunchIconResId(
+            context = this,
+            launchIntent = intent,
+            launcherInfo = launcherInfo,
+            forwardedTargetClassName = forwardedLauncherTargetClass,
+        )
         splashFlyoutEnabledAtCreate = splashFlyoutEnabled
         Logger.d(
             TAG,
@@ -1300,10 +1316,11 @@ class MainActivity : AppCompatActivity() {
             }
 
             // 6. 传入参数
+            val systemReduceMotion = com.android.purebilibili.core.ui.motion.rememberSystemReduceMotion()
             com.android.purebilibili.core.theme.ThemeSwitchSnapshotHost(
                 preferredStyle = appThemeSettings.themeSwitchTransitionStyle,
                 animationsEnabled = uiEntranceAnimationEnabled,
-                systemReduceMotion = com.android.purebilibili.core.ui.motion.rememberSystemReduceMotion(),
+                systemReduceMotion = systemReduceMotion,
             ) {
             PureBiliBiliTheme(
                 syncLauncherIcon = true,
@@ -1346,6 +1363,9 @@ class MainActivity : AppCompatActivity() {
                     }
                     //  📐 [平板适配] 提供全局 WindowSizeClass
                     CompositionLocalProvider(
+                        com.android.purebilibili.core.ui.LocalSystemReduceMotion provides systemReduceMotion,
+                        com.android.purebilibili.core.ui.LocalComponentMotionEnabled provides
+                            (!systemReduceMotion && uiEntranceAnimationEnabled),
                         LocalVideoMiniPlayerMotion provides miniPlayerMotion,
                         com.android.purebilibili.feature.home.LocalOnHomeFirstCardDrawn provides markHomeFirstCardDrawn,
                         com.android.purebilibili.core.ui.blur.LocalProgressiveBlurRenderer provides

@@ -16,6 +16,7 @@ import coil3.request.Disposable
 import coil3.request.ImageRequest
 import com.android.purebilibili.danmaku.engine.DanmakuItem
 import com.android.purebilibili.feature.live.components.DanmakuEmoticonMapper
+import kotlinx.coroutines.launch
 
 /**
  * 创建支持表情的 BitmapDanmaku
@@ -175,8 +176,8 @@ private fun drawContent(
     var emoticonCount = 0
     val maxEmoticonPerDanmaku = 2
     val imageLoader = context.imageLoader
-    // Coil .target 回调在主线程串行触发，使用独立副本叠加表情，避免并发改写正在渲染的 Bitmap。
-    var latestBitmap = initialBitmap
+    // 同条弹幕按合成顺序累加表情。主线程只发布最新副本，避免迟到的半成品覆盖完整图。
+    val latestBitmap = java.util.concurrent.atomic.AtomicReference(initialBitmap)
 
     segments.forEach { seg ->
         if (seg.isEmoticon) {
@@ -195,30 +196,44 @@ private fun drawContent(
                 val imageWidth = emoteWidth(seg.content)
                 emoticonCount++
 
-                // 加载图片
+                // 加载图片：显式指定目标尺寸并允许不精确复用，避免全分辨率软件解码与主线程全图拷贝。
+                val targetWidthPx = imageWidth.toInt().coerceAtLeast(1)
+                val targetHeightPx = iconSize.toInt().coerceAtLeast(1)
                 val request = ImageRequest.Builder(context)
                     .data(url)
+                    .size(targetWidthPx, targetHeightPx)
+                    .precision(coil3.size.Precision.INEXACT)
                     .allowHardware(false)
                     .target { result ->
-                        val base = latestBitmap
-                        if (base.isRecycled) return@target
-                        val nextBitmap = base.copy(Bitmap.Config.ARGB_8888, true) ?: return@target
                         val loadedBitmap = result.toBitmap()
-                        val top = centerY - iconSize / 2f
                         val dstRect = Rect(
                             startX.toInt(),
-                            top.toInt(),
+                            (centerY - iconSize / 2f).toInt(),
                             (startX + imageWidth).toInt(),
-                            (top + iconSize).toInt(),
+                            (centerY + iconSize / 2f).toInt(),
                         )
-                        Canvas(nextBitmap).drawBitmap(loadedBitmap, null, dstRect, null)
-                        latestBitmap = nextBitmap
-
-                        if (onBitmapUpdated != null) {
-                            onBitmapUpdated(danmakuItem, nextBitmap)
-                        } else {
-                            danmakuItem.bitmap = nextBitmap
-                            onUpdate()
+                        com.android.purebilibili.core.coroutines.AppScope.ioScope.launch(
+                            kotlinx.coroutines.Dispatchers.Default,
+                        ) {
+                            val nextBitmap = synchronized(danmakuItem) {
+                                val base = latestBitmap.get()
+                                if (base.isRecycled) return@synchronized null
+                                val copied = runCatching {
+                                    base.copy(Bitmap.Config.ARGB_8888, true)
+                                }.getOrNull() ?: return@synchronized null
+                                Canvas(copied).drawBitmap(loadedBitmap, null, dstRect, null)
+                                latestBitmap.set(copied)
+                                copied
+                            } ?: return@launch
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                                if (latestBitmap.get() !== nextBitmap) return@withContext
+                                if (onBitmapUpdated != null) {
+                                    onBitmapUpdated(danmakuItem, nextBitmap)
+                                } else {
+                                    danmakuItem.bitmap = nextBitmap
+                                    onUpdate()
+                                }
+                            }
                         }
                     }
                     .build()

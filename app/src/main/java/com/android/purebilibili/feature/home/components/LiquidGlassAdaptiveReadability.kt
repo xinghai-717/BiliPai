@@ -1,5 +1,6 @@
 package com.android.purebilibili.feature.home.components
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -15,7 +16,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -142,7 +142,7 @@ internal fun rememberLiquidGlassAdaptiveReadabilityState(
     val activity = remember(context) { context.findLiquidGlassHostActivity() } ?: return state
     val tier = LocalGlassQualityTier.current
     val feedScrolling = com.android.purebilibili.feature.home.LocalHomeFeedScrollInProgress.current
-    val motionLocked = com.android.purebilibili.core.ui.HighPriorityMotionLock.isActive.collectAsState()
+    val motionLocked = com.android.purebilibili.core.ui.HighPriorityMotionLock.isActive.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     androidx.compose.runtime.LaunchedEffect(activity, lifecycle, state, tier, feedScrolling, motionLocked) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {

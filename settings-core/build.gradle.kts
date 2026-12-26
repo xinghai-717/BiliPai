@@ -7,7 +7,7 @@ android {
     namespace = "com.android.purebilibili.settings.core"
     compileSdk {
         version = release(37) {
-            minorApiLevel = 0
+            minorApiLevel = 2
         }
     }
 

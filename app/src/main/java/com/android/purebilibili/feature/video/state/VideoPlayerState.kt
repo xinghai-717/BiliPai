@@ -667,6 +667,7 @@ internal fun applyAudioEventDebugInfo(
     return current.copy(lastAudioEvent = normalizedEvent)
 }
 
+@androidx.compose.runtime.Stable
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class VideoPlayerState(
     val context: Context,

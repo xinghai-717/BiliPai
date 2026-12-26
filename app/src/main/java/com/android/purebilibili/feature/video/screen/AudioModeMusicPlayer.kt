@@ -1002,7 +1002,7 @@ internal fun AudioModeMusicPlayer(
             commentViewModel.init(
                 aid = info.aid,
                 upMid = info.owner.mid,
-                expectedReplyCount = info.stat.reply
+                expectedReplyCount = info.stat.knownReplyCount
             )
         }
     }
@@ -1026,7 +1026,7 @@ internal fun AudioModeMusicPlayer(
                 commentViewModel = commentViewModel,
                 aid = info.aid,
                 upMid = info.owner.mid,
-                expectedReplyCount = info.stat.reply,
+                expectedReplyCount = info.stat.knownReplyCount,
                 onUserClick = onUserClick,
                 onOpenBilibiliLink = onOpenBilibiliLink,
                 onTimestampClick = { timestampMs -> player?.seekTo(timestampMs) }

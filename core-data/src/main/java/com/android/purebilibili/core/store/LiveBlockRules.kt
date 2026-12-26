@@ -27,7 +27,12 @@ data class LiveBlockRules(
         LiveBlockField.AREA -> areas
     }
 
-    fun firstMatch(title: String, upName: String, areaName: String = ""): Pair<LiveBlockField, String>? {
+    fun firstMatch(
+        title: String,
+        upName: String,
+        areaName: String = "",
+        parentAreaName: String = "",
+    ): Pair<LiveBlockField, String>? {
         if (titles.isNotEmpty()) {
             val text = title.oneLine()
             titles.firstOrNull { it.isNotBlank() && text.contains(it, ignoreCase = true) }
@@ -40,8 +45,13 @@ data class LiveBlockRules(
         }
         if (areas.isNotEmpty()) {
             val area = areaName.oneLine()
-            areas.firstOrNull { it.isNotBlank() && area.contains(it, ignoreCase = true) }
-                ?.let { return LiveBlockField.AREA to it }
+            val parentArea = parentAreaName.oneLine()
+            areas.firstOrNull {
+                it.isNotBlank() && (
+                    area.contains(it, ignoreCase = true) ||
+                        parentArea.contains(it, ignoreCase = true)
+                    )
+            }?.let { return LiveBlockField.AREA to it }
         }
         return null
     }

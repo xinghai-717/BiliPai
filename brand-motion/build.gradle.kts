@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "com.android.bilipai.brandmotion"
-    compileSdk { version = release(37) { minorApiLevel = 0 } }
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
     defaultConfig { minSdk = 26 }
     buildFeatures { compose = true }
     compileOptions {

@@ -1,6 +1,7 @@
 // 文件路径: feature/watchlater/WatchLaterScreen.kt
 package com.android.purebilibili.feature.watchlater
 
+import com.android.purebilibili.feature.home.alignedVideoRows
 import com.android.purebilibili.app.StatusBarScrollToTopHandler
 
 import com.android.purebilibili.core.util.animateScrollToTop
@@ -1828,6 +1829,11 @@ fun WatchLaterScreen(
                                     val columns = pinchListColumns
                                     val showFullCardContent = com.android.purebilibili.core.ui.LocalFullVideoCardContentVisible.current
                                     val alignRows = columns > 1 && !showFullCardContent
+                                    val renderKeys = remember(displayedItems) {
+                                        resolveCommonListRenderKeys(displayedItems.map { item ->
+                                            "watch_later_video_${item.bvid.ifBlank { "id_${item.id}" }}"
+                                        })
+                                    }
                                     AppLazyVerticalStaggeredGrid(
                                         state = gridState,
                                         columns = StaggeredGridCells.Fixed(columns),
@@ -1850,12 +1856,6 @@ fun WatchLaterScreen(
                                                 onGestureEnd = onPinchColumnsEnd,
                                             ),
                                     ) {
-                                        val renderKeys = resolveCommonListRenderKeys(displayedItems.map { item ->
-                                            "watch_later_video_${item.bvid.ifBlank { "id_${item.id}" }}"
-                                        })
-                                        val alignedRows = if (alignRows) {
-                                            com.android.purebilibili.feature.home.resolveHomeFeedAlignedRows(displayedItems.size, columns)
-                                        } else emptyList()
                                         val renderCard: @Composable (Int, Modifier) -> Unit = { index, cardModifier ->
                                             val item = displayedItems[index]
                                             Box(modifier = cardModifier) {
@@ -1936,23 +1936,15 @@ fun WatchLaterScreen(
                                                 renderCard(index, videoListItemModifier(enabled = homeSettings.cardAnimationEnabled))
                                             }
                                         } else {
-                                            alignedRows
-                                                .forEach { row ->
-                                                    item(
-                                                        key = "watch_later_row_${renderKeys[row.first]}",
-                                                        contentType = "watch_later_row",
-                                                        span = androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan.FullLine,
-                                                    ) {
-                                                        com.android.purebilibili.feature.home.HomeAlignedVideoRow(
-                                                            indices = row,
-                                                            itemKeys = renderKeys,
-                                                            columns = columns,
-                                                            horizontalArrangement = Arrangement.spacedBy(AppSpacingTokens.Medium),
-                                                            modifier = videoListItemModifier(enabled = homeSettings.cardAnimationEnabled).fillMaxWidth(),
-                                                            content = renderCard,
-                                                        )
-                                                    }
-                                                }
+                                            alignedVideoRows(
+                                                itemKeys = renderKeys,
+                                                columns = columns,
+                                                keyPrefix = "watch_later_row_",
+                                                contentType = "watch_later_row",
+                                                horizontalArrangement = Arrangement.spacedBy(AppSpacingTokens.Medium),
+                                                rowModifier = { videoListItemModifier(enabled = homeSettings.cardAnimationEnabled) },
+                                                content = renderCard,
+                                            )
                                         }
                                     }
                                 }

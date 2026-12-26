@@ -264,6 +264,44 @@ class UiSkinActivationPolicyTest {
         val unequipped = """{"code": 0, "message": "0", "data": {}}"""
         assertTrue(BilibiliAccountSkinSync.extractEquippedSkinJsonBytes(unequipped).isFailure)
 
+        val appResourceSkinJson = """
+            {
+              "code": 0,
+              "message": "0",
+              "data": {
+                "user_equip": {
+                  "id": 9988,
+                  "name": "纯白大会员皮肤",
+                  "data": {
+                    "color": "#FB7299",
+                    "tail_color": "#FB7299"
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+        val appExtracted = BilibiliAccountSkinSync.extractEquippedSkinJsonBytes(appResourceSkinJson).getOrThrow()
+        val appResolved = UiSkinImportPackageResolver.resolve(appExtracted).getOrThrow()
+        val appPreview = UiSkinPackageReader.preview(appResolved.packageBytes).getOrThrow()
+        assertEquals("纯白大会员皮肤", appPreview.manifest.displayName)
+
+        val emptyUserEquip = """{"code": 0, "message": "0", "data": {"user_equip": {"id": 0}}}"""
+        assertTrue(BilibiliAccountSkinSync.extractEquippedSkinJsonBytes(emptyUserEquip).isFailure)
+
+        val signedParams = BilibiliAccountSkinSync.buildAppSkinRequestParams(
+            accessToken = "token123",
+            accessTokenPlatform = "android",
+            timestampSec = 1700000000L,
+        )
+        assertEquals("token123", signedParams["access_key"])
+        assertTrue(!signedParams["sign"].isNullOrBlank())
+
+        val webFormParams = BilibiliAccountSkinSync.buildWebEquipSkinFormParams("  jct_token_42  ")
+        assertEquals("skin", webFormParams["part"])
+        assertEquals("jct_token_42", webFormParams["csrf"])
+        assertTrue(runCatching { BilibiliAccountSkinSync.buildWebEquipSkinFormParams("   ") }.isFailure)
+        assertTrue(runCatching { BilibiliAccountSkinSync.buildWebEquipSkinFormParams(null) }.isFailure)
+
         val apiError = """{"code": -101, "message": "账号未登录"}"""
         assertTrue(BilibiliAccountSkinSync.extractEquippedSkinJsonBytes(apiError).isFailure)
     }

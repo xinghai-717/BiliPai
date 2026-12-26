@@ -1506,7 +1506,7 @@ private fun FollowingUserItem(
                     ImageRequest.Builder(avatarContext)
                         .data(FormatUtils.fixImageUrl(user.face))
                         .size(192, 192)
-                        .crossfade(true)
+                        .crossfade(false)
                         .build()
                 }
                 PageAwareAsyncImage(

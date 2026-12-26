@@ -29,6 +29,8 @@ import com.android.purebilibili.core.ui.components.AppIcon
 import com.android.purebilibili.core.ui.components.AppIconButton
 import com.android.purebilibili.core.ui.components.AppText
 
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.toImmutableList
 import android.content.res.Configuration
 import androidx.compose.foundation.background
 import com.android.purebilibili.core.ui.common.verticalPriorityHorizontalPagerSwipe
@@ -555,13 +557,15 @@ internal fun TabletVideoLayout(
                                     bvid = bvid,
                                     coverUrl = coverUrl,
                                     cdnCount = (uiState as? VideoPlaybackUiState.Success)?.cdnCount ?: 1,
-                                    cdnLineDiagnostics = (uiState as? VideoPlaybackUiState.Success)
-                                        ?.cdnLineDiagnostics.orEmpty(),
+                                    cdnLineDiagnostics = remember((uiState as? VideoPlaybackUiState.Success)?.cdnLineDiagnostics) {
+                                        (uiState as? VideoPlaybackUiState.Success)?.cdnLineDiagnostics?.toImmutableList()
+                                            ?: persistentListOf()
+                                    },
                                     isCdnProbing = (uiState as? VideoPlaybackUiState.Success)?.isCdnProbing ?: false,
                                     isAudioOnly = false,
                                     sleepTimerMinutes = sleepTimerMinutes,
                                     videoshotData = (uiState as? VideoPlaybackUiState.Success)?.videoshotData,
-                                    viewPoints = viewPoints,
+                                    viewPoints = remember(viewPoints) { viewPoints.toImmutableList() },
                                     pbpProgressData = pbpProgressData,
                                     isVerticalVideo = isVerticalVideo,
                                     isPortraitFullscreen = isPortraitFullscreen,
@@ -2214,8 +2218,9 @@ private fun ScrollableVideoInfoSection(
                     item(key = "tablet_intro_hot_comments_preview", contentType = "tablet_intro_hot_comments_preview") {
                         TabletIntroHotCommentsPreview(
                             commentStateHandle = commentStateHandle,
+                            subject = com.android.purebilibili.feature.video.viewmodel.CommentSubjectKey(info.aid),
                             emoteMap = commentEmoteMap,
-                            fallbackCommentCount = info.stat.reply,
+                            fallbackCommentCount = info.stat.knownReplyCount,
                             onOpenCommentsTab = onOpenCommentsTab,
                         )
                     }
@@ -2634,8 +2639,9 @@ private fun TabletIntroCollectionStrip(
 @Composable
 private fun TabletIntroHotCommentsPreview(
     commentStateHandle: androidx.compose.runtime.State<CommentUiState>,
+    subject: com.android.purebilibili.feature.video.viewmodel.CommentSubjectKey,
     emoteMap: Map<String, String>,
-    fallbackCommentCount: Int,
+    fallbackCommentCount: Int?,
     onOpenCommentsTab: (() -> Unit)?,
 ) {
     val lfmtContext = androidx.compose.ui.platform.LocalContext.current
@@ -2643,11 +2649,10 @@ private fun TabletIntroHotCommentsPreview(
     val previewComments = remember(commentState.replies) {
         commentState.replies.filter { it.content.message.isNotBlank() }.take(3)
     }
-    val totalCount = when {
-        commentState.replyCountIsAuthoritative -> commentState.replyCount
-        commentState.replyCount > 0 -> commentState.replyCount
-        else -> fallbackCommentCount
-    }
+    val totalCount = commentState.resolveReplyCount(
+        subject = subject,
+        detailCount = fallbackCommentCount,
+    )
     Column(modifier = Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 16.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -2661,7 +2666,7 @@ private fun TabletIntroHotCommentsPreview(
                     fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
                     color = AppContentColors.primaryText(),
                 )
-                if (totalCount > 0) {
+                if (totalCount != null && totalCount > 0) {
                     Spacer(modifier = Modifier.width(6.dp))
                     AppText(
                         text = com.android.purebilibili.core.util.LocalizedFormatUtils.formatStat(lfmtContext, totalCount.toLong()),
@@ -2774,7 +2779,7 @@ private fun rememberTabletTabLabels(
     val context = LocalContext.current
     val commentReplyCount = commentState.resolveReplyCount(
         subject = com.android.purebilibili.feature.video.viewmodel.CommentSubjectKey(success.info.aid),
-        detailCount = success.info.stat.reply,
+        detailCount = success.info.stat.knownReplyCount,
     )
     val formattedCommentCount = remember(commentReplyCount, showVideoDetailCommentCount, context) {
         if (showVideoDetailCommentCount && commentReplyCount != null) {

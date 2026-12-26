@@ -7,6 +7,7 @@ import com.android.purebilibili.R
 import com.android.purebilibili.core.ui.AppContentColors
 import com.android.purebilibili.core.ui.components.AppIcon
 import com.android.purebilibili.core.ui.components.AppText
+import com.android.purebilibili.core.util.toPlayerWindowOrientationPolicy
 
 import com.android.purebilibili.feature.video.danmaku.rememberDanmakuManager
 import com.android.purebilibili.feature.video.danmaku.configureAsPassiveDanmakuOverlay
@@ -262,6 +263,14 @@ private fun FullscreenPlayerOverlayContent(
     val hostLifecycleStarted = lifecycleState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
 
     var showControls by remember { mutableStateOf(true) }
+    val lockIdentity = "${miniPlayerManager.currentBvid}:${miniPlayerManager.currentCid}"
+    var lockedIdentity by androidx.compose.runtime.saveable.rememberSaveable(lockIdentity) {
+        mutableStateOf<String?>(null)
+    }
+    val screenLocked = lockedIdentity == lockIdentity
+    val lockButtonEnabled by remember(context) {
+        SettingsManager.getShowFullscreenLockButton(context)
+    }.collectAsStateWithLifecycle(initialValue = false)
     var lastInteractionTime by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     //  [新增] 弹幕设置面板状态
@@ -300,8 +309,7 @@ private fun FullscreenPlayerOverlayContent(
     val configuration = LocalConfiguration.current
     val fullscreenExpansion = LocalVideoMiniPlayerMotion.current?.fullscreenExpansion
         ?.takeIf { it.frame.player === player }
-    val waitingForLandscape = fullscreenExpansion != null &&
-        configuration.orientation != Configuration.ORIENTATION_LANDSCAPE
+    val waitingForLandscape = rememberFullscreenRotationWait(fullscreenExpansion)
     val visualWorkActive = com.android.purebilibili.core.ui.rememberVisualWorkActive()
     val rootFocusRequester = rememberPlayerKeyboardFocusRequester(
         shouldRequestFocus = visualWorkActive && !waitingForLandscape,
@@ -384,11 +392,11 @@ private fun FullscreenPlayerOverlayContent(
     var swipeExitAccumulatedY by remember { mutableFloatStateOf(0f) }
     val haptic = com.android.purebilibili.core.ui.rememberAppHapticFeedback(com.android.purebilibili.core.ui.AppHapticScene.PLAYER_GESTURES)
     val seekSceneHaptic = com.android.purebilibili.core.ui.rememberAppHapticFeedback(com.android.purebilibili.core.ui.AppHapticScene.PLAYER_SEEK)
-    val playerInteractionSettings by SettingsManager
-        .getPlayerInteractionSettings(context)
-        .collectAsStateWithLifecycle(
-            initialValue = com.android.purebilibili.core.store.PlayerInteractionSettings()
-        )
+    val playerInteractionSettings by remember(context) {
+        SettingsManager.getPlayerInteractionSettings(context)
+    }.collectAsStateWithLifecycle(
+        initialValue = remember { com.android.purebilibili.core.store.PlayerInteractionSettings() }
+    )
     val doubleTapSeekEnabled = playerInteractionSettings.doubleTapSeekEnabled
     val seekForwardSeconds = playerInteractionSettings.seekForwardSeconds
     val seekBackwardSeconds = playerInteractionSettings.seekBackwardSeconds
@@ -407,7 +415,7 @@ private fun FullscreenPlayerOverlayContent(
             resolveOverlayPlaybackButtonPlayingState(it.isPlaying, it.playWhenReady, it.playbackState)
         } == true)
     }
-    var currentProgress by remember {
+    var currentProgress by remember(player) {
         mutableFloatStateOf(
             run {
                 val p = player ?: return@run 0f
@@ -416,27 +424,16 @@ private fun FullscreenPlayerOverlayContent(
             }
         )
     }
-    var currentPosition by remember {
+    var currentPosition by remember(player) {
         mutableLongStateOf(player?.currentPosition?.coerceAtLeast(0L) ?: 0L)
     }
-    var duration by remember {
+    var duration by remember(player) {
         mutableLongStateOf(
             player?.duration?.takeIf { it > 0L } ?: 0L
         )
     }
-    var pendingGestureSeekPositionMs by remember { mutableStateOf<Long?>(null) }
-    val currentClockText by produceState(initialValue = formatCurrentClock(), hostLifecycleStarted) {
-        if (!hostLifecycleStarted) {
-            value = formatCurrentClock()
-            return@produceState
-        }
-        while (true) {
-            value = formatCurrentClock()
-            val now = System.currentTimeMillis()
-            val nextMinuteDelay = (60_000L - (now % 60_000L)).coerceAtLeast(1_000L)
-            delay(nextMinuteDelay)
-        }
-    }
+    var pendingGestureSeekPositionMs by remember(player) { mutableStateOf<Long?>(null) }
+    val currentClockText by rememberFullscreenClock(hostLifecycleStarted && showControls && !screenLocked)
 
     DisposableEffect(player) {
         val exoPlayer = player
@@ -569,7 +566,7 @@ private fun FullscreenPlayerOverlayContent(
     )
 
     val progressSamplingActive = rememberPlayerProgressSamplingActive()
-    val needsProgressTicks = showControls || gestureMode == FullscreenGestureMode.Seek ||
+    val needsProgressTicks = (showControls && !screenLocked) || gestureMode == FullscreenGestureMode.Seek ||
         pendingGestureSeekPositionMs != null
     val fallbackDuration = miniPlayerManager.duration
     LaunchedEffect(player, progressSamplingActive, needsProgressTicks, fallbackDuration) {
@@ -612,11 +609,20 @@ private fun FullscreenPlayerOverlayContent(
     }
 
     // [问题6修复] 弹幕设置面板打开时禁用手势
-    val gesturesEnabled = !showDanmakuSettings && !showSpeedMenu && !showRatioMenu &&
+    val gesturesEnabled = !screenLocked && !showDanmakuSettings && !showSpeedMenu && !showRatioMenu &&
         !showQualityMenu && !showContextMenu
 
+    val toggleLock: () -> Unit = {
+        lockedIdentity = if (screenLocked) null else lockIdentity
+        showControls = screenLocked
+        lastInteractionTime = System.currentTimeMillis()
+    }
     val closeTopLayerOrExit: () -> Unit = {
         when {
+            screenLocked -> {
+                showControls = true
+                lastInteractionTime = System.currentTimeMillis()
+            }
             showContextMenu -> showContextMenu = false
             showQualityMenu -> showQualityMenu = false
             showRatioMenu -> showRatioMenu = false
@@ -627,12 +633,19 @@ private fun FullscreenPlayerOverlayContent(
         }
     }
     val backEventState = rememberNavigationEventState(NavigationEventInfo.None)
-    val backProgress = if (com.android.purebilibili.core.ui.LocalPredictiveBackGestureEnabled.current) {
-        (backEventState.transitionState as? NavigationEventTransitionState.InProgress)
-            ?.latestEvent
-            ?.progress
-            ?: 0f
-    } else 0f
+    val latestPredictiveBackEnabled = rememberUpdatedState(
+        !screenLocked && com.android.purebilibili.core.ui.LocalPredictiveBackGestureEnabled.current
+    )
+    val readBackProgress: () -> Float = remember(backEventState) {
+        {
+            if (latestPredictiveBackEnabled.value) {
+                (backEventState.transitionState as? NavigationEventTransitionState.InProgress)
+                    ?.latestEvent
+                    ?.progress
+                    ?: 0f
+            } else 0f
+        }
+    }
     NavigationBackHandler(
         state = backEventState,
         isBackEnabled = true,
@@ -673,98 +686,21 @@ private fun FullscreenPlayerOverlayContent(
     }
 
     // 🎮 小窗展开全屏覆层的手柄场景注册与播放快捷动作订阅
-    val gamepadSceneToken = remember { Any() }
-    var gamepadSavedSpeed by remember(player) { mutableStateOf<Float?>(null) }
-    val latestGamepadDanmakuEnabled by rememberUpdatedState(danmakuEnabled)
-    val latestGamepadCloseOrExit by rememberUpdatedState(closeTopLayerOrExit)
-    DisposableEffect(gamepadSceneToken) {
-        com.android.purebilibili.core.input.gamepad.GamepadControlEngine.registerScene(
-            token = gamepadSceneToken,
-            scene = com.android.purebilibili.core.input.gamepad.GamepadScene.VIDEO_FULLSCREEN,
-        )
-        onDispose {
-            gamepadSavedSpeed?.let { saved ->
-                latestPlayer?.setPlaybackSpeed(saved)
-                playbackSpeed = saved
-                gamepadSavedSpeed = null
-            }
-            com.android.purebilibili.core.input.gamepad.GamepadControlEngine.unregisterScene(gamepadSceneToken)
-        }
-    }
-    LaunchedEffect(gamepadSceneToken) {
-        com.android.purebilibili.core.input.gamepad.GamepadControlEngine.playerActions.collect { action ->
-            if (!com.android.purebilibili.core.input.gamepad.GamepadControlEngine.isTopScene(gamepadSceneToken)) {
-                return@collect
-            }
-            val targetPlayer = latestPlayer ?: return@collect
-            when (action) {
-                com.android.purebilibili.core.input.gamepad.GamepadPlayerAction.PlayPause -> {
-                    togglePlayerPlaybackFromUserAction(targetPlayer)
-                    showControls = true
-                    lastInteractionTime = System.currentTimeMillis()
-                }
-                is com.android.purebilibili.core.input.gamepad.GamepadPlayerAction.SeekRelative -> {
-                    val upperBound = targetPlayer.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
-                    val targetPosition = (targetPlayer.currentPosition + action.deltaMs)
-                        .coerceIn(0L, upperBound)
-                    pendingGestureSeekPositionMs = targetPosition
-                    seekPlayerFromUserAction(targetPlayer, targetPosition)
-                    danmakuManager.seekTo(targetPosition)
-                    showControls = true
-                    lastInteractionTime = System.currentTimeMillis()
-                }
-                is com.android.purebilibili.core.input.gamepad.GamepadPlayerAction.AdjustVolume -> {
-                    PlayerVolumeController.adjustVolume(
-                        context,
-                        if (action.direction >= 0) PlayerVolumeController.STEP else -PlayerVolumeController.STEP,
-                    )
-                }
-                is com.android.purebilibili.core.input.gamepad.GamepadPlayerAction.AdjustBrightness -> {
-                    val nextBrightness = (currentBrightness + action.deltaFraction).coerceIn(0.02f, 1.0f)
-                    currentBrightness = nextBrightness
-                    context.findHostActivity()?.window?.let { window ->
-                        val params = window.attributes
-                        params.screenBrightness = nextBrightness
-                        window.attributes = params
-                    }
-                }
-                com.android.purebilibili.core.input.gamepad.GamepadPlayerAction.ToggleMute -> {
-                    com.android.purebilibili.core.player.PlayerVolumeController.toggleMuted(targetPlayer)
-                }
-                com.android.purebilibili.core.input.gamepad.GamepadPlayerAction.ToggleDanmaku -> {
-                    val newValue = !latestGamepadDanmakuEnabled
-                    danmakuManager.isEnabled = newValue
-                    if (!newValue) danmakuManager.clear()
-                    scope.launch {
-                        SettingsManager.setDanmakuEnabled(context, newValue, danmakuScope)
-                    }
-                }
-                com.android.purebilibili.core.input.gamepad.GamepadPlayerAction.ToggleFullscreen -> {
-                    latestGamepadCloseOrExit()
-                }
-                com.android.purebilibili.core.input.gamepad.GamepadPlayerAction.ToggleControls -> {
-                    showControls = !showControls
-                    lastInteractionTime = System.currentTimeMillis()
-                }
-                is com.android.purebilibili.core.input.gamepad.GamepadPlayerAction.SpeedBoostChanged -> {
-                    if (action.active) {
-                        if (gamepadSavedSpeed == null) {
-                            gamepadSavedSpeed = targetPlayer.playbackParameters.speed
-                        }
-                        targetPlayer.setPlaybackSpeed(action.speed)
-                        playbackSpeed = action.speed
-                    } else {
-                        gamepadSavedSpeed?.let { saved ->
-                            targetPlayer.setPlaybackSpeed(saved)
-                            playbackSpeed = saved
-                            gamepadSavedSpeed = null
-                        }
-                    }
-                }
-                else -> Unit
-            }
-        }
-    }
+    FullscreenGamepadEffects(
+        player = player,
+        screenLocked = screenLocked,
+        danmakuManager = danmakuManager,
+        danmakuEnabled = danmakuEnabled,
+        audioManager = audioManager,
+        brightness = { currentBrightness },
+        updateBrightness = { currentBrightness = it },
+        onPendingSeek = { pendingGestureSeekPositionMs = it },
+        controls = { toggle ->
+            showControls = !toggle || !showControls
+            lastInteractionTime = System.currentTimeMillis()
+        },
+        closeTopLayerOrExit = closeTopLayerOrExit,
+    )
 
     val keyboardShortcutOverrides =
         com.android.purebilibili.core.ui.adaptive.LocalKeyboardShortcutOverrides.current
@@ -773,7 +709,7 @@ private fun FullscreenPlayerOverlayContent(
             .then(autoHide.focusModifier)
             .fillMaxSize()
             .graphicsLayer {
-                val progress = backProgress.coerceIn(0f, 1f)
+                val progress = readBackProgress().coerceIn(0f, 1f)
                 scaleX = 1f - progress * 0.035f
                 scaleY = 1f - progress * 0.035f
                 alpha = 1f - progress * 0.12f
@@ -791,8 +727,14 @@ private fun FullscreenPlayerOverlayContent(
                     ),
                     isKeyDown = event.type == KeyEventType.KeyDown,
                     hasCommandModifier = event.isCtrlPressed || event.isAltPressed || event.isMetaPressed,
-                    shortcutsEnabled = gesturesEnabled || event.key == Key.Escape,
+                    shortcutsEnabled = screenLocked || gesturesEnabled || event.key == Key.Escape,
                 )
+                if (screenLocked && action != FullscreenKeyboardAction.ToggleLock &&
+                    action != FullscreenKeyboardAction.None
+                ) {
+                    closeTopLayerOrExit()
+                    return@onPreviewKeyEvent true
+                }
                 when (action) {
                     FullscreenKeyboardAction.PlayPause -> {
                         player?.let(::togglePlayerPlaybackFromUserAction)
@@ -835,7 +777,10 @@ private fun FullscreenPlayerOverlayContent(
                         }
                         true
                     }
-                    FullscreenKeyboardAction.ToggleLock -> false
+                    FullscreenKeyboardAction.ToggleLock -> {
+                        if (nativeEvent.repeatCount == 0 && gestureMode == FullscreenGestureMode.None) toggleLock()
+                        true
+                    }
                     FullscreenKeyboardAction.None -> false
                 }
             }
@@ -844,7 +789,8 @@ private fun FullscreenPlayerOverlayContent(
                 contentDescription = context.getString(R.string.vp_ov_fs_player_desc)
                 stateDescription = context.getString(if (isPlaying) R.string.vp_ov_state_playing else R.string.vp_ov_state_paused)
             }
-            .pointerInput(density) {
+            .pointerInput(density, screenLocked) {
+                if (screenLocked) return@pointerInput
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent()
@@ -1436,11 +1382,33 @@ private fun FullscreenPlayerOverlayContent(
             }
         }
 
+        if (screenLocked) {
+            Box(Modifier.matchParentSize().pointerInput(Unit) {
+                detectTapGestures {
+                    showControls = !showControls
+                    lastInteractionTime = System.currentTimeMillis()
+                }
+            })
+        }
+        if (showControls && (screenLocked || lockButtonEnabled) &&
+            gestureMode == FullscreenGestureMode.None && (screenLocked || gesturesEnabled)
+        ) {
+            FullscreenLockButton(
+                visualState = resolveFullscreenLockButtonVisualState(screenLocked),
+                onClick = toggleLock,
+                cornerRadiusDp = 8,
+                iconSizeDp = 15,
+                modifier = Modifier.align(Alignment.CenterStart)
+                    .playerLockSafeArea(playerControlHorizontalInsets(true, isVerticalContent))
+                    .padding(start = 4.dp),
+            )
+        }
+
         // 控制层
         AnimatedVisibility(
-            visible = showControls && gestureMode == FullscreenGestureMode.None,
+            visible = !screenLocked && showControls && gestureMode == FullscreenGestureMode.None,
             enter = fadeIn(tween(200)),
-            exit = fadeOut(tween(300))
+            exit = if (screenLocked) ExitTransition.None else fadeOut(tween(300))
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 // 顶部渐变 + 返回按钮和标题
@@ -1566,23 +1534,11 @@ private fun FullscreenPlayerOverlayContent(
 
                             Spacer(modifier = Modifier.width(8.dp))
 
-                            AppText(
-                                FormatUtils.formatDuration((displayedProgressState.value.current / 1000).toInt()),
-                                color = Color.White,
-                                style = MaterialTheme.typography.labelSmall
-                            )
-
-                            var isDragging by remember { mutableStateOf(false) }
-
-                            ThinWigglyProgressBar(
-                                progress = currentProgress,
-                                seekPositionMs = displayedProgressState.value.current,
-                                isSeekScrubbing = isDragging,
-                                layoutPolicy = resolvePortraitProgressBarLayoutPolicy(
-                                    LocalConfiguration.current.screenWidthDp
-                                ),
+                            FullscreenProgressReadout(displayedProgressState)
+                            FullscreenSeekSlider(
+                                progress = { currentProgress },
+                                displayed = displayedProgressState,
                                 onSeek = { newProgress ->
-                                    isDragging = false
                                     val seekableDuration = resolveSeekableDurationMs(
                                         playbackDurationMs = duration,
                                         fallbackDurationMs = miniPlayerManager.duration
@@ -1597,11 +1553,9 @@ private fun FullscreenPlayerOverlayContent(
                                 },
                                 onSeekStart = {
                                     danmakuManager.prepareForSeekScrub()
-                                    isDragging = true
                                     lastInteractionTime = System.currentTimeMillis()
                                 },
                                 onSeekDragCancel = {
-                                    isDragging = false
                                     danmakuManager.cancelSeekScrub()
                                 },
                                 duration = duration,
@@ -2035,6 +1989,26 @@ private val FULLSCREEN_CLOCK_FORMATTER: java.time.format.DateTimeFormatter =
 private fun formatCurrentClock(): String =
     java.time.LocalTime.now().format(FULLSCREEN_CLOCK_FORMATTER)
 
+private const val FULLSCREEN_LANDSCAPE_WAIT_TIMEOUT_MS = 450L
+
+internal fun shouldWaitForFullscreenLandscapeRotation(
+    hasFullscreenExpansion: Boolean,
+    orientation: Int,
+    isInMultiWindowMode: Boolean,
+    usesInWindowFullscreen: Boolean,
+    isTabletopPosture: Boolean,
+    sdkInt: Int = android.os.Build.VERSION.SDK_INT,
+    smallestScreenWidthDp: Int = 0,
+    waitTimedOut: Boolean = false,
+): Boolean {
+    if (!hasFullscreenExpansion || waitTimedOut) return false
+    if (orientation == Configuration.ORIENTATION_LANDSCAPE) return false
+    if (isInMultiWindowMode || usesInWindowFullscreen || isTabletopPosture) return false
+    // Android 16+ (API 36+) ignores requestedOrientation on large screens (smallestWidth >= 600dp).
+    if (sdkInt >= 36 && smallestScreenWidthDp >= 600) return false
+    return true
+}
+
 private fun fullscreenTabletopLayout(
     appWindowAdaptiveInfo: com.android.purebilibili.core.util.AppWindowAdaptiveInfo,
     configuration: Configuration,
@@ -2048,3 +2022,182 @@ private fun fullscreenTabletopLayout(
     windowHeightPx = (configuration.screenHeightDp * density).toInt(),
     density = density,
 )
+
+@Composable
+private fun FullscreenProgressReadout(displayed: State<PlayerProgress>) {
+    val seconds by remember(displayed) { derivedStateOf { (displayed.value.current / 1000).toInt() } }
+    AppText(FormatUtils.formatDuration(seconds), color = Color.White, style = MaterialTheme.typography.labelSmall)
+}
+
+@Composable
+private fun FullscreenSeekSlider(
+    progress: () -> Float,
+    displayed: State<PlayerProgress>,
+    onSeek: (Float) -> Unit,
+    onSeekStart: () -> Unit,
+    onSeekDragCancel: () -> Unit,
+    duration: Long,
+    modifier: Modifier,
+) {
+    var dragging by remember(displayed) { mutableStateOf(false) }
+    BoxWithConstraints(modifier) {
+        ThinWigglyProgressBar(
+            progress = progress(),
+            seekPositionMs = displayed.value.current,
+            isSeekScrubbing = dragging,
+            layoutPolicy = resolvePortraitProgressBarLayoutPolicy(maxWidth.value.toInt()),
+            onSeek = { dragging = false; onSeek(it) },
+            onSeekStart = { dragging = true; onSeekStart() },
+            onSeekDragCancel = { dragging = false; onSeekDragCancel() },
+            duration = duration,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun FullscreenGamepadEffects(
+    player: Player?,
+    screenLocked: Boolean,
+    danmakuManager: com.android.purebilibili.feature.video.danmaku.DanmakuManager,
+    danmakuEnabled: Boolean,
+    audioManager: AudioManager,
+    brightness: () -> Float,
+    updateBrightness: (Float) -> Unit,
+    onPendingSeek: (Long) -> Unit,
+    controls: (Boolean) -> Unit,
+    closeTopLayerOrExit: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val danmakuScope = com.android.purebilibili.core.store.DanmakuSettingsScope.LANDSCAPE
+    val gamepadSceneToken = remember { Any() }
+    var gamepadSavedSpeed by remember(player) { mutableStateOf<Float?>(null) }
+    val latestGamepadDanmakuEnabled by rememberUpdatedState(danmakuEnabled)
+    val latestGamepadCloseOrExit by rememberUpdatedState(closeTopLayerOrExit)
+    DisposableEffect(gamepadSceneToken, player, screenLocked) {
+        com.android.purebilibili.core.input.gamepad.GamepadControlEngine.registerScene(
+            token = gamepadSceneToken,
+            scene = com.android.purebilibili.core.input.gamepad.GamepadScene.VIDEO_FULLSCREEN,
+        )
+        onDispose {
+            gamepadSavedSpeed?.let { saved ->
+                player?.setPlaybackSpeed(saved)
+                gamepadSavedSpeed = null
+            }
+            com.android.purebilibili.core.input.gamepad.GamepadControlEngine.unregisterScene(gamepadSceneToken)
+        }
+    }
+    LaunchedEffect(gamepadSceneToken, player, screenLocked, danmakuManager) {
+        com.android.purebilibili.core.input.gamepad.GamepadControlEngine.playerActions.collect { action ->
+            if (!com.android.purebilibili.core.input.gamepad.GamepadControlEngine.isTopScene(gamepadSceneToken)) {
+                return@collect
+            }
+            val targetPlayer = player ?: return@collect
+            if (screenLocked) {
+                controls(false)
+                return@collect
+            }
+            when (action) {
+                com.android.purebilibili.core.input.gamepad.GamepadPlayerAction.PlayPause -> {
+                    togglePlayerPlaybackFromUserAction(targetPlayer)
+                    controls(false)
+                }
+                is com.android.purebilibili.core.input.gamepad.GamepadPlayerAction.SeekRelative -> {
+                    val upperBound = targetPlayer.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+                    val targetPosition = (targetPlayer.currentPosition + action.deltaMs)
+                        .coerceIn(0L, upperBound)
+                    onPendingSeek(targetPosition)
+                    seekPlayerFromUserAction(targetPlayer, targetPosition)
+                    danmakuManager.seekTo(targetPosition)
+                    controls(false)
+                }
+                is com.android.purebilibili.core.input.gamepad.GamepadPlayerAction.AdjustVolume -> {
+                    // fork 定制：手柄调节走应用内音量，不使用系统媒体流。
+                    PlayerVolumeController.adjustVolume(
+                        context,
+                        if (action.direction >= 0) PlayerVolumeController.STEP else -PlayerVolumeController.STEP,
+                    )
+                }
+                is com.android.purebilibili.core.input.gamepad.GamepadPlayerAction.AdjustBrightness -> {
+                    val nextBrightness = (brightness() + action.deltaFraction).coerceIn(0.02f, 1.0f)
+                    updateBrightness(nextBrightness)
+                    context.findHostActivity()?.window?.let { window ->
+                        val params = window.attributes
+                        params.screenBrightness = nextBrightness
+                        window.attributes = params
+                    }
+                }
+                com.android.purebilibili.core.input.gamepad.GamepadPlayerAction.ToggleMute -> {
+                    com.android.purebilibili.core.player.PlayerVolumeController.toggleMuted(targetPlayer)
+                }
+                com.android.purebilibili.core.input.gamepad.GamepadPlayerAction.ToggleDanmaku -> {
+                    val newValue = !latestGamepadDanmakuEnabled
+                    danmakuManager.isEnabled = newValue
+                    if (!newValue) danmakuManager.clear()
+                    scope.launch {
+                        SettingsManager.setDanmakuEnabled(context, newValue, danmakuScope)
+                    }
+                }
+                com.android.purebilibili.core.input.gamepad.GamepadPlayerAction.ToggleFullscreen -> {
+                    latestGamepadCloseOrExit()
+                }
+                com.android.purebilibili.core.input.gamepad.GamepadPlayerAction.ToggleControls -> {
+                    controls(true)
+                }
+                is com.android.purebilibili.core.input.gamepad.GamepadPlayerAction.SpeedBoostChanged -> {
+                    if (action.active) {
+                        if (gamepadSavedSpeed == null) {
+                            gamepadSavedSpeed = targetPlayer.playbackParameters.speed
+                        }
+                        targetPlayer.setPlaybackSpeed(action.speed)
+                    } else {
+                        gamepadSavedSpeed?.let { saved ->
+                            targetPlayer.setPlaybackSpeed(saved)
+                            gamepadSavedSpeed = null
+                        }
+                    }
+                }
+                else -> Unit
+            }
+        }
+    }
+}
+
+@Composable
+private fun rememberFullscreenRotationWait(expansion: MiniPlayerFullscreenExpansion?): Boolean {
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val displayContext = com.android.purebilibili.core.util.LocalAppWindowAdaptiveInfo.current.displayContext
+    val hostActivity = remember(context) { context.findHostActivity() }
+    val orientationPolicy = remember(displayContext) {
+        displayContext.toPlayerWindowOrientationPolicy()
+    }
+    var landscapeWaitTimedOut by remember(expansion) { mutableStateOf(false) }
+    val waitingForLandscape = shouldWaitForFullscreenLandscapeRotation(
+        hasFullscreenExpansion = expansion != null,
+        orientation = configuration.orientation,
+        isInMultiWindowMode = hostActivity?.isInMultiWindowMode == true,
+        usesInWindowFullscreen = orientationPolicy.usesInWindowFullscreen,
+        isTabletopPosture = orientationPolicy.isTabletopPosture,
+        smallestScreenWidthDp = configuration.smallestScreenWidthDp,
+        waitTimedOut = landscapeWaitTimedOut,
+    )
+    LaunchedEffect(expansion, waitingForLandscape) {
+        if (waitingForLandscape) {
+            delay(FULLSCREEN_LANDSCAPE_WAIT_TIMEOUT_MS)
+            landscapeWaitTimedOut = true
+        }
+    }
+    return waitingForLandscape
+}
+
+@Composable
+private fun rememberFullscreenClock(visible: Boolean): State<String> =
+    produceState(initialValue = remember { formatCurrentClock() }, visible) {
+        while (visible) {
+            value = formatCurrentClock()
+            val now = System.currentTimeMillis()
+            delay((60_000L - now % 60_000L).coerceAtLeast(1_000L))
+        }
+    }

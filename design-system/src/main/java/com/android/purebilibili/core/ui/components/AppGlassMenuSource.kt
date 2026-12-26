@@ -23,8 +23,9 @@ import androidx.compose.ui.unit.toSize
 @Stable
 class AppGlassMenuSource internal constructor(
     internal val enabled: Boolean,
-    internal val layer: GraphicsLayer?,
+    private val activeLayer: androidx.compose.runtime.State<GraphicsLayer?>,
 ) {
+    internal val layer: GraphicsLayer? get() = activeLayer.value
     // 仅持有坐标引用，滚动期间不遍历坐标树也不回写快照状态；
     // 仅在首次挂载或卸载时翻转 attached，保证菜单早于首帧布局展开时仍可被唤醒。
     private var coordinates: LayoutCoordinates? = null
@@ -69,10 +70,13 @@ class AppGlassMenuSource internal constructor(
 }
 
 @Composable
-fun rememberAppGlassMenuSource(): AppGlassMenuSource {
+fun rememberAppGlassMenuSource(recording: Boolean = true): AppGlassMenuSource {
     val enabled = appGlassMenuAvailable()
-    val layer = if (enabled) rememberGraphicsLayer() else null
-    val source = remember(enabled, layer) { AppGlassMenuSource(enabled, layer) }
+    // Keep the anchor and held pointer stable when a lazy row starts capturing on demand.
+    val layer = androidx.compose.runtime.rememberUpdatedState(
+        if (enabled && recording) rememberGraphicsLayer() else null
+    )
+    val source = remember(enabled) { AppGlassMenuSource(enabled, layer) }
     DisposableEffect(source) {
         onDispose {
             source.clear()

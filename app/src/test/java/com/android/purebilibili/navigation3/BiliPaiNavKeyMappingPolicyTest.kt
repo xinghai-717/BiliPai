@@ -93,6 +93,15 @@ class BiliPaiNavKeyMappingPolicyTest {
     }
 
     @Test
+    fun settingsCategoryLegacyRouteRestoresCategoryKey() {
+        val animationKey = legacyRouteToBiliPaiNavKey("settings_category/ANIMATION_HAPTICS")
+        assertEquals(
+            BiliPaiNavKey.SettingsCategory(com.android.purebilibili.feature.settings.SettingsRootCategory.ANIMATION_HAPTICS),
+            animationKey,
+        )
+    }
+
+    @Test
     fun audioCollectionKeysPreserveSourceAndTitleAcrossRouteRestoration() {
         for (key in listOf(
             BiliPaiNavKey.AudioMode(collectionMediaId = 42L, collectionTitle = "默认收藏夹 + 100% & 音乐"),

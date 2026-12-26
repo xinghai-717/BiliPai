@@ -88,10 +88,12 @@ fun AppHorizontalPager(
                 state.settledPage == page && !state.isScrollInProgress
             }
         }
+        val parent = com.android.purebilibili.core.ui.LocalVisualWorkAllowed.state
+        val visualPermission = remember(parent, pageVisualWorkActive) {
+            androidx.compose.runtime.derivedStateOf { parent.value && pageVisualWorkActive.value }
+        }
         androidx.compose.runtime.CompositionLocalProvider(
-            com.android.purebilibili.core.ui.LocalVisualWorkAllowed provides (
-                com.android.purebilibili.core.ui.LocalVisualWorkAllowed.current && pageVisualWorkActive.value
-            ),
+            com.android.purebilibili.core.ui.LocalVisualWorkAllowed provides visualPermission,
             LocalScrollBarAllowed provides (
                 LocalScrollBarAllowed.current && pageVisualWorkActive.value
             ),

@@ -442,10 +442,16 @@ internal fun HomeStyleSingleColumnVideoCard(
                         } else null,
                         leadingContent = if (com.android.purebilibili.core.ui.LocalUpBadgeVisibility.current.showAvatars && video.owner.face.isNotBlank()) {
                             {
+                                val avatarRequest = remember(context, video.owner.face) {
+                                    ImageRequest.Builder(context)
+                                        .data(FormatUtils.fixImageUrl(video.owner.face))
+                                        .size(64, 64)
+                                        .precision(coil3.size.Precision.INEXACT)
+                                        .crossfade(false)
+                                        .build()
+                                }
                                 PageAwareAsyncImage(
-                                    model = ImageRequest.Builder(context).data(FormatUtils.fixImageUrl(
-                                        video.owner.face
-                                    )).crossfade(false).build(),
+                                    model = avatarRequest,
                                     contentDescription = null,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.size(16.dp).clip(CircleShape),
@@ -479,13 +485,16 @@ internal fun HomeStyleSingleColumnVideoCard(
                         video.owner.face.isNotBlank()
                     ) {
                         {
-                            PageAwareAsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(FormatUtils.fixImageUrl(
-                                        video.owner.face
-                                    ))
+                            val avatarRequest = remember(context, video.owner.face) {
+                                ImageRequest.Builder(context)
+                                    .data(FormatUtils.fixImageUrl(video.owner.face))
+                                    .size(64, 64)
+                                    .precision(coil3.size.Precision.INEXACT)
                                     .crossfade(false)
-                                    .build(),
+                                    .build()
+                            }
+                            PageAwareAsyncImage(
+                                model = avatarRequest,
                                 contentDescription = null,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier

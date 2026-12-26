@@ -14,7 +14,36 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /** Visual work only; never gates audio, downloads, casting or persistence. */
-val LocalVisualWorkAllowed = compositionLocalOf { true }
+object LocalVisualWorkAllowed {
+    private val allowed = androidx.compose.runtime.mutableStateOf(true)
+    private val blocked = androidx.compose.runtime.mutableStateOf(false)
+    private val local = compositionLocalOf<androidx.compose.runtime.State<Boolean>> { allowed }
+
+    val state: androidx.compose.runtime.State<Boolean>
+        @Composable @androidx.compose.runtime.ReadOnlyComposable get() = local.current
+    val current: Boolean
+        @Composable @androidx.compose.runtime.ReadOnlyComposable get() = state.value
+
+    infix fun provides(enabled: Boolean) = local provides (if (enabled) allowed else blocked)
+    infix fun provides(enabled: androidx.compose.runtime.State<Boolean>) = local provides enabled
+}
+
+/** For checks made only on press, avoid subscribing an idle card to every pager transition. */
+@Composable
+fun rememberVisualWorkActiveState(): androidx.compose.runtime.State<Boolean> {
+    val permission = LocalVisualWorkAllowed.state
+    val lifecycle = LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val window = LocalWindowInfo.current
+    return remember(permission, lifecycle, window) {
+        androidx.compose.runtime.derivedStateOf {
+            shouldRunVisualWork(
+                pageActive = permission.value,
+                resumed = lifecycle.value.isAtLeast(Lifecycle.State.RESUMED),
+                focused = window.isWindowFocused,
+            )
+        }
+    }
+}
 
 /**
  * 引用计数式高优动画降载锁。

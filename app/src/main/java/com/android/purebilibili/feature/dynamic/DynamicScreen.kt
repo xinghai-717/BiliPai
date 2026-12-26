@@ -328,6 +328,8 @@ fun DynamicScreen(
         }
     }
     var showFilterSheet by remember(selfUid) { mutableStateOf(false) }
+    var showUpUpdateWindowSheet by remember(selfUid) { mutableStateOf(false) }
+    val timelineWindowScanState by viewModel.timelineWindowScanState.collectAsStateWithLifecycle()
     val persistedFeedTypeFilters by remember(context) {
         com.android.purebilibili.core.store.home.DynamicSettingsStore.observeFeedTypeFilters(context)
     }.collectAsStateWithLifecycle(
@@ -342,8 +344,7 @@ fun DynamicScreen(
     var loadingGroupTagIds by remember(selfUid) { mutableStateOf<Set<Long>>(emptySet()) }
     val selectedFollowGroupMembers = feedFilterState.selectedFollowGroupTagId?.let { followGroupMembersCache[it] }
     val isLoadingSelectedGroupMembers = feedFilterState.selectedFollowGroupTagId?.let { it in loadingGroupTagIds } == true
-    val openFilterSheet: () -> Unit = {
-        showFilterSheet = true
+    val loadFollowGroupsIfNeeded: () -> Unit = {
         if (followGroups.isEmpty() && selfUid > 0L) {
             val requestUid = selfUid
             dynamicMenuScope.launch {
@@ -356,6 +357,15 @@ fun DynamicScreen(
                 }
             }
         }
+    }
+    val openFilterSheet: () -> Unit = {
+        showFilterSheet = true
+        loadFollowGroupsIfNeeded()
+    }
+    val openUpUpdateWindowSheet: () -> Unit = {
+        showUpUpdateWindowSheet = true
+        viewModel.prepareAuthorSearch()
+        loadFollowGroupsIfNeeded()
     }
     val selectFollowGroup: (Long?) -> Unit = { tagId ->
         selectedFollowGroupTagId = tagId
@@ -1314,6 +1324,7 @@ fun DynamicScreen(
                                     authorSearchSource = authorSearchSource,
                                     onFilterClick = openFilterSheet,
                                     isFilterActive = feedFilterState.isActive,
+                                    onUpdateWindowClick = openUpUpdateWindowSheet,
                                     onAuthorSearchClick = {
                                         // 侧栏入口是普通作者搜索，不能带上次底栏预填的关键词；
                                         // 不在 dialog dismiss 时清，避免冲掉用户正在输入的词。
@@ -1567,6 +1578,7 @@ fun DynamicScreen(
                                     authorSearchSource = authorSearchSource,
                                     onFilterClick = openFilterSheet,
                                     isFilterActive = feedFilterState.isActive,
+                                    onUpdateWindowClick = openUpUpdateWindowSheet,
                                     onAuthorSearchClick = {
                                         // 侧栏入口是普通作者搜索，不能带上次底栏预填的关键词；
                                         // 不在 dialog dismiss 时清，避免冲掉用户正在输入的词。
@@ -1731,6 +1743,41 @@ fun DynamicScreen(
                     "followedSize=${viewModel.followedUsers.value.size}, glassHandled=$authorSearchGlassHandled"
             }
         }
+    }
+    if (showUpUpdateWindowSheet) {
+        val allTimelinePage = state.timelinePage("all")
+        val videoTimelinePage = state.timelinePage("video")
+        com.android.purebilibili.feature.dynamic.components.DynamicUpUpdateWindowSheet(
+            allTimelineItems = allTimelinePage.items,
+            allTimelineHasMore = allTimelinePage.hasMore,
+            videoTimelineItems = videoTimelinePage.items,
+            videoTimelineHasMore = videoTimelinePage.hasMore,
+            followedUsers = followedUsers,
+            isLoadingFollowings = authorSearchLoading,
+            uplistUpdateMids = state.uplistUpdateMids,
+            followGroups = followGroups,
+            selectedFollowGroupTagId = feedFilterState.selectedFollowGroupTagId,
+            selectedGroupMemberMids = selectedFollowGroupMembers,
+            isLoadingGroupMembers = isLoadingSelectedGroupMembers,
+            scanState = timelineWindowScanState,
+            onSelectFollowGroup = selectFollowGroup,
+            onScanTimeline = { requestType, targetStartSec, maxPages ->
+                viewModel.scanTimelineForUpdateWindow(
+                    requestType = requestType,
+                    targetStartSec = targetStartSec,
+                    maxPagesPerBatch = maxPages,
+                )
+            },
+            onCancelScan = { viewModel.cancelTimelineWindowScan() },
+            onSelectAuthor = { uid, preferVideoTab ->
+                showUpUpdateWindowSheet = false
+                val targetTab = if (preferVideoTab) 1 else resolveDynamicAuthorSelectionTab(displayedLogicalTab)
+                if (targetTab == 0) authorFeedTabEnabled = true
+                viewModel.setSelectedTab(targetTab)
+                viewModel.selectUser(uid)
+            },
+            onDismiss = { showUpUpdateWindowSheet = false },
+        )
     }
     if (showFilterSheet) {
         com.android.purebilibili.feature.dynamic.components.DynamicFilterSheet(
@@ -2088,7 +2135,6 @@ internal fun DynamicList(
         verticalItemSpacing = resolveDynamicTimelineVerticalSpacing(),
         modifier = Modifier.fillMaxSize()
     ) {
-        val dynamicGridKeys = filteredItems.map { "dynamic_${dynamicFeedItemKey(it)}" }
         // 临时关注的 UP 主不在关注流里，单开一个区块把他们的最新动态顶到最前面。
         if (!isSelectedUserTabActive) {
             item(

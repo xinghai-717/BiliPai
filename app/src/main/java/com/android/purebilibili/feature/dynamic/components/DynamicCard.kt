@@ -291,29 +291,8 @@ fun DynamicCardV2(
         }.orEmpty()
     }
     val opus = content?.major?.opus
-    val fullOpusContentBlocks = opus?.let { currentOpus ->
-        resolveDynamicOpusPresentationBlocks(opus = currentOpus, isDetail = isDetail)
-    }.orEmpty()
-    val renderableOpusPics = remember(opus, fullOpusContentBlocks) {
-        opus?.let { currentOpus ->
-            resolveDynamicOpusPreviewPics(currentOpus, fullOpusContentBlocks)
-        }.orEmpty()
-    }
-    val contentHasImages = content?.major?.draw?.items?.let(::resolveRenderableDrawItems)?.isNotEmpty() == true ||
-        renderableOpusPics.isNotEmpty()
-    val visibleDynamicDesc = content?.desc?.let { desc ->
-        resolveDynamicDescForImages(desc, hasImages = contentHasImages)
-    }
-    // A detail response can provide rich text blocks without embedding the
-    // documented `opus.pics` entries in those blocks. In that case use the
-    // image-grid path below so pictures are not hidden after the network
-    // response replaces the cached feed item.
-    val hasFullOpusDetailContent = opus?.let {
-        shouldRenderDynamicOpusBlocksAsFullBody(
-            opus = it,
-            presentationBlocks = fullOpusContentBlocks,
-        )
-    } == true
+    val (fullOpusContentBlocks, renderableOpusPics, visibleDynamicDesc, hasFullOpusDetailContent) =
+        rememberDynamicBody(content, isDetail)
     val type = DynamicType.fromApiValue(item.type)
     val cardClickAction = remember(item) { resolveDynamicCardPrimaryAction(item) }
     val watchLaterAid = remember(item) { resolveDynamicWatchLaterAid(item) }
@@ -329,19 +308,13 @@ fun DynamicCardV2(
     //  附加内容卡（相关游戏 / 投稿 / 商品 / 预约 / 投票 / 赛事 / 充电抽奖）统一映射，
     //  与详情页 opus 正文段落里的 link_card 走同一个模型和同一个组件，
     //  这样信息流与详情页的版式、高度、交互完全一致，进入详情不再闪烁。
-    val resolvedLinkCard = remember(content?.additional) {
-        resolveDynamicLinkCard(content?.additional)
+    val additionalLinkCard = remember(content?.additional, fullOpusContentBlocks) {
+        resolveDynamicLinkCard(content?.additional)?.takeUnless { card ->
+            fullOpusContentBlocks.any { block ->
+                block is OpusContentBlock.LinkCard && block.card.linkCardIdentity() == card.linkCardIdentity()
+            }
+        }
     }
-    //  详情返回里可能同时带 additional 和 opus 正文块里的同一张卡，
-    //  按卡片身份去重，避免统一渲染后出现两张一样的卡片。
-    val opusLinkCardIdentities = remember(fullOpusContentBlocks) {
-        fullOpusContentBlocks
-            .filterIsInstance<OpusContentBlock.LinkCard>()
-            .map { block -> block.card.linkCardIdentity() }
-            .toSet()
-    }
-    val additionalLinkCard = resolvedLinkCard
-        ?.takeUnless { card -> card.linkCardIdentity() in opusLinkCardIdentities }
     //  附加内容卡的跳转分发：信息流与详情页共用同一套解析，
     //  避免同一个链接在列表里走外链、进详情却打开 App 内页面。
     val openContentUrl: (String) -> Unit = { raw ->
@@ -379,8 +352,8 @@ fun DynamicCardV2(
     }
     //  [新增] 评论互动设置弹窗状态
     var showReplyInteractionDialog by remember(item.id_str) { mutableStateOf<ReplyInteractionData?>(null) }
-    var replyInteractionOid by remember(item.id_str) { mutableStateOf(0L) }
-    var replyInteractionType by remember(item.id_str) { mutableStateOf(0) }
+    var replyInteractionOid by remember(item.id_str) { mutableLongStateOf(0L) }
+    var replyInteractionType by remember(item.id_str) { mutableIntStateOf(0) }
     val isCurrentlyTop = item.modules.module_tag?.text == "置顶"
     val isPrimaryClickEnabled = remember(cardClickAction, onArticleClick, openDynamicDetail, onPrimaryClickOverride) {
         shouldEnableDynamicCardPrimaryClick(
@@ -954,7 +927,7 @@ private fun DynamicCardFeedFooter(
                             coil3.request.ImageRequest.Builder(foldFaceContext)
                                 .data(user.face.let { if (it.startsWith("http://")) it.replace("http://", "https://") else it })
                                 .size(foldFaceSizePx)
-                                .crossfade(true)
+                                .crossfade(false)
                                 .build()
                         }
                         PageAwareAsyncImage(
@@ -3136,7 +3109,7 @@ fun RichTextContent(
             val emoteRequest = coil3.request.ImageRequest.Builder(context)
                 .data(iconUrl)
                 .size(128, 128)
-                .crossfade(true)
+                .crossfade(false)
                 .build()
             InlineTextContent(
                 Placeholder(
@@ -3457,7 +3430,7 @@ private fun DynamicAuthorFace(
         coil3.request.ImageRequest.Builder(context)
             .data(normalizedFace)
             .size(faceSizePx)
-            .crossfade(true)
+            .crossfade(false)
             .build()
     }
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
@@ -3593,7 +3566,7 @@ fun DynamicCardCompact(
                 coil3.request.ImageRequest.Builder(coverContext)
                     .data(archive.cover.let { if (it.startsWith("http://")) it.replace("http://", "https://") else it })
                     .size(coverWidthPx, coverHeightPx)
-                    .crossfade(true)
+                    .crossfade(false)
                     .build()
             }
             Spacer(modifier = Modifier.width(AppSpacingTokens.Medium))
@@ -3612,3 +3585,49 @@ fun DynamicCardCompact(
 
 internal val DYNAMIC_BILIBILI_REFERER_HEADERS: NetworkHeaders =
     NetworkHeaders.Builder().set("Referer", "https://www.bilibili.com/").build()
+
+private data class DynamicBody(
+    val blocks: List<OpusContentBlock>,
+    val pictures: List<OpusPic>,
+    val description: DynamicDesc?,
+    val full: Boolean,
+)
+
+@Composable
+private fun rememberDynamicBody(content: DynamicContentModule?, isDetail: Boolean): DynamicBody {
+    val opus = content?.major?.opus
+    val fullOpusContentBlocks = remember(opus, isDetail) {
+        opus?.let { currentOpus ->
+            resolveDynamicOpusPresentationBlocks(opus = currentOpus, isDetail = isDetail)
+        }.orEmpty()
+    }
+    val renderableOpusPics = remember(opus, fullOpusContentBlocks) {
+        opus?.let { currentOpus ->
+            resolveDynamicOpusPreviewPics(currentOpus, fullOpusContentBlocks)
+        }.orEmpty()
+    }
+    val contentHasImages = remember(content?.major?.draw?.items, renderableOpusPics) {
+        content?.major?.draw?.items?.let(::resolveRenderableDrawItems)?.isNotEmpty() == true ||
+            renderableOpusPics.isNotEmpty()
+    }
+    val visibleDynamicDesc = remember(content?.desc, contentHasImages) {
+        content?.desc?.let { desc ->
+            resolveDynamicDescForImages(desc, hasImages = contentHasImages)
+        }
+    }
+    // A detail response can provide rich text blocks without embedding the
+    // documented `opus.pics` entries in those blocks. In that case use the
+    // image-grid path below so pictures are not hidden after the network
+    // response replaces the cached feed item.
+    val hasFullOpusDetailContent = remember(opus, fullOpusContentBlocks) {
+        opus?.let {
+            shouldRenderDynamicOpusBlocksAsFullBody(
+                opus = it,
+                presentationBlocks = fullOpusContentBlocks,
+            )
+        } == true
+    }
+    return remember(fullOpusContentBlocks, renderableOpusPics, visibleDynamicDesc, hasFullOpusDetailContent) {
+        DynamicBody(fullOpusContentBlocks, renderableOpusPics, visibleDynamicDesc, hasFullOpusDetailContent)
+    }
+}

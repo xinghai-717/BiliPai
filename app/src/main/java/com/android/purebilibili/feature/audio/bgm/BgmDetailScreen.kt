@@ -446,9 +446,6 @@ private fun BgmVideos(detail: BgmDetailData, videos: List<BgmRecommendVideo>, on
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 val videoKeys = com.android.purebilibili.feature.list.resolveCommonListRenderKeys(videos.map { "${it.bvid}:${it.cid}" })
-                val alignedRows = if (alignRows) {
-                    com.android.purebilibili.feature.home.resolveHomeFeedAlignedRows(videos.size, columns)
-                } else emptyList()
                 val renderVideo: @Composable (Int, Modifier) -> Unit = { index, cardModifier ->
                     val video = videos[index]
                     Column(modifier = cardModifier) {
@@ -461,10 +458,10 @@ private fun BgmVideos(detail: BgmDetailData, videos: List<BgmRecommendVideo>, on
                             glassEnabled = false,
                             blurEnabled = false,
                             compactCornerFooter = true,
-                            bottomAlignedMetadata = alignRows,
+                            titleMinLines = if (alignRows) 2 else 1,
                             singleColumn = columns == 1,
                             cardWidthDp = bgmCardWidthDp,
-                            modifier = if (alignRows) Modifier.weight(1f, fill = true) else Modifier,
+                            modifier = Modifier.fillMaxWidth(),
                             onClick = { _, _ -> onVideoClick(video.bvid, video.cid, video.cover) },
                         )
                         val labels = remember(video.labelList, video.label) {
@@ -473,22 +470,7 @@ private fun BgmVideos(detail: BgmDetailData, videos: List<BgmRecommendVideo>, on
                         if (labels.isNotEmpty()) AppText(labels, style = MaterialTheme.typography.labelSmall)
                     }
                 }
-                if (!alignRows) {
-                    itemsIndexed(videos, key = { index, _ -> videoKeys[index] }, contentType = { _, _ -> "bgm_video" }) { index, _ -> renderVideo(index, Modifier) }
-                } else {
-                    alignedRows.forEach { row ->
-                        item(key = "bgm_video_row_${videoKeys[row.first]}", contentType = "bgm_video_row", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
-                            com.android.purebilibili.feature.home.HomeAlignedVideoRow(
-                                indices = row,
-                                itemKeys = videoKeys,
-                                columns = columns,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                                content = renderVideo,
-                            )
-                        }
-                    }
-                }
+                itemsIndexed(videos, key = { index, _ -> videoKeys[index] }, contentType = { _, _ -> "bgm_video" }) { index, _ -> renderVideo(index, Modifier) }
             }
         }
     }

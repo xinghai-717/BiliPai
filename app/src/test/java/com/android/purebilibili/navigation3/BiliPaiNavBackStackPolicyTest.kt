@@ -35,6 +35,16 @@ class BiliPaiNavBackStackPolicyTest {
     }
 
     @Test
+    fun decodeBackStackRoutes_fallsBackToMainHostOnMalformedOrEmptyPayload() {
+        assertEquals(listOf(BiliPaiNavKey.MainHost), decodeBiliPaiNavBackStackRoutes("[]"))
+        assertEquals(listOf(BiliPaiNavKey.MainHost), decodeBiliPaiNavBackStackRoutes("not-json"))
+        assertEquals(
+            listOf(BiliPaiNavKey.MainHost),
+            decodeBiliPaiNavBackStackRoutes("""[{"type":"com.android.purebilibili.navigation3.RemovedRoute"}]"""),
+        )
+    }
+
+    @Test
     fun initialBackStack_opensPortraitFeedOnStartupWhenEnabled() {
         assertEquals(
             listOf(BiliPaiNavKey.MainHost, BiliPaiNavKey.Story()),

@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FilterList
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
@@ -124,6 +125,7 @@ fun DynamicTopBarWithTabs(
     authorSearchSource: com.android.purebilibili.core.ui.components.AppGlassMenuSource? = null,
     onFilterClick: (() -> Unit)? = null,
     isFilterActive: Boolean = false,
+    onUpdateWindowClick: (() -> Unit)? = null,
 ) {
     val density = LocalDensity.current
     val statusBarHeight = WindowInsets.statusBars
@@ -253,6 +255,15 @@ fun DynamicTopBarWithTabs(
                         horizontalArrangement = Arrangement.spacedBy(AppSpacingTokens.Small, Alignment.End),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        if (onUpdateWindowClick != null) {
+                            AppIconButton(onClick = onUpdateWindowClick) {
+                                AppIcon(
+                                    imageVector = Icons.Outlined.Schedule,
+                                    contentDescription = "UP主更新段",
+                                    tint = AppContentColors.primaryText(),
+                                )
+                            }
+                        }
                         if (onFilterClick != null) {
                             AppIconButton(onClick = onFilterClick) {
                                 AppIcon(

@@ -104,8 +104,6 @@ private fun TvAppContent(state: TvUiState, viewModel: TvAppViewModel) {
         }
         return
     }
-    val routeSnapshots = remember { mutableMapOf<String, TvUiState>() }
-    routeSnapshots[state.route.key] = state
     val focusReturn = remember(state.route.key) { TvFocusReturnTarget() }
     val navigationFocus = remember { FocusRequester() }
     val contentFocus = remember(state.route.key) { FocusRequester() }
@@ -143,9 +141,14 @@ private fun TvAppContent(state: TvUiState, viewModel: TvAppViewModel) {
             Crossfade(targetState = state.route.key,
                 animationSpec = tween(if (LocalTvReduceMotion.current) 0 else TvMotion.pageMs, easing = AppMotionEasing.Continuity),
                 label = "tv-page") { routeKey ->
-                val pageState = if (routeKey == state.route.key) state else routeSnapshots[routeKey] ?: return@Crossfade
+                // Crossfade retains the outgoing composition only for the duration of its exit.
+                val snapshot = remember(routeKey) { arrayOfNulls<TvUiState>(1) }
+                val pageState = if (routeKey == state.route.key) {
+                    androidx.compose.runtime.SideEffect { snapshot[0] = state }
+                    state
+                } else snapshot[0] ?: return@Crossfade
                 val pageBackdropUrl = when (pageState.route.screen) {
-                    TvScreen.Home -> ambientUrl ?: state.catalog.items.firstOrNull()?.pic
+                    TvScreen.Home -> ambientUrl ?: pageState.catalog.items.firstOrNull()?.pic
                     TvScreen.Detail -> pageState.detail?.pic
                     else -> null
                 }

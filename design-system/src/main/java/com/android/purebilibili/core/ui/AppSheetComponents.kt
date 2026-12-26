@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -79,6 +80,7 @@ import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.NavigationEventTransitionState
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.NavigationEventState
 import androidx.navigationevent.compose.rememberNavigationEventState
 import androidx.navigationevent.findViewTreeNavigationEventDispatcherOwner
 import com.android.purebilibili.core.theme.AppUiStyle
@@ -89,6 +91,7 @@ import top.yukonga.miuix.kmp.window.WindowDialog
 import top.yukonga.miuix.kmp.layout.BottomSheetDefaults as MiuixBottomSheetDefaults
 import com.android.purebilibili.core.ui.motion.AppMotionTokens
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 data class AdaptiveBottomSheetVisualSpec(
@@ -279,19 +282,33 @@ private fun AppModalSheetWindowNavigationScope(content: @Composable () -> Unit) 
 
 @Composable
 private fun appModalSheetBackModifier(
-    transitionState: NavigationEventTransitionState,
+    backState: NavigationEventState<*>,
     enabled: Boolean,
 ): Modifier {
-    val transition = transitionState as? NavigationEventTransitionState.InProgress
     val reducedMotion = LocalSystemReduceMotion.current || !LocalComponentMotionEnabled.current ||
         !LocalPredictiveBackGestureEnabled.current
-    val backProgress = animateFloatAsState(
-        targetValue = if (enabled && !reducedMotion && transition != null &&
-            transition.direction == NavigationEventTransitionState.TRANSITIONING_BACK
-        ) transition.latestEvent.progress.coerceIn(0f, 1f) else 0f,
-        animationSpec = if (transition != null || reducedMotion) snap() else spring(dampingRatio = 0.85f, stiffness = 500f),
-        label = "bottom_sheet_predictive_back",
-    )
+    val latestEnabled = rememberUpdatedState(enabled)
+    val latestReduced = rememberUpdatedState(reducedMotion)
+    val backProgress = remember(backState) { Animatable(0f) }
+    LaunchedEffect(backState) {
+        snapshotFlow { backState.transitionState }.collectLatest { state ->
+            val transition = state as? NavigationEventTransitionState.InProgress
+            val active = latestEnabled.value && !latestReduced.value && transition != null &&
+                transition.direction == NavigationEventTransitionState.TRANSITIONING_BACK
+            if (active) {
+                backProgress.snapTo(transition.latestEvent.progress.coerceIn(0f, 1f))
+            } else if (backProgress.value != 0f) {
+                if (latestReduced.value) {
+                    backProgress.snapTo(0f)
+                } else {
+                    backProgress.animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(dampingRatio = 0.85f, stiffness = 500f),
+                    )
+                }
+            }
+        }
+    }
     return Modifier.graphicsLayer {
         // 预测性返回：锚定底部中心轻微收窄并下沉，跟手且不触发重组。
         val progress = backProgress.value
@@ -788,7 +805,7 @@ fun AppModalBottomSheet(
         // 关闭全局预览时接管原生返回进度，提交仍走原生 hide，不改变拖动收起行为。
         val windowHandlesBack = useWindowPredictiveBack || !LocalPredictiveBackGestureEnabled.current
         val windowBackModifier = if (windowHandlesBack) {
-            appModalSheetBackModifier(windowBackState.transitionState, dismissOnBackPress)
+            appModalSheetBackModifier(windowBackState, dismissOnBackPress)
         } else Modifier
         val dismissScope = rememberCoroutineScope()
         val materialSheetShape = (shape ?: if (miuix) {

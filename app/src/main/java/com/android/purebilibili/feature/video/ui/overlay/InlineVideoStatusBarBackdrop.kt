@@ -120,9 +120,10 @@ internal fun InlineVideoStatusBarBackdrop(
             // 同一张常驻封面同时供入场和等待首帧使用，避免挂载播放器时重切模糊来源。
             derivedStateOf { residentCover.value ?: state.coverImage.value ?: openingCover }
         }
-        val showBlur by remember(state, cover) {
+        val lowBlurBudgetForced = com.android.purebilibili.core.ui.performance.isLowBlurBudgetForced()
+        val showBlur by remember(state, cover, lowBlurBudgetForced) {
             derivedStateOf {
-                shouldRenderInlineStatusBarBlur() &&
+                shouldRenderInlineStatusBarBlur(lowBlurBudgetForced = lowBlurBudgetForced) &&
                     state.collapseProgress.value < 1f &&
                     (state.ambientFrame.value != null || cover.value != null)
             }

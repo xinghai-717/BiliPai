@@ -505,7 +505,7 @@ internal fun CollectionEpisodeRow(
                         ImageRequest.Builder(coverContext)
                             .data(FormatUtils.resolveVideoCoverUrl(pic, useLowQuality = false))
                             .size(480, 300)
-                            .crossfade(true)
+                            .crossfade(false)
                             .build()
                     }
                     PageAwareAsyncImage(

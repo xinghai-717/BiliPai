@@ -1,5 +1,7 @@
 package com.android.purebilibili.feature.video.screen
 
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.toImmutableList
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
@@ -304,15 +306,17 @@ internal fun PortraitInlineVideoPlayerHost(
                 sponsorContributionState = sponsorContributionState,
                 currentCdnIndex = successState?.currentCdnIndex ?: 0,
                 cdnCount = successState?.cdnCount ?: 1,
-                cdnLineDiagnostics = successState?.cdnLineDiagnostics.orEmpty(),
+                cdnLineDiagnostics = remember(successState?.cdnLineDiagnostics) {
+                    successState?.cdnLineDiagnostics?.toImmutableList() ?: persistentListOf()
+                },
                 isCdnProbing = successState?.isCdnProbing ?: false,
                 isAudioOnly = false,
                 sleepTimerMinutes = sleepTimerMinutes,
                 videoshotData = successState?.videoshotData,
-                viewPoints = viewPoints,
+                viewPoints = remember(viewPoints) { viewPoints.toImmutableList() },
                 pbpProgressData = pbpProgressData,
-                sponsorMarkers = sponsorProgressMarkers,
-                sponsorSegmentInfo = sponsorSegmentInfo,
+                sponsorMarkers = remember(sponsorProgressMarkers) { sponsorProgressMarkers.toImmutableList() },
+                sponsorSegmentInfo = remember(sponsorSegmentInfo) { sponsorSegmentInfo.toImmutableList() },
                 isVerticalVideo = isVerticalVideo,
                 isPortraitFullscreen = isPortraitFullscreen,
                 viewportWidthDpOverride = viewportWidthDpOverride,
@@ -321,7 +325,9 @@ internal fun PortraitInlineVideoPlayerHost(
                 currentAudioQuality = audioQualityPreference,
                 currentPlayMode = fullscreenExtras?.currentPlayMode
                     ?: com.android.purebilibili.feature.video.player.PlayMode.SEQUENTIAL,
-                relatedVideos = fullscreenExtras?.relatedVideos.orEmpty(),
+                relatedVideos = remember(fullscreenExtras?.relatedVideos) {
+                    fullscreenExtras?.relatedVideos?.toImmutableList() ?: persistentListOf()
+                },
                 ugcSeason = fullscreenExtras?.ugcSeason,
                 isFollowed = fullscreenExtras?.isFollowed ?: engagementState.isFollowing,
                 followStatusKnown = fullscreenExtras?.followStatusKnown ?: engagementState.followStatusKnown,

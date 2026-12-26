@@ -190,6 +190,7 @@ import com.android.purebilibili.plugin.sdk.CastPluginMediaRequest
 import com.android.purebilibili.plugin.sdk.CastPluginRoute
 import com.android.purebilibili.plugin.sdk.CastPluginPlaybackState
 import com.android.purebilibili.feature.cast.LocalProxyServer
+import com.android.purebilibili.core.util.toUserFriendlyMessage
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
@@ -292,7 +293,7 @@ internal suspend fun resolveCastPlayUrl(
             qn = currentQuality,
             epId = currentEpId,
         )
-    }.getOrNull()
+    }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull()
 
     if (tvData != null) {
         val durlUrl = tvData.durl.orEmpty().firstOrNull { it.url.isNotBlank() }?.url
@@ -326,7 +327,7 @@ internal suspend fun resolveCastPlayUrl(
                 )
                 val manifestUrl = runCatching {
                     LocalProxyServer.registerDashManifest(context, manifest)
-                }.getOrNull()
+                }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull()
                 if (!manifestUrl.isNullOrBlank()) {
                     return@withContext CastMediaResolution(url = manifestUrl, contentType = LocalProxyServer.DASH_CONTENT_TYPE)
                 }
@@ -341,7 +342,64 @@ internal suspend fun resolveCastPlayUrl(
             url = LocalProxyServer.getProxyUrl(context, currentVideoUrl),
             contentType = "video/mp4"
         )
-    }.getOrNull()
+    }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull()
+}
+
+private fun VideoPlayerOverlayState.ownsCastRequest(current: VideoPlayerOverlayState): Boolean =
+    current.player === player && current.bvid == bvid && current.cid == cid &&
+        current.currentAid == currentAid && current.currentEpId == currentEpId &&
+        current.currentQuality == currentQuality
+
+@Composable
+private fun PlayerOutputHandoffEffect(state: VideoPlayerOverlayState) {
+    val context = LocalContext.current
+    val latest by rememberUpdatedState(state)
+    DisposableEffect(context) {
+        val unregister = com.android.purebilibili.feature.cast.OutputSwitcherRouteBridge
+            .registerDlnaHandoffHandler { dlnaTarget ->
+                val source = latest
+                LocalProxyServer.preparingCast {
+                    val resolution = resolveCastPlayUrl(
+                        context = context,
+                        currentAid = source.currentAid,
+                        cid = source.cid,
+                        currentQuality = source.currentQuality,
+                        currentVideoUrl = source.currentVideoUrl,
+                        currentEpId = source.currentEpId,
+                        currentAudioUrl = source.currentAudioUrl,
+                    ) ?: return@preparingCast Result.failure(
+                        IllegalStateException(context.getString(R.string.vp_ov_cast_url_failed))
+                    )
+                    val startPositionMs = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                        if (source.ownsCastRequest(latest)) source.player.currentPosition.coerceAtLeast(0L) else null
+                    } ?: return@preparingCast Result.failure(
+                        IllegalStateException(context.getString(R.string.vp_ov_cast_url_failed))
+                    )
+                    val device = com.android.purebilibili.feature.cast.SsdpDiscovery.SsdpDevice(
+                        location = dlnaTarget.location,
+                        server = dlnaTarget.friendlyName,
+                        usn = dlnaTarget.usn,
+                        st = "urn:schemas-upnp-org:service:AVTransport:1",
+                    )
+                    val castResult = com.android.purebilibili.feature.cast.SsdpCastClient.cast(
+                        device = device,
+                        mediaUrl = resolution.url,
+                        title = source.videoTitle,
+                        creator = source.videoOwnerName,
+                        startPositionMs = startPositionMs,
+                        autoplay = true,
+                        contentType = resolution.contentType,
+                    )
+                    if (castResult.isSuccess) {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                            if (source.ownsCastRequest(latest)) source.player.pause()
+                        }
+                    }
+                    castResult
+                }
+            }
+        onDispose(unregister)
+    }
 }
 
 internal fun resolveInlineVideoOverlayProgressPollingIntervalMs(
@@ -562,11 +620,9 @@ private fun VideoPlayerOverlayContent(
     val isScreenLocked = state.isScreenLocked
     val onLockToggle = actions.onLockToggle
     val insightMode = state.insightMode
-    val debugInfo = state.debugInfo
     val playerViewportSize = state.playerViewportSize
     val viewportWidthDpOverride = state.viewportWidthDpOverride
     val diagnosticEvents = state.diagnosticEvents
-    val pendingUserAction = state.pendingUserAction
     val hasPendingSeekResume = state.hasPendingSeekResume
     val playerDiagnosticLoggingEnabled = state.playerDiagnosticLoggingEnabled
     val realResolution = state.realResolution
@@ -975,23 +1031,10 @@ private fun VideoPlayerOverlayContent(
             consumeMoreMenuRequest()
         }
     }
-    val insightDiagnosticState = rememberVideoPlayerOverlayInsightAndDiagnosticState(
-        context = context,
-        state = state,
-        configuration = configuration,
-    )
-    val showInsightDetailsState = insightDiagnosticState.showInsightDetailsState
+    val showInsightDetailsState = remember(player, bvid, cid) { mutableStateOf(false) }
     var showInsightDetails by showInsightDetailsState
-    val visualWorkActive = insightDiagnosticState.visualWorkActive
-    var progressInViewport by insightDiagnosticState.progressInViewportState
-    val insightLevel = insightDiagnosticState.insightLevel
-    val effectiveDebugInfo = insightDiagnosticState.effectiveDebugInfo
-    val debugRows = insightDiagnosticState.debugRows
-    val insightPresentation = insightDiagnosticState.insightPresentation
-    val insightPanelLayoutPolicy = insightDiagnosticState.insightPanelLayoutPolicy
-    var playbackIssueSignal by insightDiagnosticState.playbackIssueSignalState
-    var dismissedPlaybackIssueTypes by insightDiagnosticState.dismissedPlaybackIssueTypesState
-    val exportDiagnosticReport = insightDiagnosticState.exportDiagnosticReport
+    val visualWorkActive = com.android.purebilibili.core.ui.rememberVisualWorkActive()
+    var progressInViewport by remember { mutableStateOf(false) }
     val overlaySettings = chromeSettings?.overlay ?: remember { SettingsManager.PlayerOverlaySettings() }
     val chromeReady = chromeSettings != null
     val showFullscreenLockButton = chromeReady && overlaySettings.showFullscreenLockButton
@@ -1116,56 +1159,7 @@ private fun VideoPlayerOverlayContent(
     var clipStudioInitialPositionMs by remember(bvid, cid) { mutableLongStateOf(0L) }
     var clipStudioInitialDurationMs by remember(bvid, cid) { mutableLongStateOf(0L) }
 
-    val latestCastAid by rememberUpdatedState(currentAid)
-    val latestCastEpId by rememberUpdatedState(currentEpId)
-    val latestCastCid by rememberUpdatedState(cid)
-    val latestCastQuality by rememberUpdatedState(currentQuality)
-    val latestCastVideoUrl by rememberUpdatedState(currentVideoUrl)
-    val latestCastAudioUrl by rememberUpdatedState(currentAudioUrl)
-    val latestCastTitle by rememberUpdatedState(videoTitle)
-    val latestCastOwnerName by rememberUpdatedState(videoOwnerName)
-    val latestCastPlayer by rememberUpdatedState(player)
-    DisposableEffect(Unit) {
-        val unregister = com.android.purebilibili.feature.cast.OutputSwitcherRouteBridge
-            .registerDlnaHandoffHandler { dlnaTarget ->
-                val resolution = resolveCastPlayUrl(
-                    context = context,
-                    currentAid = latestCastAid,
-                    cid = latestCastCid,
-                    currentQuality = latestCastQuality,
-                    currentVideoUrl = latestCastVideoUrl,
-                    currentEpId = latestCastEpId,
-                    currentAudioUrl = latestCastAudioUrl,
-                ) ?: return@registerDlnaHandoffHandler Result.failure(
-                    IllegalStateException(context.getString(R.string.vp_ov_cast_url_failed))
-                )
-                val startPositionMs = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
-                    latestCastPlayer.currentPosition.coerceAtLeast(0L)
-                }
-                val device = com.android.purebilibili.feature.cast.SsdpDiscovery.SsdpDevice(
-                    location = dlnaTarget.location,
-                    server = dlnaTarget.friendlyName,
-                    usn = dlnaTarget.usn,
-                    st = "urn:schemas-upnp-org:service:AVTransport:1",
-                )
-                val castResult = com.android.purebilibili.feature.cast.SsdpCastClient.cast(
-                    device = device,
-                    mediaUrl = resolution.url,
-                    title = latestCastTitle,
-                    creator = latestCastOwnerName,
-                    startPositionMs = startPositionMs,
-                    autoplay = true,
-                    contentType = resolution.contentType,
-                )
-                if (castResult.isSuccess) {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
-                        latestCastPlayer.pause()
-                    }
-                }
-                castResult
-            }
-        onDispose(unregister)
-    }
+    PlayerOutputHandoffEffect(state)
 
     val progressSamplingActive = com.android.purebilibili.feature.video.ui.overlay
         .rememberPlayerProgressSamplingActive()
@@ -1228,8 +1222,8 @@ private fun VideoPlayerOverlayContent(
         player.playbackState,
         player.playWhenReady,
         player.isPlaying,
-        debugInfo.bandwidthEstimate
     ) {
+        val currentDebugInfo = state.debugInfoFlow?.value ?: state.debugInfo
         resolveCenterLoadingUiState(
             isBuffering = isBuffering,
             isQualitySwitching = isQualitySwitching,
@@ -1239,7 +1233,7 @@ private fun VideoPlayerOverlayContent(
             playWhenReady = player.playWhenReady,
             isPlaying = player.isPlaying,
             playbackState = player.playbackState,
-            bandwidthEstimate = debugInfo.bandwidthEstimate
+            bandwidthEstimate = currentDebugInfo.bandwidthEstimate
         )
     }
     val themePrimary = AppContentColors.accent()
@@ -1248,7 +1242,6 @@ private fun VideoPlayerOverlayContent(
             themePrimary = themePrimary
         )
     }
-    val playbackNetworkSpeedBytesPerSecond = rememberPlaybackNetworkSpeed(player)
 
     val playerMenuVisible = showPortraitMore || showPortraitMoreEditor || showPortraitAiSummarySheet || portraitControlMenuRequest != null || pendingVideoShare != null || bottomControlFloatingPanelVisible || showQualityMenu ||
         showSpeedMenu || showRatioMenu || showEpisodeMenu || showEpisodeSourceMenu ||
@@ -1550,9 +1543,10 @@ private fun VideoPlayerOverlayContent(
             isPortrait = isFullscreen && state.isVerticalVideo,
         )
         if (showPlayerInformation) {
+            val infoDialogDebugInfo = state.debugInfoFlow?.collectAsStateWithLifecycle()?.value ?: state.debugInfo
             PiliPlaybackInformationDialog(
                 player = player,
-                debugInfo = debugInfo,
+                debugInfo = infoDialogDebugInfo,
                 videoUrl = currentVideoUrl,
                 audioUrl = currentAudioUrl,
                 onDismiss = { showPlayerInformation = false },
@@ -1912,6 +1906,7 @@ private fun VideoPlayerOverlayContent(
         }
         OverlaySideAndCenterIndicatorsHost(
             context = context,
+            configuration = configuration,
             state = state,
             actions = actions,
             sideButtonsHostModifier = sideButtonsHostModifier,
@@ -1930,9 +1925,6 @@ private fun VideoPlayerOverlayContent(
             overlayVisualPolicy = overlayVisualPolicy,
             bvid = bvid,
             cid = cid,
-            debugInfo = debugInfo,
-            effectiveDebugInfo = effectiveDebugInfo,
-            debugRowsEmpty = debugRows.isEmpty(),
             currentQuality = currentQuality,
             qualityIds = qualityIds,
             qualityLabels = qualityLabels,
@@ -1943,19 +1935,11 @@ private fun VideoPlayerOverlayContent(
             isSeekScrubbing = isSeekScrubbing,
             isQualitySwitching = isQualitySwitching,
             insightMode = insightMode,
-            insightPresentation = insightPresentation,
             showInsightDetailsState = showInsightDetailsState,
             diagnosticEvents = diagnosticEvents,
             playerDiagnosticLoggingEnabled = playerDiagnosticLoggingEnabled,
             drawerHazeState = drawerHazeState,
-            insightPanelLayoutPolicy = insightPanelLayoutPolicy,
             progressState = progressState,
-            exportDiagnosticReport = exportDiagnosticReport,
-            playbackIssueSignal = playbackIssueSignal,
-            onDismissIssue = { signal ->
-                dismissedPlaybackIssueTypes = dismissedPlaybackIssueTypes + signal.type
-                playbackIssueSignal = null
-            },
             visualWorkActive = visualWorkActive,
             progressInViewport = progressInViewport,
             isBuffering = isBuffering,
@@ -1974,7 +1958,6 @@ private fun VideoPlayerOverlayContent(
             tabletopDeckActive = tabletopDeckActive,
             statusBarBackdropHeight = statusBarBackdropHeight,
             centerLoadingVisualState = centerLoadingVisualState,
-            networkSpeedBytesPerSecond = playbackNetworkSpeedBytesPerSecond,
             progressProvider = progressProvider,
         )
 
@@ -2336,6 +2319,7 @@ private fun OverlayQualitySpeedRatioMenus(
 @Composable
 private fun BoxScope.OverlaySideAndCenterIndicatorsHost(
     context: android.content.Context,
+    configuration: android.content.res.Configuration,
     state: VideoPlayerOverlayState,
     actions: VideoPlayerOverlayActions,
     sideButtonsHostModifier: Modifier,
@@ -2354,9 +2338,6 @@ private fun BoxScope.OverlaySideAndCenterIndicatorsHost(
     overlayVisualPolicy: VideoPlayerOverlayVisualPolicy,
     bvid: String,
     cid: Long,
-    debugInfo: PlaybackDebugInfo,
-    effectiveDebugInfo: PlaybackDebugInfo,
-    debugRowsEmpty: Boolean,
     currentQuality: Int,
     qualityIds: List<Int>,
     qualityLabels: List<String>,
@@ -2367,16 +2348,11 @@ private fun BoxScope.OverlaySideAndCenterIndicatorsHost(
     isSeekScrubbing: Boolean,
     isQualitySwitching: Boolean,
     insightMode: com.android.purebilibili.core.store.player.PlayerSettingsStore.PlayerInsightMode,
-    insightPresentation: PlaybackInsightPresentation,
     showInsightDetailsState: MutableState<Boolean>,
-    diagnosticEvents: List<String>,
+    diagnosticEvents: kotlinx.coroutines.flow.StateFlow<List<String>>?,
     playerDiagnosticLoggingEnabled: Boolean,
     drawerHazeState: HazeState?,
-    insightPanelLayoutPolicy: PlaybackInsightPanelLayoutPolicy,
     progressState: State<PlayerProgress>,
-    exportDiagnosticReport: (PlaybackIssueSignal?) -> String,
-    playbackIssueSignal: PlaybackIssueSignal?,
-    onDismissIssue: (PlaybackIssueSignal) -> Unit,
     visualWorkActive: Boolean,
     progressInViewport: Boolean,
     isBuffering: Boolean,
@@ -2395,7 +2371,6 @@ private fun BoxScope.OverlaySideAndCenterIndicatorsHost(
     tabletopDeckActive: Boolean = false,
     statusBarBackdropHeight: Dp,
     centerLoadingVisualState: CenterLoadingVisualState,
-    networkSpeedBytesPerSecond: Long?,
     progressProvider: () -> PlayerProgress,
 ) {
     Box(modifier = sideButtonsHostModifier) {
@@ -2438,80 +2413,35 @@ private fun BoxScope.OverlaySideAndCenterIndicatorsHost(
     }
 
     val topSecondaryOverlayPaddingTop = overlayVisualPolicy.statsTopPaddingDp.dp
-    var softwareOverloadBannerVisible by softwareOverloadBannerVisibleState
-    SoftwareDecodeOverloadOverlayHost(
+    OverlayDiagnosticsAndInsightHost(
+        context = context,
+        configuration = configuration,
+        state = state,
+        actions = actions,
+        softwareOverloadBannerVisibleState = softwareOverloadBannerVisibleState,
         bvid = bvid,
         cid = cid,
-        debugInfo = debugInfo,
         currentQuality = currentQuality,
         qualityIds = qualityIds,
         qualityLabels = qualityLabels,
         switchableQualityIds = switchableQualityIds,
-        isScreenLocked = isScreenLocked,
-        suppressTransientOverlays = suppressTransientOverlaysForTransition,
-        onQualitySelected = onQualitySelected,
-        onReloadVideo = actions.onReloadVideo,
-        onVisibilityChanged = { softwareOverloadBannerVisible = it },
-        modifier = Modifier
-            .align(Alignment.TopStart)
-            .padding(
-                top = topSecondaryOverlayPaddingTop,
-                start = 12.dp,
-                end = 12.dp,
-            ),
-    )
-    WeakNetworkDegradeOverlayHost(
-        player = player,
-        mediaKey = "$bvid:$cid",
-        currentQuality = currentQuality,
-        qualityIds = qualityIds,
-        qualityLabels = qualityLabels,
-        switchableQualityIds = switchableQualityIds,
-        isScreenLocked = isScreenLocked,
-        suppressTransientOverlays = suppressTransientOverlaysForTransition,
-        suppressedByHigherPriorityBanner = softwareOverloadBannerVisible,
-        isBufferingSuppressed = isSeekScrubbing || isQualitySwitching,
-        onSelectLowerQuality = { target -> onQualitySelected(target.index) },
-        modifier = Modifier
-            .align(Alignment.TopStart)
-            .padding(
-                top = topSecondaryOverlayPaddingTop,
-                start = 12.dp,
-                end = 12.dp,
-            ),
-    )
-
-    PlaybackInsightOverlay(
-        insightMode = insightMode,
-        hasMeasuredData = !debugRowsEmpty,
+        isFullscreen = isFullscreen,
         isVisible = isVisible,
         isScreenLocked = isScreenLocked,
-        insightPresentation = insightPresentation,
-        isFullscreen = isFullscreen,
-        insightDetailsState = showInsightDetailsState,
-        topSecondaryOverlayPaddingTop = topSecondaryOverlayPaddingTop,
-        overlayVisualPolicy = overlayVisualPolicy,
+        suppressTransientOverlaysForTransition = suppressTransientOverlaysForTransition,
+        onQualitySelected = onQualitySelected,
+        player = player,
+        isSeekScrubbing = isSeekScrubbing,
+        isQualitySwitching = isQualitySwitching,
+        insightMode = insightMode,
+        showInsightDetailsState = showInsightDetailsState,
         diagnosticEvents = diagnosticEvents,
         playerDiagnosticLoggingEnabled = playerDiagnosticLoggingEnabled,
         drawerHazeState = drawerHazeState,
-        insightPanelLayoutPolicy = insightPanelLayoutPolicy,
-        presentationProvider = {
-            val localProgress = progressState.value
-            resolvePlaybackInsightPresentation(
-                effectiveDebugInfo.copy(
-                    forwardBuffer = "${(localProgress.buffered - localProgress.current).coerceAtLeast(0L)} ms",
-                ),
-                context,
-            )
-        },
-        exportDiagnosticReport = exportDiagnosticReport,
-    )
-
-    PlaybackIssueBanner(
-        playbackIssueSignal = if (playerDiagnosticLoggingEnabled) playbackIssueSignal else null,
-        exportDiagnosticReport = exportDiagnosticReport,
-        onOpenDetails = { showInsightDetailsState.value = true },
-        onDismissIssue = onDismissIssue,
+        progressState = progressState,
+        visualWorkActive = visualWorkActive,
+        topSecondaryOverlayPaddingTop = topSecondaryOverlayPaddingTop,
+        overlayVisualPolicy = overlayVisualPolicy,
     )
 
     val loadingIndicatorsActive = visualWorkActive && progressInViewport
@@ -2573,6 +2503,7 @@ private fun BoxScope.OverlaySideAndCenterIndicatorsHost(
             if (!loadingIndicatorsActive || showCenterPlaybackControl || state.startupLoadingActive || !hasRenderedFirstFrame) {
                 return@AnimatedVisibility
             }
+            val networkSpeedBytesPerSecond = rememberPlaybackNetworkSpeed(state.player)
             when (val activeSlot = centerBufferingSlot ?: lastCenterBufferingSlot ?: return@AnimatedVisibility) {
                 CenterBufferingSlotState.Rebuffering -> {
                     BiliTvBufferingIndicator(
@@ -4423,7 +4354,7 @@ internal fun BoxScope.PlaybackInsightOverlay(
     insightDetailsState: MutableState<Boolean>,
     topSecondaryOverlayPaddingTop: Dp,
     overlayVisualPolicy: VideoPlayerOverlayVisualPolicy,
-    diagnosticEvents: List<String>,
+    diagnosticEvents: kotlinx.coroutines.flow.StateFlow<List<String>>?,
     playerDiagnosticLoggingEnabled: Boolean,
     drawerHazeState: HazeState?,
     insightPanelLayoutPolicy: PlaybackInsightPanelLayoutPolicy,
@@ -4503,7 +4434,9 @@ internal fun BoxScope.PlaybackInsightOverlay(
         PlaybackInsightPanel(
             presentation = insightPresentation,
             presentationProvider = presentationProvider,
-            diagnosticEvents = diagnosticEvents,
+            diagnosticEvents = if (playerDiagnosticLoggingEnabled) {
+                diagnosticEvents?.collectAsStateWithLifecycle()?.value.orEmpty()
+            } else emptyList(),
             onCopyReport = if (playerDiagnosticLoggingEnabled) {
                 {
                     val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
@@ -4680,6 +4613,8 @@ internal fun PlayerCastPlaybackHost(
     val currentCastSignature = remember(currentAid, cid, currentQuality, currentVideoUrl, currentAudioUrl) {
         buildCastMediaSourceSignature(currentAid, cid, currentQuality, currentVideoUrl, currentAudioUrl)
     }
+    val latestSignature by rememberUpdatedState(currentCastSignature)
+    val latestPlayer by rememberUpdatedState(player)
     if (showCastDialog) {
         CastDevicePicker(nativePickerTheme) {
             DeviceListDialog(
@@ -4691,58 +4626,60 @@ internal fun PlayerCastPlaybackHost(
                         replaceKey = "cast_session",
                     )
                     scope.launch {
-                        val resolution = resolveCastPlayUrl(
-                            context = context,
-                            currentAid = currentAid,
-                            cid = cid,
-                            currentQuality = currentQuality,
-                            currentVideoUrl = currentVideoUrl,
-                            currentEpId = currentEpId,
-                            currentAudioUrl = currentAudioUrl,
-                        )
-                        if (resolution == null) {
-                            showCastDialog = false
+                        LocalProxyServer.preparingCast {
+                            val resolution = resolveCastPlayUrl(
+                                context = context,
+                                currentAid = currentAid,
+                                cid = cid,
+                                currentQuality = currentQuality,
+                                currentVideoUrl = currentVideoUrl,
+                                currentEpId = currentEpId,
+                                currentAudioUrl = currentAudioUrl,
+                            )
+                            if (resolution == null || currentCastSignature != latestSignature || player !== latestPlayer) {
+                                showCastDialog = false
+                                AppStatusPillBus.showOrToast(
+                                    context = context,
+                                    message = context.getString(R.string.vp_ov_cast_url_failed),
+                                    replaceKey = "cast_session",
+                                )
+                                return@preparingCast
+                            }
+                            val pluginCastUrl = resolution.url
+                            val mediaRequest = CastPluginMediaRequest(
+                                url = pluginCastUrl,
+                                title = videoTitle,
+                                creator = videoOwnerName,
+                                contentType = resolution.contentType,
+                                startPositionMs = player.currentPosition.coerceAtLeast(0L),
+                            )
+                            val result = plugin.cast(context, route, mediaRequest)
+                            if (result.isSuccess) {
+                                val state = plugin.playbackState.value
+                                if (shouldActivatePluginPlaybackAfterCast(state)) {
+                                    if (currentCastSignature == latestSignature && player === latestPlayer) player.pause()
+                                    activeCastPlugin = plugin
+                                    activeCastRoute = route
+                                    lastCastMediaSignature = currentCastSignature
+                                    lastCastMediaUrl = pluginCastUrl
+                                } else {
+                                    activeCastPlugin = null
+                                    activeCastRoute = null
+                                    lastCastMediaSignature = null
+                                    lastCastMediaUrl = null
+                                }
+                            }
+                            val message = if (result.isSuccess) {
+                                context.getString(R.string.vp_ov_cast_sent)
+                            } else {
+                                context.getString(R.string.vp_ov_cast_failed, result.exceptionOrNull()?.toUserFriendlyMessage() ?: context.getString(R.string.plug_unknown_error))
+                            }
                             AppStatusPillBus.showOrToast(
                                 context = context,
-                                message = context.getString(R.string.vp_ov_cast_url_failed),
+                                message = message,
                                 replaceKey = "cast_session",
                             )
-                            return@launch
                         }
-                        val pluginCastUrl = resolution.url
-                        val mediaRequest = CastPluginMediaRequest(
-                            url = pluginCastUrl,
-                            title = videoTitle,
-                            creator = videoOwnerName,
-                            contentType = resolution.contentType,
-                            startPositionMs = player.currentPosition.coerceAtLeast(0L),
-                        )
-                        val result = plugin.cast(context, route, mediaRequest)
-                        if (result.isSuccess) {
-                            val state = plugin.playbackState.value
-                            if (shouldActivatePluginPlaybackAfterCast(state)) {
-                                player.pause()
-                                activeCastPlugin = plugin
-                                activeCastRoute = route
-                                lastCastMediaSignature = currentCastSignature
-                                lastCastMediaUrl = pluginCastUrl
-                            } else {
-                                activeCastPlugin = null
-                                activeCastRoute = null
-                                lastCastMediaSignature = null
-                                lastCastMediaUrl = null
-                            }
-                        }
-                        val message = if (result.isSuccess) {
-                            context.getString(R.string.vp_ov_cast_sent)
-                        } else {
-                            context.getString(R.string.vp_ov_cast_failed, result.exceptionOrNull()?.message ?: context.getString(R.string.plug_unknown_error))
-                        }
-                        AppStatusPillBus.showOrToast(
-                            context = context,
-                            message = message,
-                            replaceKey = "cast_session",
-                        )
                     }
                 }
             )
@@ -4763,42 +4700,44 @@ internal fun PlayerCastPlaybackHost(
             return@LaunchedEffect
         }
 
-        val resolution = resolveCastPlayUrl(
-            context = context,
-            currentAid = currentAid,
-            cid = cid,
-            currentQuality = currentQuality,
-            currentVideoUrl = currentVideoUrl,
-            currentEpId = currentEpId,
-            currentAudioUrl = currentAudioUrl,
-        )
-        if (resolution == null) {
-            AppStatusPillBus.showOrToast(context, context.getString(R.string.vp_ov_cast_url_failed))
-            return@LaunchedEffect
-        }
+        LocalProxyServer.preparingCast {
+            val resolution = resolveCastPlayUrl(
+                context = context,
+                currentAid = currentAid,
+                cid = cid,
+                currentQuality = currentQuality,
+                currentVideoUrl = currentVideoUrl,
+                currentEpId = currentEpId,
+                currentAudioUrl = currentAudioUrl,
+            )
+            if (resolution == null) {
+                AppStatusPillBus.showOrToast(context, context.getString(R.string.vp_ov_cast_url_failed))
+                return@preparingCast
+            }
 
-        if (resolution.url == lastCastMediaUrl) {
-            lastCastMediaSignature = currentCastSignature
-            return@LaunchedEffect
-        }
+            if (resolution.url == lastCastMediaUrl) {
+                lastCastMediaSignature = currentCastSignature
+                return@preparingCast
+            }
 
-        val request = CastPluginMediaRequest(
-            url = resolution.url,
-            title = videoTitle,
-            creator = videoOwnerName,
-            contentType = resolution.contentType,
-            startPositionMs = pluginPlaybackState.value.currentPositionMs.coerceAtLeast(0L),
-            autoplay = pluginPlaybackState.value.isPlaying
-        )
+            val request = CastPluginMediaRequest(
+                url = resolution.url,
+                title = videoTitle,
+                creator = videoOwnerName,
+                contentType = resolution.contentType,
+                startPositionMs = pluginPlaybackState.value.currentPositionMs.coerceAtLeast(0L),
+                autoplay = pluginPlaybackState.value.isPlaying
+            )
 
-        val result = plugin.cast(context, route, request)
-        if (result.isSuccess) {
-            lastCastMediaSignature = currentCastSignature
-            lastCastMediaUrl = resolution.url
-        } else {
-            AppStatusPillBus.showOrToast(
-                context,
-                context.getString(R.string.vp_ov_cast_quality_failed, result.exceptionOrNull()?.message ?: context.getString(R.string.plug_unknown_error)))
+            val result = plugin.cast(context, route, request)
+            if (result.isSuccess) {
+                lastCastMediaSignature = currentCastSignature
+                lastCastMediaUrl = resolution.url
+            } else {
+                AppStatusPillBus.showOrToast(
+                    context,
+                    context.getString(R.string.vp_ov_cast_quality_failed, result.exceptionOrNull()?.toUserFriendlyMessage() ?: context.getString(R.string.plug_unknown_error)))
+            }
         }
     }
 }
@@ -4833,15 +4772,155 @@ private class VideoPlayerOverlayInsightAndDiagnosticState(
 )
 
 @Composable
+private fun BoxScope.OverlayDiagnosticsAndInsightHost(
+    context: android.content.Context,
+    configuration: android.content.res.Configuration,
+    state: VideoPlayerOverlayState,
+    actions: VideoPlayerOverlayActions,
+    softwareOverloadBannerVisibleState: MutableState<Boolean>,
+    bvid: String,
+    cid: Long,
+    currentQuality: Int,
+    qualityIds: List<Int>,
+    qualityLabels: List<String>,
+    switchableQualityIds: List<Int>,
+    isFullscreen: Boolean,
+    isVisible: Boolean,
+    isScreenLocked: Boolean,
+    suppressTransientOverlaysForTransition: Boolean,
+    onQualitySelected: (Int) -> Unit,
+    player: Player,
+    isSeekScrubbing: Boolean,
+    isQualitySwitching: Boolean,
+    insightMode: com.android.purebilibili.core.store.player.PlayerSettingsStore.PlayerInsightMode,
+    showInsightDetailsState: MutableState<Boolean>,
+    diagnosticEvents: kotlinx.coroutines.flow.StateFlow<List<String>>?,
+    playerDiagnosticLoggingEnabled: Boolean,
+    drawerHazeState: HazeState?,
+    progressState: State<PlayerProgress>,
+    visualWorkActive: Boolean,
+    topSecondaryOverlayPaddingTop: Dp,
+    overlayVisualPolicy: VideoPlayerOverlayVisualPolicy,
+) {
+    // Isolate high-frequency debugInfo and pendingUserAction subscriptions inside this
+    // restart scope so playback/seek/diagnostic ticks never recompose controls, subtitles,
+    // playlist drawers, or the danmaku composer in VideoPlayerOverlayContent.
+    val collectDebugFlow = state.debugInfoFlow != null &&
+        (insightMode != PlayerSettingsStore.PlayerInsightMode.OFF || showInsightDetailsState.value)
+    val debugInfo = if (collectDebugFlow) {
+        state.debugInfoFlow!!.collectAsStateWithLifecycle().value
+    } else {
+        state.debugInfo
+    }
+    val pendingUserAction = if (playerDiagnosticLoggingEnabled && state.pendingUserActionFlow != null) {
+        state.pendingUserActionFlow.collectAsStateWithLifecycle().value
+    } else {
+        state.pendingUserAction
+    }
+    val insightDiagnosticState = rememberVideoPlayerOverlayInsightAndDiagnosticState(
+        context = context,
+        state = state,
+        configuration = configuration,
+        showInsightDetailsState = showInsightDetailsState,
+        visualWorkActive = visualWorkActive,
+        debugInfo = debugInfo,
+        pendingUserAction = pendingUserAction,
+    )
+    var playbackIssueSignal by insightDiagnosticState.playbackIssueSignalState
+    var dismissedPlaybackIssueTypes by insightDiagnosticState.dismissedPlaybackIssueTypesState
+    var softwareOverloadBannerVisible by softwareOverloadBannerVisibleState
+    SoftwareDecodeOverloadOverlayHost(
+        bvid = bvid,
+        cid = cid,
+        debugInfo = debugInfo,
+        currentQuality = currentQuality,
+        qualityIds = qualityIds,
+        qualityLabels = qualityLabels,
+        switchableQualityIds = switchableQualityIds,
+        isScreenLocked = isScreenLocked,
+        suppressTransientOverlays = suppressTransientOverlaysForTransition,
+        onQualitySelected = onQualitySelected,
+        onReloadVideo = actions.onReloadVideo,
+        onVisibilityChanged = { softwareOverloadBannerVisible = it },
+        modifier = Modifier
+            .align(Alignment.TopStart)
+            .padding(
+                top = topSecondaryOverlayPaddingTop,
+                start = 12.dp,
+                end = 12.dp,
+            ),
+    )
+    WeakNetworkDegradeOverlayHost(
+        player = player,
+        mediaKey = "$bvid:$cid",
+        currentQuality = currentQuality,
+        qualityIds = qualityIds,
+        qualityLabels = qualityLabels,
+        switchableQualityIds = switchableQualityIds,
+        isScreenLocked = isScreenLocked,
+        suppressTransientOverlays = suppressTransientOverlaysForTransition,
+        suppressedByHigherPriorityBanner = softwareOverloadBannerVisible,
+        isBufferingSuppressed = isSeekScrubbing || isQualitySwitching,
+        onSelectLowerQuality = { target -> onQualitySelected(target.index) },
+        modifier = Modifier
+            .align(Alignment.TopStart)
+            .padding(
+                top = topSecondaryOverlayPaddingTop,
+                start = 12.dp,
+                end = 12.dp,
+            ),
+    )
+
+    PlaybackInsightOverlay(
+        insightMode = insightMode,
+        hasMeasuredData = insightDiagnosticState.debugRows.isNotEmpty(),
+        isVisible = isVisible,
+        isScreenLocked = isScreenLocked,
+        insightPresentation = insightDiagnosticState.insightPresentation,
+        isFullscreen = isFullscreen,
+        insightDetailsState = showInsightDetailsState,
+        topSecondaryOverlayPaddingTop = topSecondaryOverlayPaddingTop,
+        overlayVisualPolicy = overlayVisualPolicy,
+        diagnosticEvents = diagnosticEvents,
+        playerDiagnosticLoggingEnabled = playerDiagnosticLoggingEnabled,
+        drawerHazeState = drawerHazeState,
+        insightPanelLayoutPolicy = insightDiagnosticState.insightPanelLayoutPolicy,
+        presentationProvider = {
+            val localProgress = progressState.value
+            resolvePlaybackInsightPresentation(
+                insightDiagnosticState.effectiveDebugInfo.copy(
+                    forwardBuffer = "${(localProgress.buffered - localProgress.current).coerceAtLeast(0L)} ms",
+                ),
+                context,
+            )
+        },
+        exportDiagnosticReport = insightDiagnosticState.exportDiagnosticReport,
+    )
+
+    PlaybackIssueBanner(
+        playbackIssueSignal = if (playerDiagnosticLoggingEnabled) playbackIssueSignal else null,
+        exportDiagnosticReport = insightDiagnosticState.exportDiagnosticReport,
+        onOpenDetails = { showInsightDetailsState.value = true },
+        onDismissIssue = { signal ->
+            dismissedPlaybackIssueTypes = dismissedPlaybackIssueTypes + signal.type
+            playbackIssueSignal = null
+        },
+    )
+}
+
+@Composable
 private fun rememberVideoPlayerOverlayInsightAndDiagnosticState(
     context: android.content.Context,
     state: VideoPlayerOverlayState,
     configuration: android.content.res.Configuration,
+    showInsightDetailsState: MutableState<Boolean>,
+    visualWorkActive: Boolean,
+    debugInfo: PlaybackDebugInfo,
+    pendingUserAction: com.android.purebilibili.feature.video.playback.session.PendingPlaybackUserAction?,
 ): VideoPlayerOverlayInsightAndDiagnosticState {
     val player = state.player
     val bvid = state.bvid
     val cid = state.cid
-    val debugInfo = state.debugInfo
     val insightMode = state.insightMode
     val isVisible = state.isVisible
     val isScreenLocked = state.isScreenLocked
@@ -4854,11 +4933,8 @@ private fun rememberVideoPlayerOverlayInsightAndDiagnosticState(
     val title = state.title
     val videoTitle = state.videoTitle
     val diagnosticEvents = state.diagnosticEvents
-    val pendingUserAction = state.pendingUserAction
     val hasRenderedFirstFrame = state.hasRenderedFirstFrame
 
-    val showInsightDetailsState = remember(player, bvid, cid) { mutableStateOf(false) }
-    val visualWorkActive = com.android.purebilibili.core.ui.rememberVisualWorkActive()
     val progressInViewportState = remember { mutableStateOf(false) }
     val insightLevel = remember(debugInfo) {
         resolvePlaybackInsightLevel(debugInfo)
@@ -4967,7 +5043,7 @@ private fun rememberVideoPlayerOverlayInsightAndDiagnosticState(
                             "pendingUserAction=${action.type} ageMs=${System.currentTimeMillis() - action.requestedAtMs}"
                         )
                     }
-                    addAll(diagnosticEvents)
+                    addAll(diagnosticEvents?.value.orEmpty())
                 },
             )
         }

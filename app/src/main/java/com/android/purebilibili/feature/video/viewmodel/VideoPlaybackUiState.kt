@@ -14,6 +14,7 @@ import com.android.purebilibili.feature.video.subtitle.SubtitleTrackMeta
 import com.android.purebilibili.R
 
 // ========== UI State ==========
+@androidx.compose.runtime.Immutable
 sealed class VideoPlaybackUiState {
     enum class RelatedLoadState { LOADING, READY, FAILED }
     data class Loading(
@@ -59,7 +60,7 @@ sealed class VideoPlaybackUiState {
         val likeStatusKnown: Boolean = false,
         val followStatusKnown: Boolean = false,
         val relationshipStatusKnown: Boolean = false,
-        val interactionAccountSession: Any = videoEngagementAccountScope(),
+        val interactionAccountSession: VideoEngagementAccountScope = videoEngagementAccountScope(),
         val isDisliked: Boolean = false,
         val coinCount: Int = 0,
         val emoteMap: Map<String, String> = emptyMap(),

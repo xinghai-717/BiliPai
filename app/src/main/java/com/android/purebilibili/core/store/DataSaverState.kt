@@ -9,18 +9,19 @@ import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
+import com.android.purebilibili.core.coroutines.AppScope
+import kotlinx.coroutines.launch
 
 /** 进程级省流量与默认网络快照：系统查询只用于初始化，后续由设置与网络回调更新。 */
 internal class DataSaverState private constructor(context: Context) {
-    private val preferences = context.getSharedPreferences("data_saver", Context.MODE_PRIVATE)
-    private val connectivity = requireNotNull(context.getSystemService(ConnectivityManager::class.java))
+    private lateinit var preferences: SharedPreferences
     private val handler = Handler(Looper.getMainLooper())
-    private var mode = SettingsManager.getDataSaverModeSync(context)
+    @Volatile private var mode = SettingsManager.DataSaverMode.ALWAYS
     @Volatile
-    private var defaultNetwork = connectivity.activeNetwork
+    private var defaultNetwork: Network? = null
     val currentNetwork: Network?
         get() = defaultNetwork
-    @Volatile private var capabilities = connectivity.getNetworkCapabilities(defaultNetwork)
+    @Volatile private var capabilities: NetworkCapabilities? = null
     private val cellular: Boolean
         get() = capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
 
@@ -74,13 +75,22 @@ internal class DataSaverState private constructor(context: Context) {
         }
     }
 
-    init {
-        // 与应用同寿命；所有回调统一在主线程，不为每张图片注册监听器。
+    // Until the first snapshot is ready, avoid large cover requests and Wi-Fi prefetches.
+    // Constructing the singleton from an early UI consumer never waits for Binder or disk.
+    internal val initialization = AppScope.ioScope.launch {
+        val connectivity = requireNotNull(context.getSystemService(ConnectivityManager::class.java))
+        defaultNetwork = connectivity.activeNetwork
+        capabilities = connectivity.getNetworkCapabilities(defaultNetwork)
+        preferences = context.getSharedPreferences("data_saver", Context.MODE_PRIVATE)
+        // Finish disk loading on IO before registering the preference listener.
+        preferences.contains("mode")
+        preferences.registerOnSharedPreferenceChangeListener(preferenceListener)
+        // Close the gap between reading the preference and installing its listener.
+        refreshMode()
         com.android.purebilibili.core.util.NetworkQualityGuard.updateNetworkCapabilities(
             networkKey = defaultNetwork,
             linkDownstreamBandwidthKbps = capabilities?.linkDownstreamBandwidthKbps,
         )
-        preferences.registerOnSharedPreferenceChangeListener(preferenceListener)
         connectivity.registerDefaultNetworkCallback(networkCallback, handler)
     }
 
@@ -94,9 +104,10 @@ internal class DataSaverState private constructor(context: Context) {
         activeState.value = resolveActive()
     }
 
+    @Synchronized
     private fun refreshMode() {
         mode = SettingsManager.DataSaverMode.fromValue(
-            preferences.getInt("mode", SettingsManager.DataSaverMode.MOBILE_ONLY.value)
+            preferences.getInt("mode", SettingsManager.DataSaverMode.OFF.value)
         )
         publish()
     }

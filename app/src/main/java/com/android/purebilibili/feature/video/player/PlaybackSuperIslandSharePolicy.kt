@@ -208,6 +208,9 @@ internal class SuperIslandDecoratingMediaNotificationProvider(
         actionFactory: MediaNotification.ActionFactory,
         onNotificationChangedCallback: MediaNotification.Provider.Callback,
     ): MediaNotification {
+        smallIconResProvider?.invoke()?.let { iconRes ->
+            (delegate as? androidx.media3.session.DefaultMediaNotificationProvider)?.setSmallIcon(iconRes)
+        }
         val initial = delegate.createNotification(
             mediaSession,
             mediaButtonPreferences,

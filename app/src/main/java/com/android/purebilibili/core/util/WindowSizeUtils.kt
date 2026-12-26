@@ -470,8 +470,9 @@ fun calculateWindowSizeClass(
 ): WindowSizeClass {
     val configuration = LocalConfiguration.current
     val safeMultiplier = densityMultiplier.takeIf { it.isFinite() && it > 0f } ?: 1f
-    val widthDp = (configuration.screenWidthDp / safeMultiplier).dp
-    val heightDp = (configuration.screenHeightDp / safeMultiplier).dp
+    val (widthDp, heightDp) = resolveWindowDimensions(
+        metrics.widthDp, metrics.heightDp, configuration.screenWidthDp, configuration.screenHeightDp, safeMultiplier,
+    )
     val currentDisplayMaximumMetrics = maximumMetrics ?: metrics
     val deviceWidthSizeClass = resolveStableDeviceWidthSizeClass(
         min(currentDisplayMaximumMetrics.widthDp, currentDisplayMaximumMetrics.heightDp).toInt()
@@ -780,4 +781,18 @@ fun rememberImageGridColumns(imageCount: Int): Int {
             }
         }
     }
+}
+
+/** Numeric dimensions and breakpoint decisions must use the same window and display scale. */
+internal fun resolveWindowDimensions(
+    width: Float,
+    height: Float,
+    fallbackWidth: Int,
+    fallbackHeight: Int,
+    densityMultiplier: Float,
+): Pair<Dp, Dp> {
+    val valid = width.isFinite() && height.isFinite() && width > 0f && height > 0f
+    val w = if (valid) width else fallbackWidth.toFloat()
+    val h = if (valid) height else fallbackHeight.toFloat()
+    return (w / densityMultiplier).dp to (h / densityMultiplier).dp
 }

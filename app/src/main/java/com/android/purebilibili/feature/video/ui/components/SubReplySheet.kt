@@ -15,9 +15,10 @@ import androidx.compose.ui.geometry.Rect
 import com.android.purebilibili.core.theme.AppUiStyle
 import com.android.purebilibili.core.theme.LocalAppUiStyle
 import com.android.purebilibili.core.ui.CommentWindowNavigation
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.NavigationEventTransitionState
@@ -73,27 +74,40 @@ fun SubReplySheet(
     if (shouldShowSubReplySheetWindow(state.visible, navEntryContentVisible)) {
         val rootReply = state.rootReply
         val backState = rememberNavigationEventState(NavigationEventInfo.None)
-        val transition = (backState.transitionState as? NavigationEventTransitionState.InProgress)
-            .takeIf { com.android.purebilibili.core.ui.LocalPredictiveBackGestureEnabled.current }
-        val backProgress by animateFloatAsState(
-            targetValue = transition?.latestEvent?.progress ?: 0f,
-            animationSpec = if (transition != null) snap() else tween(180),
-            label = "standalone_comment_predictive_back",
+        val latestPredictiveBackEnabled = rememberUpdatedState(
+            com.android.purebilibili.core.ui.LocalPredictiveBackGestureEnabled.current
         )
+        val backProgress = remember(backState) { Animatable(0f) }
+        LaunchedEffect(backState) {
+            snapshotFlow { backState.transitionState }.collectLatest { state ->
+                val transition = (state as? NavigationEventTransitionState.InProgress)
+                    .takeIf { latestPredictiveBackEnabled.value }
+                val target = transition?.latestEvent?.progress ?: 0f
+                if (transition != null) {
+                    backProgress.snapTo(target)
+                } else if (backProgress.value != target) {
+                    backProgress.animateTo(target, tween(180))
+                }
+            }
+        }
         val threadDrag = rememberCommentThreadDrag(
             visible = state.visible,
             rootReplyId = state.threadRootId.takeIf { it > 0L },
             onDismiss = onDismiss,
         )
-        val coveredBlurProgress = resolveCommentThreadCoveredBlurProgress(
-            maxOf(backProgress, threadDrag.revealProgress)
-        )
-        SideEffect {
-            onCoveredBlurProgressChange?.invoke(coveredBlurProgress)
+        val latestOnCoveredBlurProgressChange = rememberUpdatedState(onCoveredBlurProgressChange)
+        LaunchedEffect(backProgress, threadDrag) {
+            snapshotFlow {
+                resolveCommentThreadCoveredBlurProgress(
+                    maxOf(backProgress.value, threadDrag.revealProgress)
+                )
+            }.distinctUntilChanged().collect { progress ->
+                latestOnCoveredBlurProgressChange.value?.invoke(progress)
+            }
         }
         DisposableEffect(Unit) {
             onDispose {
-                onCoveredBlurProgressChange?.invoke(0f)
+                latestOnCoveredBlurProgressChange.value?.invoke(0f)
             }
         }
         val panelColor = rememberVideoCommentAppearance().panelColor
@@ -101,6 +115,8 @@ fun SubReplySheet(
         com.android.purebilibili.core.ui.AppModalBottomSheet(
             onDismissRequest = onDismiss,
             dismissOnBackPress = false,
+            // 楼中楼看评论时保持背后视频画面清晰，不触发全窗背景模糊。
+            backdropPolicy = com.android.purebilibili.core.ui.AppSheetBackdropPolicy.FORCE_SHARP,
             // 外壳与内容安全区使用同一实色，避免底部露出下层页面材质。
             containerColor = panelColor,
             // 底部安全区由评论面板统一绘制，保留共享弹层与原生材质默认行为。
@@ -115,9 +131,9 @@ fun SubReplySheet(
                 .then(threadDrag.containerModifier)
                 .graphicsLayer {
                     translationY = threadDrag.offsetPx.value +
-                        resolveCommentThreadPredictiveBackOffsetY(backProgress, size.height)
+                        resolveCommentThreadPredictiveBackOffsetY(backProgress.value, size.height)
                 },
-            scrimColor = Color.Black.copy(alpha = scrimAlpha * (1f - maxOf(backProgress, threadDrag.revealProgress)))
+            scrimColor = Color.Black.copy(alpha = scrimAlpha * (1f - threadDrag.revealProgress))
         ) {
             CommentWindowNavigation {
                 NavigationBackHandler(

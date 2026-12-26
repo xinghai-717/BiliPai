@@ -967,13 +967,11 @@ internal fun ElegantVideoCard(
     val sourceInteraction = remember(video.bvid, video.cid, effectiveSharedElementSourceRoute) {
         VideoCardSourceInteraction()
     }
-    val sourceBaseAllowed by rememberUpdatedState(
-        sourceEnabled && com.android.purebilibili.core.ui.rememberVisualWorkActive()
-    )
+    val sourceBaseAllowed = com.android.purebilibili.core.ui.rememberVisualWorkActiveState()
     // Only read LocalHomeCardScrolling during active touch press or preparing state so scroll
     // start/stop does not recompose every idle card in the viewport.
-    val canPrepareSourceTransition = remember(homeCardScrolling, imageWorkAllowed) {
-        { sourceBaseAllowed && imageWorkAllowed.value && homeCardScrolling?.value != true }
+    val canPrepareSourceTransition = remember(homeCardScrolling, imageWorkAllowed, sourceBaseAllowed) {
+        { sourceBaseAllowed.value && imageWorkAllowed.value && homeCardScrolling?.value != true }
     }
     val matchesReturnSource = isVideoCardSharedReturnTarget(
         video.bvid, effectiveSharedElementSourceRoute, CardPositionManager.lastClickedVideoSourceKey,

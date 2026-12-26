@@ -1,5 +1,6 @@
 package com.android.purebilibili.feature.home
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
@@ -7,7 +8,6 @@ import android.net.NetworkCapabilities
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,7 +44,7 @@ internal fun rememberHomeCoverPreloadDeviceProfile(): HomeCoverPreloadDeviceProf
     val isLowRamDevice = remember(context) { resolveHomeCoverLowRamDevice(context) }
     // 兜底：取不到就当作不计费，远场预取最多浪费一点流量，而不是永远不铺。
     var isMeteredNetwork by remember(context) { mutableStateOf(resolveHomeCoverMeteredNetwork(context)) }
-    val isSlowNetwork by NetworkQualityGuard.slowNetworkFlow.collectAsState()
+    val isSlowNetwork by NetworkQualityGuard.slowNetworkFlow.collectAsStateWithLifecycle()
 
     DisposableEffect(context) {
         val manager = context.getSystemService(ConnectivityManager::class.java)

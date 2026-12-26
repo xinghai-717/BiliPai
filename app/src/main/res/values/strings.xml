@@ -1457,6 +1457,9 @@
     <string name="sub_reply_style_summary">树状按回复关系缩进并连线，可展开或收起分支</string>
     <string name="sub_reply_style_tree">YouTube 树状</string>
     <string name="sub_reply_style_classic">B 站经典</string>
+    <string name="sub_reply_style_short_tree">树状</string>
+    <string name="sub_reply_style_short_classic">经典</string>
+    <string name="sub_reply_style_toggle_desc">切换楼中楼评论样式</string>
     <string name="qs_tile_audio_label">听视频续播</string>
     <string name="qs_tile_audio_playing">正在播放</string>
     <string name="qs_tile_audio_empty">暂无续播队列</string>

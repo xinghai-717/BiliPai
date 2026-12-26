@@ -2,6 +2,7 @@
 
 package com.android.purebilibili.feature.search
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -16,7 +17,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -150,7 +150,7 @@ fun BottomBarSearchPanel(
     val suggestionConfig = LocalBottomBarSuggestionConfig.current
     // 面板正文由 AppModalBottomSheet 挂在独立 Dialog 窗口；用 lifecycle 版本收集会受该窗口
     // 生命周期状态影响（IME/焦点切换时可能停在 STARTED 以下而停止收集），这里直接收集。
-    val suggestions by viewModel.suggestions.collectAsState()
+    val suggestions by viewModel.suggestions.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf("") }
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current

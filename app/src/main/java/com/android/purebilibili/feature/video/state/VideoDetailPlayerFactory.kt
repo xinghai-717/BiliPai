@@ -79,17 +79,6 @@ private fun buildVideoDetailPlayerRaw(context: Context): BuiltVideoDetailPlayer 
     val dataSourceFactory: DataSource.Factory =
         PlaybackMediaCache.buildCachedDataSourceFactory(context, upstreamFactory)
 
-    val bufferPolicy = resolvePlayerBufferPolicy(
-        isOnWifi = DataSaverState.get(context).isOnWifi,
-        resilient = SettingsManager.getResilientVideoBufferSync(context),
-    )
-    Logger.d(
-        "VideoPlayerState",
-        "🎬 BufferPolicy: min=${bufferPolicy.minBufferMs}, max=${bufferPolicy.maxBufferMs}, " +
-            "start=${bufferPolicy.bufferForPlaybackMs}, rebuffer=${bufferPolicy.bufferForPlaybackAfterRebufferMs}, " +
-            "firstQuarterMax=${bufferPolicy.earlyPlaybackMaxBufferMs}"
-    )
-
     val renderersFactory = com.android.purebilibili.core.player.createAppAudioRenderersFactory(context)
         .setExtensionRendererMode(androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
         .withAppVideoDecoderPreference(context)
@@ -100,9 +89,9 @@ private fun buildVideoDetailPlayerRaw(context: Context): BuiltVideoDetailPlayer 
         .setRenderersFactory(renderersFactory)
         .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
         .withDynamicScheduling()
-        // 前 1/4 使用当前缓冲偏好，之后按常规阈值预缓冲。
+        // 统一复用 createVideoLoadControl(context)，确保低内存设备与弱网缓冲上限生效。
         .setLoadControl(
-            createVideoLoadControl(bufferPolicy)
+            createVideoLoadControl(context)
         )
         .applyAppPlaybackDefaults(context)
         .build()

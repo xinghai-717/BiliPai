@@ -453,8 +453,8 @@ internal fun VideoDetailPhoneSuccessContentLayer(
                                         replies = commentState.replies,
                                         replyCount = commentState.resolveReplyCount(
                                             subject = CommentSubjectKey(engagementSuccess.info.aid),
-                                            detailCount = engagementSuccess.info.stat.reply,
-                                        ) ?: engagementSuccess.info.stat.reply,
+                                            detailCount = engagementSuccess.info.stat.knownReplyCount,
+                                        ),
                                         emoteMap = success.emoteMap,
                                         followingMids = engagementPresentation.followingMids,
                                         videoTags = success.videoTags,

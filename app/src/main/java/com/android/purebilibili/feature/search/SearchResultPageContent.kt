@@ -463,15 +463,8 @@ internal fun SearchResultPageContent(
                 }
                 // UP 主关联视频横滑卡片固定使用完整封面显示（16:9 + Fit + 不裁切），不受首页比例设置影响。
                 val creatorRelatedCoverAspectRatio = com.android.purebilibili.feature.home.HOME_FEED_FULL_COVER_ASPECT_RATIO
-                val creatorRelatedCoverRequestSpec = remember(
-                    searchCardWidthDp, density.density,
-                ) {
-                    resolveHomeCoverRequestSpec(
-                        cardWidthDp = searchCardWidthDp,
-                        density = density.density,
-                        useLowQualityCover = false,
-                        coverAspectRatio = creatorRelatedCoverAspectRatio,
-                    )
+                val creatorRelatedCoverRequestSpec = remember(density.density) {
+                    resolveHomeCoverRequestSpec(160f, density.density, false, creatorRelatedCoverAspectRatio)
                 }
                 val creatorRelatedCardStyleConfig = remember(
                     nativeMiuixGrid,
@@ -535,9 +528,13 @@ internal fun SearchResultPageContent(
                         homeDurationStyle = homeDurationStyle,
                         coverAspectRatio = searchGridCardLayout.coverAspectRatio,
                         compactMetadata = searchGridCardLayout.compactMetadata,
-                        titleMinLines = 1,
+                        titleMinLines = if (!showFullCardContent && effectiveSearchGridColumns > 1) {
+                            searchGridCardLayout.titleMaxLines
+                        } else {
+                            1
+                        },
                         compactCornerFooter = true,
-                        bottomAlignedMetadata = !showFullCardContent && effectiveSearchGridColumns > 1,
+                        bottomAlignedMetadata = false,
                         showOnlineCount = showOnlineCount,
                         singleColumn = useHorizontalSingleColumnCard(
                             effectiveSearchGridColumns,
@@ -674,47 +671,11 @@ internal fun SearchResultPageContent(
                             val relatedVideos = remember(up.res) {
                                 up.res.orEmpty().take(6).map { it.toVideoItem() }
                             }
-                            if (relatedVideos.isNotEmpty()) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(
-                                        if (nativeMiuixGrid) searchGridCardLayout.itemSpacingDp.dp else 10.dp,
-                                    ),
-                                ) {
-                                    relatedVideos.forEachIndexed { relatedIndex, video ->
-                                        ElegantVideoCard(
-                                            video = video,
-                                            index = relatedIndex,
-                                            styleConfig = creatorRelatedCardStyleConfig,
-                                            highlightedTitle = rememberSearchHighlightedTitle(video),
-                                            modifier = Modifier.width(160.dp),
-                                        ) { _, _ ->
-                                            when (
-                                                val target = resolveVideoSearchNavigationTarget(
-                                                    bvid = video.bvid,
-                                                    contentType = video.contentType,
-                                                    navigationUrl = video.navigationUrl,
-                                                    title = video.title,
-                                                )
-                                            ) {
-                                                is SearchResultNavigationTarget.Video -> {
-                                                    com.android.purebilibili.core.util.AnalyticsHelper.logSearchResultClick(
-                                                        position = relatedIndex,
-                                                        resultSection = "creator_related"
-                                                    )
-                                                    onVideoClick(target.bvid, 0L, video.pic, video.resolveIsVerticalForNavigation())
-                                                }
-                                                is SearchResultNavigationTarget.Course -> onCheeseClick?.invoke(target.seasonId, target.epId)
-                                                    ?: onBangumiClick(target.seasonId)
-                                                is SearchResultNavigationTarget.Web -> onWebClick(target.url, target.title)
-                                                else -> Unit
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            CreatorVideoRail(
+                                up.mid, relatedVideos, creatorRelatedCardStyleConfig,
+                                if (nativeMiuixGrid) searchGridCardLayout.itemSpacingDp.dp else 10.dp,
+                                onVideoClick, onCheeseClick, onBangumiClick, onWebClick,
+                            )
                         }
                     }
                 }
@@ -849,21 +810,22 @@ internal fun SearchResultPageContent(
                     renderSearchVideo(index, videoListItemModifier(enabled = cardAnimationEnabled))
                 }
             } else {
-                alignedSearchRows.forEach { (rowKey, row) ->
-                    item(
-                        key = rowKey,
-                        contentType = "search_video_row",
-                        span = StaggeredGridItemSpan.FullLine,
-                    ) {
-                        com.android.purebilibili.feature.home.HomeAlignedVideoRow(
-                            indices = row,
-                            itemKeys = searchVideoKeys,
-                            columns = effectiveSearchGridColumns,
-                            horizontalArrangement = searchGridHorizontalArrangement,
-                            modifier = videoListItemModifier(enabled = cardAnimationEnabled).fillMaxWidth(),
-                            content = renderSearchVideo,
-                        )
-                    }
+                items(
+                    count = alignedSearchRows.size,
+                    key = { alignedSearchRows[it].first },
+                    contentType = { "search_video_row" },
+                    span = { StaggeredGridItemSpan.FullLine },
+                ) { rowIndex ->
+                    val (_, row) = alignedSearchRows[rowIndex]
+                    com.android.purebilibili.feature.home.HomeAlignedVideoRow(
+                        indices = row,
+                        itemKeys = searchVideoKeys,
+                        columns = effectiveSearchGridColumns,
+                        horizontalArrangement = searchGridHorizontalArrangement,
+                        equalizeHeights = false,
+                        modifier = videoListItemModifier(enabled = cardAnimationEnabled).fillMaxWidth(),
+                        content = renderSearchVideo,
+                    )
                 }
             }
 
@@ -1534,4 +1496,60 @@ private fun ExternalVideoSearch(reason: SearchEmptyStateReason, type: SearchType
             android.widget.Toast.makeText(context, "未找到可用浏览器", android.widget.Toast.LENGTH_SHORT).show()
         }
     }) { AppText("用必应搜索 B 站视频（将发送搜索词）") }
+}
+
+@Composable
+private fun CreatorVideoRail(
+    ownerMid: Long,
+    relatedVideos: List<com.android.purebilibili.data.model.response.VideoItem>,
+    creatorRelatedCardStyleConfig: com.android.purebilibili.feature.home.components.cards.VideoCardStyleConfig,
+    spacing: androidx.compose.ui.unit.Dp,
+    onVideoClick: (String, Long, String, Boolean) -> Unit,
+    onCheeseClick: ((Long, Long) -> Unit)?,
+    onBangumiClick: (Long) -> Unit,
+    onWebClick: (String, String) -> Unit,
+) {
+    if (relatedVideos.isNotEmpty()) {
+        com.android.purebilibili.core.ui.components.AppLazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(
+                spacing,
+            ),
+        ) {
+            itemsIndexed(
+                items = relatedVideos,
+                key = { index, video -> "${ownerMid}_${video.bvid}_$index" },
+                contentType = { _, _ -> "creator_related_video" },
+            ) { relatedIndex, video ->
+                ElegantVideoCard(
+                    video = video,
+                    index = relatedIndex,
+                    styleConfig = creatorRelatedCardStyleConfig,
+                    highlightedTitle = rememberSearchHighlightedTitle(video),
+                    modifier = Modifier.width(160.dp),
+                ) { _, _ ->
+                    when (
+                        val target = resolveVideoSearchNavigationTarget(
+                            bvid = video.bvid,
+                            contentType = video.contentType,
+                            navigationUrl = video.navigationUrl,
+                            title = video.title,
+                        )
+                    ) {
+                        is SearchResultNavigationTarget.Video -> {
+                            com.android.purebilibili.core.util.AnalyticsHelper.logSearchResultClick(
+                                position = relatedIndex,
+                                resultSection = "creator_related"
+                            )
+                            onVideoClick(target.bvid, 0L, video.pic, video.resolveIsVerticalForNavigation())
+                        }
+                        is SearchResultNavigationTarget.Course -> onCheeseClick?.invoke(target.seasonId, target.epId)
+                            ?: onBangumiClick(target.seasonId)
+                        is SearchResultNavigationTarget.Web -> onWebClick(target.url, target.title)
+                        else -> Unit
+                    }
+                }
+            }
+        }
+    }
 }

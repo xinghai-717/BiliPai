@@ -1455,6 +1455,9 @@
     <string name="sub_reply_style_summary">Tree view groups replies with indentation and connectors. Branches can be expanded or collapsed.</string>
     <string name="sub_reply_style_tree">YouTube tree</string>
     <string name="sub_reply_style_classic">Bilibili classic</string>
+    <string name="sub_reply_style_short_tree">Tree</string>
+    <string name="sub_reply_style_short_classic">Classic</string>
+    <string name="sub_reply_style_toggle_desc">Switch reply thread style</string>
     <string name="qs_tile_audio_label">Resume Audio</string>
     <string name="qs_tile_audio_playing">Playing</string>
     <string name="qs_tile_audio_empty">No recent queue</string>

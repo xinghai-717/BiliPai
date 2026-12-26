@@ -83,6 +83,7 @@ import androidx.navigationevent.NavigationEventTransitionState
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import com.android.purebilibili.core.ui.AdaptiveLoadingIndicator
@@ -397,24 +398,29 @@ fun DynamicCommentSheet(
             val commentBackState = rememberNavigationEventState(NavigationEventInfo.None)
             val threadSheetMotion = com.android.purebilibili.core.ui.rememberAppBottomSheetMotion()
             var threadBackCompleted by remember { mutableStateOf(false) }
-            val rawThreadBackProgress = resolveVideoCommentPredictiveBackProgress(
-                inProgress = com.android.purebilibili.core.ui.LocalPredictiveBackGestureEnabled.current &&
-                    commentBackState.transitionState is NavigationEventTransitionState.InProgress &&
-                    hostContent == DynamicCommentSheetHostContent.THREAD_DETAIL,
-                progress = (commentBackState.transitionState as? NavigationEventTransitionState.InProgress)
-                    ?.latestEvent
-                    ?.progress
-                    ?: 0f,
+            val latestPredictiveBackEnabled = rememberUpdatedState(
+                com.android.purebilibili.core.ui.LocalPredictiveBackGestureEnabled.current
             )
-            val threadBackProgress by androidx.compose.animation.core.animateFloatAsState(
-                targetValue = rawThreadBackProgress,
-                animationSpec = if (commentBackState.transitionState is NavigationEventTransitionState.InProgress) {
-                    androidx.compose.animation.core.snap()
-                } else {
-                    tween(180)
-                },
-                label = "comment_thread_predictive_back",
-            )
+            val latestHostContent = rememberUpdatedState(hostContent)
+            val threadBackProgress = remember(commentBackState) {
+                androidx.compose.animation.core.Animatable(0f)
+            }
+            LaunchedEffect(commentBackState) {
+                snapshotFlow { commentBackState.transitionState }.collectLatest { state ->
+                    val transition = state as? NavigationEventTransitionState.InProgress
+                    val target = resolveVideoCommentPredictiveBackProgress(
+                        inProgress = latestPredictiveBackEnabled.value &&
+                            transition != null &&
+                            latestHostContent.value == DynamicCommentSheetHostContent.THREAD_DETAIL,
+                        progress = transition?.latestEvent?.progress ?: 0f,
+                    )
+                    if (transition != null) {
+                        threadBackProgress.snapTo(target)
+                    } else if (threadBackProgress.value != target) {
+                        threadBackProgress.animateTo(target, tween(180))
+                    }
+                }
+            }
             LaunchedEffect(subReplyState.visible) {
                 if (subReplyState.visible) threadBackCompleted = false
             }
@@ -430,7 +436,7 @@ fun DynamicCommentSheet(
                     ) {
                         VideoCommentPredictiveBackTarget.CLOSE_CONVERSATION -> onCloseSubReply()
                         VideoCommentPredictiveBackTarget.CLOSE_THREAD -> {
-                            threadBackCompleted = rawThreadBackProgress > 0f
+                            threadBackCompleted = threadBackProgress.value > 0f
                             onCloseSubReply()
                         }
                         VideoCommentPredictiveBackTarget.DISMISS_SHEET -> onDismiss()
@@ -462,7 +468,7 @@ fun DynamicCommentSheet(
                         .fillMaxSize()
                         .commentThreadNavigationBlur {
                             if (hostContent == DynamicCommentSheetHostContent.THREAD_DETAIL) {
-                                resolveCommentThreadCoveredBlurProgress(maxOf(threadBackProgress, threadDrag.revealProgress))
+                                resolveCommentThreadCoveredBlurProgress(maxOf(threadBackProgress.value, threadDrag.revealProgress))
                             } else 0f
                         },
                 ) {
@@ -670,7 +676,7 @@ fun DynamicCommentSheet(
                                 .then(threadDrag.containerModifier)
                                 .graphicsLayer {
                                     translationY = threadDrag.offsetPx.value + resolveCommentThreadPredictiveBackOffsetY(
-                                        progress = threadBackProgress,
+                                        progress = threadBackProgress.value,
                                         heightPx = size.height,
                                     )
                                 }

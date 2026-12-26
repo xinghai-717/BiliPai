@@ -72,6 +72,7 @@ internal fun shouldStartSettingsDiagnostics(
     jobActive: Boolean,
 ): Boolean = loadState != SettingsDiagnosticsLoadState.LOADED && !jobActive
 
+@androidx.compose.runtime.Stable
 data class SettingsUiState(
     val themeSelection: AppUiStyle = AppUiStyle.MATERIAL3,
     val hwDecode: Boolean = true,

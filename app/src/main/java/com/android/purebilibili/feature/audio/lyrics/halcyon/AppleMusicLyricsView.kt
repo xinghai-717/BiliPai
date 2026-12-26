@@ -57,7 +57,7 @@ import kotlin.math.roundToLong
 internal fun AppleMusicLyricsView(
     lyrics: List<HalcyonLyricLine>,
     currentIndex: Int,
-    currentPositionMs: Long,
+    positionProvider: () -> Long,
     isPlaying: Boolean,
     playbackSpeed: Float = 1f,
     isPaused: Boolean = !isPlaying,
@@ -177,7 +177,10 @@ internal fun AppleMusicLyricsView(
 
     val interludes = remember(lyrics) { lyrics.interludes() }
     val initialActiveIndex = currentIndex.coerceIn(0, lyrics.lastIndex)
-    val initialActiveInterlude = interludes.firstOrNull { it.isActiveAt(currentPositionMs) }
+    val initialPosition = remember(lyrics) { positionProvider() }
+    val initialActiveInterlude = remember(interludes, initialPosition) {
+        interludes.firstOrNull { it.isActiveAt(initialPosition) }
+    }
     fun hasVisibleBackground(index: Int): Boolean {
         val line = lyrics.getOrNull(index) ?: return false
         val presentation = linePresentation?.invoke(index, line)
@@ -217,7 +220,8 @@ internal fun AppleMusicLyricsView(
             deferAutoScroll = false
         }
     }
-    val renderIsPlaying = isPlaying && pageVisible
+    val visualWorkActive = pageVisible && com.android.purebilibili.core.ui.rememberVisualWorkActive()
+    val renderIsPlaying = isPlaying && visualWorkActive
     var keepLinesSharp by remember { mutableStateOf(!isPlaying) }
     LaunchedEffect(userDragging, isPlaying) {
         when {
@@ -229,25 +233,25 @@ internal fun AppleMusicLyricsView(
             }
         }
     }
-    var smoothPositionMs by remember { mutableLongStateOf(currentPositionMs) }
-    val latestCurrentPositionMs by rememberUpdatedState(currentPositionMs)
+    var smoothPositionMs by remember(lyrics) { mutableLongStateOf(initialPosition) }
+    val latestPosition by rememberUpdatedState(positionProvider)
     val latestPlaying by rememberUpdatedState(renderIsPlaying)
     val latestPlaybackSpeed by rememberUpdatedState(playbackSpeed)
 
-    LaunchedEffect(currentPositionMs, pageVisible, renderIsPlaying) {
-        if (!pageVisible || !renderIsPlaying) {
-            smoothPositionMs = currentPositionMs
+    LaunchedEffect(lyrics, visualWorkActive, renderIsPlaying, reduceMotion) {
+        if (visualWorkActive && (!renderIsPlaying || reduceMotion)) {
+            snapshotFlow { latestPosition() }.collect { smoothPositionMs = it }
         }
     }
 
-    LaunchedEffect(currentIndex) {
+    LaunchedEffect(lyrics, currentIndex) {
         val line = lyrics.getOrNull(currentIndex) ?: return@LaunchedEffect
         val startMs = line.timeMs
         val endMs = line.endMs
             ?: line.words.maxOfOrNull { it.endMs }
             ?: line.backgroundEndMs
             ?: (startMs + 4_000L)
-        val sampled = latestCurrentPositionMs
+        val sampled = latestPosition()
         smoothPositionMs = when {
             sampled in startMs until endMs.coerceAtLeast(startMs + 1L) -> sampled
             smoothPositionMs < startMs -> startMs
@@ -257,18 +261,18 @@ internal fun AppleMusicLyricsView(
     // Keep one frame-clock loop for the lifetime of this lyric list. Keying it on the 10 Hz
     // player sample (or word-lift) cancelled interpolation every tick and made the karaoke
     // fill jump like a slideshow.
-    LaunchedEffect(lyrics, pageVisible, renderIsPlaying) {
+    LaunchedEffect(lyrics, pageVisible, renderIsPlaying, reduceMotion) {
         // A retained/paused lyrics page must not keep a frame-clock coroutine alive. Snap to the
         // latest sample so reopening starts from the correct line, then let the active playing
         // page resume the smooth karaoke clock below.
-        if (!pageVisible || !renderIsPlaying) {
-            smoothPositionMs = latestCurrentPositionMs
+        if (!pageVisible || !renderIsPlaying || reduceMotion) {
+            smoothPositionMs = latestPosition()
             return@LaunchedEffect
         }
         var lastFrameNs = 0L
         while (true) {
             val frameNs = withFrameNanos { it }
-            val sampled = latestCurrentPositionMs
+            val sampled = latestPosition()
             val playing = latestPlaying
             if (lastFrameNs == 0L) {
                 lastFrameNs = frameNs

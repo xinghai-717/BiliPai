@@ -14,7 +14,9 @@ import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
@@ -101,15 +103,15 @@ internal class AmbientPresentation {
     val previous: AmbientRenderFrame? get() = frames.previous
     val current: AmbientRenderFrame? get() = frames.current
     var visible by mutableStateOf(false)
-    var requiredRefresh by mutableStateOf(0)
-    var epoch by mutableStateOf(0L)
+    var requiredRefresh by mutableIntStateOf(0)
+    var epoch by mutableLongStateOf(0L)
     var layoutEnabled by mutableStateOf(false)
     var inlineBoundsInWindow by mutableStateOf<androidx.compose.ui.geometry.Rect?>(null)
     var visibilityGate: () -> Boolean by mutableStateOf({ true })
     var videoBoundsInWindow: () -> androidx.compose.ui.geometry.Rect? by mutableStateOf({ null })
     var videoBoundsRevision by mutableIntStateOf(0)
-    var opacity by mutableStateOf(0.30f)
-    var aspectRatio by mutableStateOf(16f / 9f)
+    var opacity by mutableFloatStateOf(0.30f)
+    var aspectRatio by mutableFloatStateOf(16f / 9f)
     var failureFadeAt by mutableStateOf<Long?>(null)
     fun clear() { epoch++; frames = AmbientFramePair(); failureFadeAt = null }
 

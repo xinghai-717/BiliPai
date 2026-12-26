@@ -1,6 +1,7 @@
 // 文件路径: feature/dynamic/DynamicViewModel.kt
 package com.android.purebilibili.feature.dynamic
 
+import com.android.purebilibili.core.util.toUserFriendlyMessage
 import com.android.purebilibili.feature.comment.CommentPagingSession
 import com.android.purebilibili.feature.comment.CommentPageRequest
 import com.android.purebilibili.feature.dynamic.components.DynamicDisplayMode
@@ -208,6 +209,10 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
     private var isFollowingsLoading: Boolean = false
     private val _authorSearchLoading = MutableStateFlow(false)
     val authorSearchLoading: StateFlow<Boolean> = _authorSearchLoading.asStateFlow()
+    private val _timelineWindowScanState = MutableStateFlow(DynamicTimelineWindowScanState())
+    internal val timelineWindowScanState: StateFlow<DynamicTimelineWindowScanState> =
+        _timelineWindowScanState.asStateFlow()
+    private var timelineWindowScanJob: Job? = null
     private var followingsFullyLoaded: Boolean = false
     private var completeFollowingsLoadRequested: Boolean = false
     private var cacheSaveJob: Job? = null
@@ -409,6 +414,9 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
                 lastFollowingsLoadMs = 0L
                 isFollowingsLoading = false
                 _authorSearchLoading.value = false
+                timelineWindowScanJob?.cancel()
+                timelineWindowScanJob = null
+                _timelineWindowScanState.value = DynamicTimelineWindowScanState()
                 selfProfileRefreshJob = null
                 followedUsersRebuildJob = null
                 followedUsersRebuildVersion++
@@ -1374,7 +1382,7 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
                             val failure = refreshError ?: appendError
                             if (failure != null) {
                                 resolveDynamicTimelinePageAfterFailure(
-                                    next, failure.message ?: w11DynStr(R.string.w11_load_failed, "加载失败"), refresh = refreshError != null
+                                    next, failure.toUserFriendlyMessage(w11DynStr(R.string.w11_load_failed, "加载失败")), refresh = refreshError != null
                                 )
                             } else next.copy(
                                 isLoading = (states?.refresh is LoadState.Loading && showLoading) ||
@@ -1559,6 +1567,123 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
         loadDynamicFeed(refresh = false, requestType = requestType)
     }
 
+    /**
+     * 为「UP 主更新段」按需补齐时间线至目标起始时间 [targetStartSec]（Unix 秒）。
+     * 每次最多自动拉取 [maxPagesPerBatch] 页，避免关注量很大时触发无上限分页请求；
+     * 切号、关闭面板或切换范围时会立刻取消在途任务。
+     */
+    internal fun scanTimelineForUpdateWindow(
+        requestType: String,
+        targetStartSec: Long,
+        maxPagesPerBatch: Int = DYNAMIC_UPDATE_WINDOW_DEFAULT_BATCH_PAGES,
+    ) {
+        timelineWindowScanJob?.cancel()
+        requestCompleteFollowingsLoad()
+        val safeMaxPages = maxPagesPerBatch.coerceIn(1, 20)
+        val requestedAccount = activeAccountIdentity
+        val job = launchAccount {
+            var pagesScanned = 0
+            try {
+                if (timelinePagingSessions[requestType] == null) {
+                    _timelineWindowScanState.value = DynamicTimelineWindowScanState(
+                        isScanning = true,
+                        requestType = requestType,
+                        pagesScanned = 0,
+                        maxPages = safeMaxPages,
+                        error = null,
+                    )
+                    loadDynamicFeedInternal(
+                        refresh = true,
+                        showLoading = false,
+                        requestType = requestType,
+                    )
+                }
+                for (step in 0 until safeMaxPages) {
+                    currentCoroutineContext().ensureActive()
+                    if (requestedAccount != activeAccountIdentity) return@launchAccount
+                    val currentPage = _uiState.value.timelinePage(requestType)
+                    val oldestTs = resolveOldestTimelineTimestampSec(currentPage.items)
+                    if (oldestTs in 1L..targetStartSec) break
+                    if (!currentPage.hasMore) break
+                    if (currentPage.error != null) {
+                        _timelineWindowScanState.value = DynamicTimelineWindowScanState(
+                            isScanning = false,
+                            requestType = requestType,
+                            pagesScanned = pagesScanned,
+                            maxPages = safeMaxPages,
+                            error = currentPage.error,
+                        )
+                        return@launchAccount
+                    }
+
+                    pagesScanned = step + 1
+                    _timelineWindowScanState.value = DynamicTimelineWindowScanState(
+                        isScanning = true,
+                        requestType = requestType,
+                        pagesScanned = pagesScanned,
+                        maxPages = safeMaxPages,
+                        error = null,
+                    )
+                    val previousCount = currentPage.items.size
+                    timelinePagingSessions[requestType]?.appendOrRetry()
+                    kotlinx.coroutines.withTimeoutOrNull(12_000L) {
+                        _uiState.first { state ->
+                            val page = state.timelinePage(requestType)
+                            !page.isLoading && (
+                                page.items.size > previousCount ||
+                                    !page.hasMore ||
+                                    page.error != null
+                                )
+                        }
+                    }
+                    val updatedPage = _uiState.value.timelinePage(requestType)
+                    if (updatedPage.error != null) {
+                        _timelineWindowScanState.value = DynamicTimelineWindowScanState(
+                            isScanning = false,
+                            requestType = requestType,
+                            pagesScanned = pagesScanned,
+                            maxPages = safeMaxPages,
+                            error = updatedPage.error,
+                        )
+                        return@launchAccount
+                    }
+                    if (updatedPage.items.size <= previousCount && updatedPage.hasMore) {
+                        break
+                    }
+                    delay(120L)
+                }
+                _timelineWindowScanState.value = DynamicTimelineWindowScanState(
+                    isScanning = false,
+                    requestType = requestType,
+                    pagesScanned = pagesScanned,
+                    maxPages = safeMaxPages,
+                    error = null,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                _timelineWindowScanState.value = DynamicTimelineWindowScanState(
+                    isScanning = false,
+                    requestType = requestType,
+                    pagesScanned = pagesScanned,
+                    maxPages = safeMaxPages,
+                    error = e.toUserFriendlyMessage(w11DynStr(R.string.w11_load_failed, "加载失败")),
+                )
+            } finally {
+                if (timelineWindowScanJob === coroutineContext[Job]) {
+                    _timelineWindowScanState.update { it.copy(isScanning = false) }
+                }
+            }
+        }
+        timelineWindowScanJob = job
+    }
+
+    internal fun cancelTimelineWindowScan() {
+        timelineWindowScanJob?.cancel()
+        timelineWindowScanJob = null
+        _timelineWindowScanState.update { it.copy(isScanning = false) }
+    }
+
     fun retryDynamicFeed(selectedTab: Int = _selectedTab.value) {
         val uid = resolveDynamicRefreshUserId(selectedTab, _selectedUserId.value)
         if (uid != null) {
@@ -1599,6 +1724,7 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
         userDynamicsJob?.cancel()
         userSelectionJob?.cancel()
         commentFraudCheckJob?.cancel()
+        timelineWindowScanJob?.cancel()
         super.onCleared()
     }
     
@@ -2132,7 +2258,7 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
                 if (isRefresh && requestId == commentLoadRequestId &&
                     _selectedDynamic.value?.id_str == item.id_str
                 ) {
-                    updateCommentUiState { it.copy(refreshError = e.message ?: w11DynStr(R.string.w11_comment_refresh_failed, "评论刷新失败")) }
+                    updateCommentUiState { it.copy(refreshError = e.toUserFriendlyMessage(w11DynStr(R.string.w11_comment_refresh_failed, "评论刷新失败"))) }
                 }
             } finally {
                 if (requestId == commentLoadRequestId) {
@@ -2217,7 +2343,8 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
             } catch (error: Exception) {
                 if (isCurrent() && _commentUiState.value.comments.none { it.rpid == rootId }) {
                     updateCommentUiState {
-                        it.copy(pinnedReplyError = w11DynStr(R.string.w11_locate_comment_failed_fmt, "定位评论加载失败：${error.message ?: "请稍后重试"}", error.message ?: w11DynStr(R.string.w11_please_retry_later, "请稍后重试")))
+                        val reason = error.toUserFriendlyMessage(w11DynStr(R.string.w11_please_retry_later, "请稍后重试"))
+                        it.copy(pinnedReplyError = w11DynStr(R.string.w11_locate_comment_failed_fmt, "定位评论加载失败：$reason", reason))
                     }
                 }
             }
@@ -2314,7 +2441,7 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
                 )
                 DynamicCommentCandidateResult(
                     attempt = null,
-                    failureMessage = error.message
+                    failureMessage = error.toUserFriendlyMessage(w11DynStr(R.string.w11_comment_load_failed_retry, "评论加载失败，请重试"))
                 )
             }
         )
@@ -2442,7 +2569,7 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
             onState = { loading, end, failure ->
                 if (currentRequest()) updateCommentUiState { it.copy(
                     isLoadingMore = loading, hasMore = !end,
-                    refreshError = failure?.let { error -> error.message ?: w11DynStr(R.string.w11_comment_load_failed_retry, "评论加载失败，请重试") }
+                    refreshError = failure?.let { error -> error.toUserFriendlyMessage(w11DynStr(R.string.w11_comment_load_failed_retry, "评论加载失败，请重试")) }
                 ) }
             }
         )
@@ -2714,7 +2841,7 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
                     TokenManager.accountIdentity.value == account) {
                     _subReplyState.update { it.copy(
                         isLoading = loading, isRefreshing = isRefresh && !firstPageApplied && loading, isEnd = end, baseIsEnd = end,
-                        error = failure?.let { error -> error.message ?: w11DynStr(R.string.w11_subreply_load_failed, "回复加载失败") }
+                        error = failure?.let { error -> error.toUserFriendlyMessage(w11DynStr(R.string.w11_subreply_load_failed, "回复加载失败")) }
                     ) }
                 }
             }
@@ -2797,7 +2924,7 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
                             it.copy(
                                 users = emptyList(),
                                 isLoading = false,
-                                errorMessage = error.message ?: w11DynStr(R.string.w11_search_friends_failed, "搜索@好友失败")
+                                errorMessage = error.toUserFriendlyMessage(w11DynStr(R.string.w11_search_friends_failed, "搜索@好友失败"))
                             )
                         } else {
                             it
@@ -2913,7 +3040,7 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
             } catch (e: Exception) {
                 if (accountIdentity == activeAccountIdentity && accountIdentity == TokenManager.accountIdentity.value &&
                     subjectSession == commentSubjectSession && _selectedDynamic.value?.id_str == dynamicId
-                ) onResult(false, e.message ?: w11DynStr(R.string.w11_network_error, "网络错误"))
+                ) onResult(false, e.toUserFriendlyMessage(w11DynStr(R.string.w11_network_error, "网络错误")))
             }
         }
         job.invokeOnCompletion { _isSendingComment.value = false }
@@ -3003,7 +3130,7 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
                         if (error is kotlinx.coroutines.CancellationException) throw error
                         // Restore the exact reaction, including a previous dislike or a clamped zero count.
                         updateCurrentCommentReaction(rpid, current.action, current.like)
-                        onResult(false, error.message ?: w11DynStr(R.string.w11_op_failed, "操作失败"))
+                        onResult(false, error.toUserFriendlyMessage(w11DynStr(R.string.w11_op_failed, "操作失败")))
                     },
                 )
             } finally {
@@ -3054,7 +3181,7 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
                             items = replaceDynamicCommentInList(rollback.items, current).toImmutableList(),
                         )
                     }
-                    onResult(false, error.message ?: w11DynStr(R.string.w11_dislike_failed, "点踩失败"))
+                    onResult(false, error.toUserFriendlyMessage(w11DynStr(R.string.w11_dislike_failed, "点踩失败")))
                 },
             )
         }
@@ -3132,7 +3259,7 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
                     cacheCurrentComments(_commentUiState.value.comments)
                     onResult(true, w11DynStr(R.string.w11_comment_deleted, "评论已删除"))
                 },
-                onFailure = { onResult(false, it.message ?: w11DynStr(R.string.w11_delete_failed, "删除失败")) },
+                onFailure = { onResult(false, it.toUserFriendlyMessage(w11DynStr(R.string.w11_delete_failed, "删除失败"))) },
             )
         }
     }
@@ -3181,7 +3308,7 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
                     loadComments(dynamicId)
                     onResult(true, if (isCurrentlyTop) w11DynStr(R.string.w11_unpinned, "已取消置顶") else w11DynStr(R.string.w11_pinned, "已置顶"))
                 },
-                onFailure = { onResult(false, it.message ?: w11DynStr(R.string.w11_pin_failed, "置顶操作失败")) },
+                onFailure = { onResult(false, it.toUserFriendlyMessage(w11DynStr(R.string.w11_pin_failed, "置顶操作失败"))) },
             )
         }
     }
@@ -3252,7 +3379,7 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
                 reason = reason,
             ).fold(
                 onSuccess = { onResult(true, w11DynStr(R.string.w11_report_success, "举报成功")) },
-                onFailure = { onResult(false, it.message ?: w11DynStr(R.string.w11_report_failed, "举报失败")) },
+                onFailure = { onResult(false, it.toUserFriendlyMessage(w11DynStr(R.string.w11_report_failed, "举报失败"))) },
             )
         }
     }
@@ -3332,7 +3459,7 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                onResult(false, e.message ?: w11DynStr(R.string.w11_network_error, "网络错误"))
+                onResult(false, e.toUserFriendlyMessage(w11DynStr(R.string.w11_network_error, "网络错误")))
             } finally {
                 likeRequestGate.release(dynamicId)
             }
@@ -3349,7 +3476,7 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
             val result = ActionRepository.toggleWatchLater(aid = aid, add = true)
             result
                 .onSuccess { onResult(true, w11DynStr(R.string.w11_added_watch_later, "已添加到稍后再看")) }
-                .onFailure { onResult(false, it.message ?: w11DynStr(R.string.w11_add_failed, "添加失败")) }
+                .onFailure { onResult(false, it.toUserFriendlyMessage(w11DynStr(R.string.w11_add_failed, "添加失败"))) }
         }
     }
 
@@ -3488,7 +3615,7 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
-                onResult(false, e.message ?: w11DynStr(R.string.w11_network_error, "网络错误"))
+                onResult(false, e.toUserFriendlyMessage(w11DynStr(R.string.w11_network_error, "网络错误")))
             }
         }
     }
@@ -3557,7 +3684,7 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
                     DynamicCreateRepository.publish(context, draft).getOrElse {
                         if (it is CancellationException) throw it
                         if (identity != TokenManager.accountIdentity.value) return@launchAccount
-                        onResult(false, it.message ?: w11DynStr(R.string.w11_publish_failed, "发布失败"))
+                        onResult(false, it.toUserFriendlyMessage(w11DynStr(R.string.w11_publish_failed, "发布失败")))
                         return@launchAccount
                     }
                 } else {
@@ -3584,7 +3711,7 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                onResult(false, e.message ?: w11DynStr(R.string.w11_network_error, "网络错误"))
+                onResult(false, e.toUserFriendlyMessage(w11DynStr(R.string.w11_network_error, "网络错误")))
             }
         }
     }
@@ -3619,7 +3746,7 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                onResult(false, e.message ?: w11DynStr(R.string.w11_network_error, "网络错误"))
+                onResult(false, e.toUserFriendlyMessage(w11DynStr(R.string.w11_network_error, "网络错误")))
             }
         }
     }
@@ -3772,7 +3899,7 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                onResult(false, e.message ?: w11DynStr(R.string.w11_network_error, "网络错误"))
+                onResult(false, e.toUserFriendlyMessage(w11DynStr(R.string.w11_network_error, "网络错误")))
             }
         }
     }
@@ -3793,7 +3920,7 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
                     },
                     onFailure = {
                         if (it is CancellationException) throw it
-                        onResult(false, it.message ?: w11DynStr(R.string.w11_edit_failed, "编辑失败"))
+                        onResult(false, it.toUserFriendlyMessage(w11DynStr(R.string.w11_edit_failed, "编辑失败")))
                     },
                 )
         }
@@ -3830,7 +3957,7 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                onResult(false, e.message ?: w11DynStr(R.string.w11_network_error, "网络错误"))
+                onResult(false, e.toUserFriendlyMessage(w11DynStr(R.string.w11_network_error, "网络错误")))
             }
         }
     }
@@ -3858,7 +3985,7 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                onResult(false, e.message ?: w11DynStr(R.string.w11_network_error, "网络错误"))
+                onResult(false, e.toUserFriendlyMessage(w11DynStr(R.string.w11_network_error, "网络错误")))
             }
         }
     }
@@ -3898,7 +4025,7 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                onResult(false, e.message ?: w11DynStr(R.string.w11_network_error, "网络错误"))
+                onResult(false, e.toUserFriendlyMessage(w11DynStr(R.string.w11_network_error, "网络错误")))
             }
         }
     }
@@ -3920,7 +4047,7 @@ class DynamicViewModel(application: Application) : AndroidViewModel(application)
                 )
             }.getOrElse { error ->
                 if (error is CancellationException) throw error
-                onResult(false, error.message ?: w11DynStr(R.string.w11_block_failed, "屏蔽失败"))
+                onResult(false, error.toUserFriendlyMessage(w11DynStr(R.string.w11_block_failed, "屏蔽失败")))
                 return@launchAccount
             }
             onResult(result.localChanged, result.message)

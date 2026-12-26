@@ -100,6 +100,10 @@ class PlayerPageBackdropPolicyTest {
         assertFalse(supported(anime4k = true))
         assertFalse(supported(audio = true))
         assertFalse(supported(pip = true))
+
+        assertTrue(resolvePlayerGestureLevelGlassEnabled(playerGlassEnabled = true, isInPipMode = false))
+        assertFalse(resolvePlayerGestureLevelGlassEnabled(playerGlassEnabled = false, isInPipMode = false))
+        assertFalse(resolvePlayerGestureLevelGlassEnabled(playerGlassEnabled = true, isInPipMode = true))
     }
 
     @Test

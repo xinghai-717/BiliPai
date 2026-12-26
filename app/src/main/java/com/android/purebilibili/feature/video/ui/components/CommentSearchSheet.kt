@@ -749,7 +749,7 @@ private fun CommentSearchAvatar(item: ReplyItem, modifier: Modifier = Modifier) 
         ImageRequest.Builder(context)
             .data(FormatUtils.fixImageUrl(face))
             .size(144, 144)
-            .crossfade(true)
+            .crossfade(false)
             .build()
     }
     Box(modifier = modifier) {

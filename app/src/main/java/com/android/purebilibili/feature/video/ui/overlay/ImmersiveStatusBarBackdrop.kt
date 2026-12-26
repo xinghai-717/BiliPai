@@ -36,8 +36,10 @@ import kotlin.math.roundToInt
 
 internal val VideoStatusBarAmbientBlurRadius: Dp = 24.dp
 
-internal fun shouldRenderInlineStatusBarBlur(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
-    sdkInt >= Build.VERSION_CODES.S
+internal fun shouldRenderInlineStatusBarBlur(
+    sdkInt: Int = Build.VERSION.SDK_INT,
+    lowBlurBudgetForced: Boolean = false,
+): Boolean = sdkInt >= Build.VERSION_CODES.S && !lowBlurBudgetForced
 
 internal fun resolveVideoStatusBarAmbientHazeStyle(): HazeBlurStyle = HazeBlurStyle {
     backgroundColor(Color.Black)
@@ -91,14 +93,32 @@ internal fun ImmersiveAmbientLetterboxBackdrop(
     videoBoundsInWindow: (() -> Rect?)? = null,
 ) {
     if (height.value <= 0f) return
-    val currentAmbientFrame = if (useAmbientHaze && shouldRenderInlineStatusBarBlur()) ambientFrame?.value else null
+    val lowBlurBudgetForced = com.android.purebilibili.core.ui.performance.isLowBlurBudgetForced()
+    val currentAmbientFrame = if (
+        useAmbientHaze && shouldRenderInlineStatusBarBlur(lowBlurBudgetForced = lowBlurBudgetForced)
+    ) {
+        ambientFrame?.value
+    } else {
+        null
+    }
     var stripBoundsInWindow by remember { mutableStateOf<Rect?>(null) }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
-            .onGloballyPositioned { stripBoundsInWindow = it.boundsInWindow() }
+            .then(
+                if (currentAmbientFrame != null && videoBoundsInWindow != null) {
+                    Modifier.onGloballyPositioned { coords ->
+                        val nextBounds = coords.boundsInWindow()
+                        if (stripBoundsInWindow != nextBounds) {
+                            stripBoundsInWindow = nextBounds
+                        }
+                    }
+                } else {
+                    Modifier
+                }
+            )
             // Keep the blurred render target inside the letterbox rectangle so GPU edges
             // cannot bleed onto the adjacent SurfaceView video.
             .clipToBounds()

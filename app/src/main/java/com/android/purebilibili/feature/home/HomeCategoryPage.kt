@@ -317,10 +317,7 @@ internal fun HomeCategoryPageContent(
     onGetPreviewUrl: suspend (String, Long) -> String? = { _, _ -> null },
     oldContentAnchorBvid: String? = null,
     oldContentStartIndex: Int? = null,
-    oldContentLocatorRefreshKey: Long = 0L,
-    oldContentLocatorVisible: Boolean = true,
-    onOldContentLocatorDismiss: () -> Unit = {},
-    refreshPillBackdropSource: ChromeBackdropSource? = null,
+    refreshLocator: HomeRefreshLocator? = null,
     onOldContentDividerClick: () -> Unit = {},
     todayWatchEnabled: Boolean = false,
     todayWatchMode: TodayWatchMode = TodayWatchMode.RELAX,
@@ -485,7 +482,15 @@ internal fun HomeCategoryPageContent(
             }
         }
     }
-    val oldContentLocatorScope = rememberCoroutineScope()
+    if (refreshLocator != null && oldContentGridItemIndex != null) {
+        DisposableEffect(refreshLocator, gridState, oldContentGridItemIndex, contentPadding) {
+            val target = HomeLocatorTarget(gridState, oldContentGridItemIndex, contentPadding)
+            refreshLocator.target = target
+            onDispose {
+                if (refreshLocator.target === target) refreshLocator.target = null
+            }
+        }
+    }
 
     // Share key extraction for cover load ranges and full-width header visibility.
     val visibleLazyItemKeys = remember(gridState) {
@@ -789,9 +794,7 @@ internal fun HomeCategoryPageContent(
                 contentPadding = contentPadding,
                 horizontalArrangement = horizontalArrangement,
                 verticalItemSpacing = cardLayout.verticalItemSpacingDp.dp,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(refreshPillBackdropSource?.modifier ?: Modifier)
+                modifier = Modifier.fillMaxSize(),
             ) {
                 // 首屏骨架直接铺在内容网格里：同一个 LazyLayout、同一个 gridState，
                 // 骨架 → 卡片是一次 item 原地替换，而不是整棵网格重建。
@@ -800,7 +803,7 @@ internal fun HomeCategoryPageContent(
                     return@HomeFeedGrid
                 }
         categoryState.refreshError?.let { message ->
-            item(key = "refresh_error", fullLine = true) {
+            item(key = "refresh_error", contentType = "refresh_error", fullLine = true) {
                 ListLoadError(
                     message = stringResource(R.string.w8h_refresh_failed_keep, message),
                     onRetry = onRetryRefresh,
@@ -810,7 +813,7 @@ internal fun HomeCategoryPageContent(
         }
         if (category == HomeCategory.LIVE) {
             // 顶栏/侧滑偶发进入内嵌直播页时，引导到与底栏一致的 LiveList 首页。
-            item(fullLine = true) {
+            item(key = "home_live_entry", contentType = "home_live_entry", fullLine = true) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -880,7 +883,7 @@ internal fun HomeCategoryPageContent(
                     }
                 }
                 if (todayWatchEnabled) {
-                    item(key = "home_today_watch", fullLine = true) {
+                    item(key = "home_today_watch", contentType = "home_today_watch", fullLine = true) {
                         val todayWatchVisible by remember(visibleLazyItemKeys) {
                             derivedStateOf { "home_today_watch" in visibleLazyItemKeys.value }
                         }
@@ -916,7 +919,7 @@ internal fun HomeCategoryPageContent(
                 }
             }
             if (category == HomeCategory.POPULAR && popularSubCategory == PopularSubCategory.WEEKLY) {
-                item(fullLine = true) {
+                item(key = "weekly_archive", contentType = "weekly_archive", fullLine = true) {
                     val archive = rememberSystemWindowNavigationControl(
                         BiliPaiNavKey.WeeklySeries(), ButtonDefaults.textShape, onWeeklySeriesClick,
                     )
@@ -986,7 +989,7 @@ internal fun HomeCategoryPageContent(
         // 三种材质及网格/瀑布流共用稳定的底部槽位，加载启停或结束不改变占位高度。
         // 错误提示允许随文字和字体自然增高，保留完整信息与重试入口。
         val loadMoreError = categoryState.loadMoreError
-        item(key = "load_more_status", fullLine = true) {
+        item(key = "load_more_status", contentType = "load_more_status", fullLine = true) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1011,41 +1014,55 @@ internal fun HomeCategoryPageContent(
         }
 
         // Spacer
-        item(fullLine = true) {
+        item(key = "feed_end_spacing", contentType = "feed_end_spacing", fullLine = true) {
             Box(modifier = Modifier.fillMaxWidth().height(AppSpacingTokens.Large + AppSpacingTokens.ExtraSmall))
         }
         }
         }
-        val nowPlayingBarOverlayVisible by com.android.purebilibili.feature.audio.player
-            .AudioNowPlayingSession.barOverlayVisible
-            .collectAsStateWithLifecycle()
-        if (oldContentLocatorVisible && oldContentGridItemIndex != null) {
-            LastPositionPill(
-                refreshKey = oldContentLocatorRefreshKey,
-                backdrop = refreshPillBackdropSource?.takeIf { it.isReady }?.backdrop,
-                // 内容可见性与后台任务门控分开，任务暂停不销毁按钮或重放入场。
-                visible = pageOnScreen,
-                onDismiss = onOldContentLocatorDismiss,
-                onClick = {
-                    oldContentLocatorScope.launch {
-                        gridState.animateScrollToItem(oldContentGridItemIndex)
-                    }
-                },
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(
-                        start = AppSpacingTokens.Large,
-                        top = contentPadding.calculateTopPadding() + AppSpacingTokens.Medium,
-                        end = AppSpacingTokens.Large,
-                        // 听视频小横条悬浮时上浮避让（与动态页 76dp 预留一致）；
-                        // 整体抬高 120dp，避免胶囊压在底部卡片上
-                        bottom = contentPadding.calculateBottomPadding() + AppSpacingTokens.Medium +
-                            120.dp +
-                            if (nowPlayingBarOverlayVisible) 76.dp else 0.dp,
-                    ),
-            )
-        }
     }
+}
+
+internal class HomeRefreshLocator {
+    var target by mutableStateOf<HomeLocatorTarget?>(null)
+}
+
+internal class HomeLocatorTarget(
+    val grid: HomeFeedGridState,
+    val index: Int,
+    val padding: PaddingValues,
+)
+
+/** Keep the locator outside the feed recording, alongside the undo pill. */
+@Composable
+internal fun androidx.compose.foundation.layout.BoxScope.HomeRefreshLocatorOverlay(
+    locator: HomeRefreshLocator,
+    scope: kotlinx.coroutines.CoroutineScope,
+    refreshKey: Long,
+    source: ChromeBackdropSource?,
+    visible: Boolean,
+    onDismiss: () -> Unit,
+) {
+    val target = locator.target ?: return
+    val audioBar by com.android.purebilibili.feature.audio.player.AudioNowPlayingSession
+        .barOverlayVisible.collectAsStateWithLifecycle()
+    LastPositionPill(
+        refreshKey = refreshKey,
+        backdrop = source?.takeIf { it.isReady }?.backdrop,
+        visible = visible,
+        onDismiss = onDismiss,
+        onClick = {
+            locator.target?.let { current ->
+                scope.launch { current.grid.animateScrollToItem(current.index) }
+            }
+        },
+        modifier = Modifier.align(Alignment.BottomEnd).padding(
+            start = AppSpacingTokens.Large,
+            top = target.padding.calculateTopPadding() + AppSpacingTokens.Medium,
+            end = AppSpacingTokens.Large,
+            bottom = target.padding.calculateBottomPadding() + AppSpacingTokens.Medium +
+                120.dp + if (audioBar) 76.dp else 0.dp,
+        ),
+    )
 }
 
 @Composable

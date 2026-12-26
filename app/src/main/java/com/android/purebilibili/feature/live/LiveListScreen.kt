@@ -117,6 +117,7 @@ data class LiveRoomItem(
     val face: String,
     val online: Int,
     val areaName: String,
+    val parentAreaName: String = "",
     val liveStatus: Int = 1,
     val uid: Long = 0,
     val viewerText: String = "",
@@ -674,6 +675,7 @@ private fun com.android.purebilibili.data.model.response.LiveRoom.toLiveRoomItem
         online = viewerCount(),
         viewerText = watchedShow?.textLarge.orEmpty(),
         areaName = areaName,
+        parentAreaName = parentName,
         feedback = feedback,
     )
 

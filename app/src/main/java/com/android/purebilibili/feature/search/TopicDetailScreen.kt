@@ -635,7 +635,7 @@ private fun TopicHeaderCard(
                         ImageRequest.Builder(avatarContext)
                             .data(normalizeSearchImageUrl(creatorFace))
                             .size(144, 144)
-                            .crossfade(true)
+                            .crossfade(false)
                             .build()
                     }
                     PageAwareAsyncImage(

@@ -113,6 +113,7 @@ private fun PageAwareAsyncImageContent(
     // 首页淡入由实际网络结果与可见性控制，不把滚动/动画许可作为请求 key。
     // 关闭 Coil 淡入，避免缓存回放重播；其他列表继续使用各自的淡入配置。
     val homeFeedImage = LocalHomeCardCoverLoadingAllowed.current != null
+    val reduceMotion = com.android.purebilibili.core.ui.LocalSystemReduceMotion.current
     val homeCardScrolling = if (homeFeedImage) LocalHomeCardScrolling.current else null
     val homeTransition = if (homeFeedImage) LocalHomeCardTransitionRunning.current else null
     val request = remember(
@@ -121,6 +122,7 @@ private fun PageAwareAsyncImageContent(
         dataSaverCoverCap,
         imageSettings.listQuality,
         homeFeedImage,
+        reduceMotion,
         context,
     ) {
         val source = model as? ImageRequest
@@ -133,7 +135,7 @@ private fun PageAwareAsyncImageContent(
             } else {
                 null
             },
-            disableCrossfade = homeFeedImage,
+            disableCrossfade = homeFeedImage || reduceMotion,
         )
     }
     val imageKey = request?.data ?: model
@@ -189,7 +191,14 @@ private fun PageAwareAsyncImageContent(
     // AsyncImage，避免开合详情时把所有封面/头像拆成 Image 再重新挂载请求。
     // 未完成的请求仍立即取消；动图仍走静态回放，不能保活其逐帧回调。
     val keepDecodedHomeImageMounted = homeFeedImage && retainedImage?.isBitmap == true
-    if (loadingAllowed || keepDecodedHomeImageMounted) {
+    // 仅对已解码的非静态位图（GIF / AnimatedWebP）在减动效或页面失焦/不可见时暂停动图帧时钟，
+    // 静态封面图不额外订阅 rememberVisualWorkActive，避免滚动/焦点切换带来多余重组。
+    val pauseAnimatedDrawable = if (replayImage != null && !replayImage.isBitmap) {
+        reduceMotion || !com.android.purebilibili.core.ui.rememberVisualWorkActive()
+    } else {
+        false
+    }
+    if (loadingAllowed && !pauseAnimatedDrawable || keepDecodedHomeImageMounted) {
         AsyncImage(
             model = request ?: model,
             imageLoader = resolvedImageLoader,

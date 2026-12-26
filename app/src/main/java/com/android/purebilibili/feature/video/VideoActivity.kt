@@ -442,10 +442,11 @@ open class VideoActivity : FragmentActivity() {
                     navigationBarStyle = edgeToEdgeSystemBarStyle,
                 )
             }
+            val systemReduceMotion = com.android.purebilibili.core.ui.motion.rememberSystemReduceMotion()
             com.android.purebilibili.core.theme.ThemeSwitchSnapshotHost(
                 preferredStyle = themeSettings.themeSwitchTransitionStyle,
                 animationsEnabled = uiEntranceAnimationEnabled,
-                systemReduceMotion = com.android.purebilibili.core.ui.motion.rememberSystemReduceMotion(),
+                systemReduceMotion = systemReduceMotion,
             ) {
             com.android.purebilibili.core.theme.PureBiliBiliTheme(
                 uiStyle = themeSettings.uiStyle,
@@ -495,6 +496,9 @@ open class VideoActivity : FragmentActivity() {
                     .observe(this@VideoActivity)
                     .collectAsState(initial = com.android.purebilibili.core.store.KeyboardShortcutStore.current)
                 CompositionLocalProvider(
+                    com.android.purebilibili.core.ui.LocalSystemReduceMotion provides systemReduceMotion,
+                    com.android.purebilibili.core.ui.LocalComponentMotionEnabled provides
+                        (!systemReduceMotion && uiEntranceAnimationEnabled),
                     LocalVideoWindowReturnCapture provides returnCapture,
                     LocalContentImageDarkTheme provides themePreference.useDarkTheme,
                     LocalContentImageSettings provides contentImages,
@@ -549,6 +553,24 @@ open class VideoActivity : FragmentActivity() {
                     com.android.purebilibili.feature.home.components.cards.LocalHomeCardFrostedGlassEnabled provides
                         cardFrostedGlassEnabled,
                 ) {
+                val miniForHandoff = MiniPlayerManager.getInstance(this@VideoActivity)
+                LaunchedEffect(
+                    playbackWindowActive,
+                    miniForHandoff.isActive,
+                    miniForHandoff.currentBvid,
+                    miniForHandoff.currentCid,
+                    miniForHandoff.isLiveMode,
+                ) {
+                    refreshAndroid17HandoffAvailability()
+                }
+                val isVideoActivityPip = isInPipMode ||
+                    miniForHandoff.shouldKeepPlaybackForPipTransition()
+                com.android.purebilibili.core.ui.foldable.FoldableUnfoldEffectHost(
+                    adaptiveInfo = appWindowAdaptiveInfo,
+                    isPipMode = isVideoActivityPip,
+                    isDarkTheme = themePreference.useDarkTheme,
+                    liquidGlassEnabled = liquidGlassEnabled,
+                ) { foldableRootEffectModifier ->
                 // VideoDetailScreen handles its own UI state and player initialization
                 // 独立播放窗口同样装配同窗玻璃菜单宿主：玻璃态的播放器菜单不再降级到
                 // Miuix 独立窗口弹窗在视频面上空采样 backdrop；关闭玻璃时不提供
@@ -561,7 +583,7 @@ open class VideoActivity : FragmentActivity() {
                     tuning = com.android.purebilibili.feature.home.components.LocalLiquidGlassRenderConfig.current.tuning,
                 ) {
                 com.android.purebilibili.feature.nearby.NearbyHandoffHost(
-                    miniPlayer = MiniPlayerManager.getInstance(this@VideoActivity),
+                    miniPlayer = miniForHandoff,
                     onOpenVideo = { nearby ->
                         if (nearby.isVideo && !nearby.audioOnly) {
                             lifecycleScope.launch {
@@ -582,24 +604,6 @@ open class VideoActivity : FragmentActivity() {
                         }
                     },
                 ) {
-                val miniForHandoff = MiniPlayerManager.getInstance(this@VideoActivity)
-                LaunchedEffect(
-                    playbackWindowActive,
-                    miniForHandoff.isActive,
-                    miniForHandoff.currentBvid,
-                    miniForHandoff.currentCid,
-                    miniForHandoff.isLiveMode,
-                ) {
-                    refreshAndroid17HandoffAvailability()
-                }
-                val isVideoActivityPip = isInPipMode ||
-                    miniForHandoff.shouldKeepPlaybackForPipTransition()
-                com.android.purebilibili.core.ui.foldable.FoldableUnfoldEffectHost(
-                    adaptiveInfo = appWindowAdaptiveInfo,
-                    isPipMode = isVideoActivityPip,
-                    isDarkTheme = themePreference.useDarkTheme,
-                    liquidGlassEnabled = liquidGlassEnabled,
-                ) { foldableRootEffectModifier ->
                 Box(
                     modifier = androidx.compose.ui.Modifier
                         .fillMaxSize()

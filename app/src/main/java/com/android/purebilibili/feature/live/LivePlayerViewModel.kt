@@ -1183,6 +1183,7 @@ class LivePlayerViewModel : ViewModel() {
                     }
                 }
             }.onFailure { e ->
+                if (e is CancellationException) throw e
                 android.util.Log.e("LivePlayer", "🔥 Danmaku connection failed: ${e.message}")
                 CrashReporter.reportLiveError(
                     roomId = roomId,

@@ -11,6 +11,12 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class WindowSizeUtilsTest {
+    @Test
+    fun dimensionsUseScaledMetricsAndFallBackAsAPair() {
+        assertEquals(600.dp to 400.dp, resolveWindowDimensions(900f, 600f, 599, 399, 1.5f))
+        assertEquals(599.dp to 399.dp, resolveWindowDimensions(900f, 0f, 599, 399, 1f))
+    }
+
 
     @Test
     fun `material adaptive V2 size class maps all app breakpoints`() {

@@ -1502,7 +1502,8 @@ internal val updateHighlightCatalog: List<UpdateHighlight>
     release0141Highlights(679) + release0142Highlights(682) + release0143Highlights(683) +
     release0145Highlights(686) + release0146Highlights(687) + release0147Highlights(688) +
         release0149Highlights(690) + release0150Highlights(692) + release0151Highlights(693) +
-        release0152Highlights(694) + release0153Highlights(696) + release0154Highlights(697)
+        release0152Highlights(694) + release0153Highlights(696) + release0154Highlights(697) +
+        release0155Highlights(700)
 
 private fun supportAuthorHighlight(versionCode: Int): UpdateHighlight = UpdateHighlight(
     id = "support_author_polish_$versionCode",
@@ -1871,6 +1872,62 @@ private fun release0153Highlights(versionCode: Int): List<UpdateHighlight> = lis
         badge = localizedString(R.string.w16a_hl_home_settings_btn, "首页设置"),
         actionLabel = localizedString(R.string.w16a_hl_home_settings_btn, "首页设置"),
         icon = UpdateHighlightIcon.HOME,
+    ),
+)
+
+private fun release0155Highlights(versionCode: Int): List<UpdateHighlight> = listOf(
+    supportAuthorHighlight(versionCode),
+    UpdateHighlight(
+        id = "sub_reply_style_toggle_and_clear_video_$versionCode",
+        introducedVersionCode = versionCode,
+        title = localizedString(R.string.release698_hl_subreply_t, "楼中楼清晰看视频与树状/经典一键切换"),
+        description = localizedString(
+            R.string.release698_hl_subreply_d,
+            "楼中楼看评论时不再模糊上方视频画面，并在评论详情新增树状/经典样式一键切换，附带柔焦模糊与弹簧波纹对焦过渡。",
+        ),
+        action = UpdateHighlightAction.OPEN_PLAYBACK_SETTINGS,
+        badge = localizedString(R.string.release698_hl_subreply_badge, "评论体验"),
+        actionLabel = localizedString(R.string.release653_hl_player_action, "播放设置"),
+        icon = UpdateHighlightIcon.AUTO_FIX_HIGH,
+    ),
+    UpdateHighlight(
+        id = "predictive_back_zero_recomposition_$versionCode",
+        introducedVersionCode = versionCode,
+        title = localizedString(R.string.release698_hl_back_perf_t, "预测性返回与全站流畅度深度优化"),
+        description = localizedString(
+            R.string.release698_hl_back_perf_d,
+            "消除底部弹层、图片预览、全屏覆层及评论面板在预测性返回手势中的逐帧重组，并优化首页对齐行、分段控件与生命周期收集开销。",
+        ),
+        action = UpdateHighlightAction.OPEN_APPEARANCE_SETTINGS,
+        badge = localizedString(R.string.w16a_hl_pb_opt_badge, "体验优化"),
+        actionLabel = localizedString(R.string.settings_category_appearance_title, "界面外观"),
+        icon = UpdateHighlightIcon.SPEED,
+    ),
+    UpdateHighlight(
+        id = "miuix_docked_bar_sink_fix_$versionCode",
+        introducedVersionCode = versionCode,
+        title = localizedString(R.string.release698_hl_bar_sink_t, "彻底修复关闭系统小横条后底栏下沉"),
+        description = localizedString(
+            R.string.release698_hl_bar_sink_d,
+            "移除 Miuix 贴底底栏底层 24dp 最低留白限制，关闭系统手势提示线后底栏自然下沉贴底。",
+        ),
+        action = UpdateHighlightAction.OPEN_APPEARANCE_SETTINGS,
+        badge = localizedString(R.string.settings_category_appearance_title, "界面外观"),
+        actionLabel = localizedString(R.string.settings_category_appearance_title, "界面外观"),
+        icon = UpdateHighlightIcon.HOME,
+    ),
+    UpdateHighlight(
+        id = "player_403_expired_refetch_$versionCode",
+        introducedVersionCode = versionCode,
+        title = localizedString(R.string.release698_hl_player_403_t, "后台切回 403 过期直取新流与多端改进"),
+        description = localizedString(
+            R.string.release698_hl_player_403_d,
+            "长时间后台切回遇到签名过期 403 时直接重取播放地址不再反复试线，并完善动态 UP 更新筛选、投屏代理与 Wear 遥控体验。",
+        ),
+        action = UpdateHighlightAction.OPEN_PLAYBACK_SETTINGS,
+        badge = localizedString(R.string.release653_hl_player_action, "播放设置"),
+        actionLabel = localizedString(R.string.release653_hl_player_action, "播放设置"),
+        icon = UpdateHighlightIcon.PLAY_CIRCLE,
     ),
 )
 

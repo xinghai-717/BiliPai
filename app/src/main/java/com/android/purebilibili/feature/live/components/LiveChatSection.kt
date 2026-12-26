@@ -150,6 +150,19 @@ fun LiveChatSection(
     }
 
     val sharedPattern = remember(sharedEmoteResources) { com.android.purebilibili.data.model.response.compileLiveMessageEmotePattern(sharedEmoteResources.keys) }
+    val renderContext = remember(sharedEmoteResources, sharedPattern, medalMeasurer) {
+        LiveChatRenderContext(
+            sharedEmoteResources = sharedEmoteResources,
+            sharedPattern = sharedPattern,
+            medalMeasurer = medalMeasurer,
+        )
+    }
+    val onItemMenuVisibilityChange = remember {
+        { sequence: Long, shown: Boolean ->
+            if (shown) openMenuSequence = sequence
+            else if (openMenuSequence == sequence) openMenuSequence = null
+        }
+    }
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -178,10 +191,9 @@ fun LiveChatSection(
                     contentType = { if (it.item.isSuperChat) "live_sc" else "live_chat" }
                 ) { entry ->
                     ChatMessageItem(
+                        sequence = entry.sequence,
                         item = entry.item,
-                        sharedEmoteResources = sharedEmoteResources,
-                        sharedPattern = sharedPattern,
-                        medalMeasurer = medalMeasurer,
+                        renderContext = renderContext,
                         compact = compact,
                         canInteract = canInteract,
                         isAnchor = anchorUid > 0L && entry.item.uid == anchorUid,
@@ -191,10 +203,7 @@ fun LiveChatSection(
                         onBlockUser = onBlockUser,
                         onReportDanmaku = onReportDanmaku,
                         onMenuWindowChanged = onMenuWindowChanged,
-                        onMenuVisibilityChange = { shown ->
-                            if (shown) openMenuSequence = entry.sequence
-                            else if (openMenuSequence == entry.sequence) openMenuSequence = null
-                        }
+                        onMenuVisibilityChange = onItemMenuVisibilityChange,
                     )
                 }
             }
@@ -242,12 +251,18 @@ fun LiveChatSection(
 }
 
 
+@Stable
+private class LiveChatRenderContext(
+    val sharedEmoteResources: Map<String, LiveMessageEmote>,
+    val sharedPattern: Regex?,
+    val medalMeasurer: androidx.compose.ui.text.TextMeasurer,
+)
+
 @Composable
 private fun ChatMessageItem(
+    sequence: Long,
     item: LiveDanmakuItem,
-    sharedEmoteResources: Map<String, LiveMessageEmote>,
-    sharedPattern: Regex?,
-    medalMeasurer: androidx.compose.ui.text.TextMeasurer,
+    renderContext: LiveChatRenderContext,
     compact: Boolean = false,
     canInteract: Boolean,
     isAnchor: Boolean,
@@ -257,13 +272,16 @@ private fun ChatMessageItem(
     onBlockUser: (LiveDanmakuItem) -> Unit,
     onReportDanmaku: (LiveDanmakuItem) -> Unit,
     onMenuWindowChanged: ((WindowInfo, Boolean) -> Unit)?,
-    onMenuVisibilityChange: (Boolean) -> Unit = {}
+    onMenuVisibilityChange: (Long, Boolean) -> Unit = { _, _ -> }
 ) {
+    val sharedEmoteResources = renderContext.sharedEmoteResources
+    val sharedPattern = renderContext.sharedPattern
+    val medalMeasurer = renderContext.medalMeasurer
     val context = LocalContext.current
     if (item.isSuperChat) {
         LiveSuperChatCard(
             item = item, persistent = true, onExpired = {},
-            onMenuVisibilityChange = onMenuVisibilityChange,
+            onMenuVisibilityChange = { shown -> onMenuVisibilityChange(sequence, shown) },
             onMenuWindowChanged = onMenuWindowChanged,
             onUserClick = { onUserClick(item.uid) },
             onReport = {
@@ -279,9 +297,9 @@ private fun ChatMessageItem(
     val palette = rememberLiveChromePalette()
     var showMenu by remember { mutableStateOf(false) }
     if (showMenu) {
-        DisposableEffect(Unit) {
-            onMenuVisibilityChange(true)
-            onDispose { onMenuVisibilityChange(false) }
+        DisposableEffect(sequence) {
+            onMenuVisibilityChange(sequence, true)
+            onDispose { onMenuVisibilityChange(sequence, false) }
         }
     }
     val tokens = resolveLiveBiliPaiChatBubbleTokens(isOverlay = isOverlay, isDark = palette.isDark)

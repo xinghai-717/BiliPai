@@ -58,7 +58,7 @@ object DualEngineModelStore {
 
     fun attach(context: Context) {
         modelDir = DualEngineRuntime.modelDir(context)
-        refreshFromDisk()
+        downloadScope.launch { mutex.withLock { refreshFromDisk() } }
     }
 
     fun startDownload() {

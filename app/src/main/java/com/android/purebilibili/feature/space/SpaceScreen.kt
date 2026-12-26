@@ -1,5 +1,6 @@
 package com.android.purebilibili.feature.space
 
+import com.android.purebilibili.feature.home.alignedVideoRows
 import com.android.purebilibili.core.ui.liquidglass.primitives.withGlassCorners
 import android.content.Context
 import com.android.purebilibili.core.ui.transition.NavigationReturnLandingStyle
@@ -2530,19 +2531,15 @@ private fun SpaceContent(
                             renderHomeVideo(index, Modifier)
                         }
                     } else {
-                        com.android.purebilibili.feature.home.resolveHomeFeedAlignedRows(homeVideos.size, gridColumns)
-                            .forEach { row ->
-                                item(key = "space_home_video_row_${homeVideoKeys[row.first]}", contentType = "space_video_row", span = StaggeredGridItemSpan.FullLine) {
-                                    com.android.purebilibili.feature.home.HomeAlignedVideoRow(
-                                        indices = row,
-                                        itemKeys = homeVideoKeys,
-                                        columns = gridColumns,
-                                        horizontalArrangement = Arrangement.spacedBy(spaceFeedCardLayout.itemSpacingDp.dp),
-                                        modifier = Modifier.fillMaxWidth(),
-                                        content = renderHomeVideo,
-                                    )
-                                }
-                            }
+                        alignedVideoRows(
+                            itemKeys = homeVideoKeys,
+                            columns = gridColumns,
+                            keyPrefix = "space_home_video_row_",
+                            contentType = "space_video_row",
+                            horizontalArrangement = Arrangement.spacedBy(spaceFeedCardLayout.itemSpacingDp.dp),
+                            equalizeHeights = false,
+                            content = renderHomeVideo,
+                        )
                     }
                 }
 
@@ -2620,19 +2617,15 @@ private fun SpaceContent(
                             renderAggregate(index, Modifier)
                         }
                     } else {
-                        com.android.purebilibili.feature.home.resolveHomeFeedAlignedRows(aggregateItems.size, gridColumns)
-                            .forEach { row ->
-                                item(key = "space_coin_row_${aggregateKeys[row.first]}", contentType = "space_aggregate_row", span = StaggeredGridItemSpan.FullLine) {
-                                    com.android.purebilibili.feature.home.HomeAlignedVideoRow(
-                                        indices = row,
-                                        itemKeys = aggregateKeys,
-                                        columns = gridColumns,
-                                        horizontalArrangement = Arrangement.spacedBy(spaceFeedCardLayout.itemSpacingDp.dp),
-                                        modifier = Modifier.fillMaxWidth(),
-                                        content = renderAggregate,
-                                    )
-                                }
-                            }
+                        alignedVideoRows(
+                            itemKeys = aggregateKeys,
+                            columns = gridColumns,
+                            keyPrefix = "space_coin_row_",
+                            contentType = "space_aggregate_row",
+                            horizontalArrangement = Arrangement.spacedBy(spaceFeedCardLayout.itemSpacingDp.dp),
+                            equalizeHeights = false,
+                            content = renderAggregate,
+                        )
                     }
                 }
 
@@ -2698,19 +2691,15 @@ private fun SpaceContent(
                             renderAggregate(index, Modifier)
                         }
                     } else {
-                        com.android.purebilibili.feature.home.resolveHomeFeedAlignedRows(aggregateItems.size, gridColumns)
-                            .forEach { row ->
-                                item(key = "space_like_row_${aggregateKeys[row.first]}", contentType = "space_aggregate_row", span = StaggeredGridItemSpan.FullLine) {
-                                    com.android.purebilibili.feature.home.HomeAlignedVideoRow(
-                                        indices = row,
-                                        itemKeys = aggregateKeys,
-                                        columns = gridColumns,
-                                        horizontalArrangement = Arrangement.spacedBy(spaceFeedCardLayout.itemSpacingDp.dp),
-                                        modifier = Modifier.fillMaxWidth(),
-                                        content = renderAggregate,
-                                    )
-                                }
-                            }
+                        alignedVideoRows(
+                            itemKeys = aggregateKeys,
+                            columns = gridColumns,
+                            keyPrefix = "space_like_row_",
+                            contentType = "space_aggregate_row",
+                            horizontalArrangement = Arrangement.spacedBy(spaceFeedCardLayout.itemSpacingDp.dp),
+                            equalizeHeights = false,
+                            content = renderAggregate,
+                        )
                     }
                 }
 
@@ -3063,19 +3052,16 @@ private fun SpaceContent(
                                 renderContributionVideo(index, videoListItemModifier(enabled = homeSettings.cardAnimationEnabled))
                             }
                         } else {
-                            com.android.purebilibili.feature.home.resolveHomeFeedAlignedRows(state.videos.size, gridColumns)
-                                .forEach { row ->
-                                    item(key = "space_contribution_row_${contributionVideoKeys[row.first]}", contentType = "space_video_row", span = StaggeredGridItemSpan.FullLine) {
-                                        com.android.purebilibili.feature.home.HomeAlignedVideoRow(
-                                            indices = row,
-                                            itemKeys = contributionVideoKeys,
-                                            columns = gridColumns,
-                                            horizontalArrangement = Arrangement.spacedBy(spaceFeedCardLayout.itemSpacingDp.dp),
-                                            modifier = videoListItemModifier(enabled = homeSettings.cardAnimationEnabled).fillMaxWidth(),
-                                            content = renderContributionVideo,
-                                        )
-                                    }
-                                }
+                            alignedVideoRows(
+                                itemKeys = contributionVideoKeys,
+                                columns = gridColumns,
+                                keyPrefix = "space_contribution_row_",
+                                contentType = "space_video_row",
+                                horizontalArrangement = Arrangement.spacedBy(spaceFeedCardLayout.itemSpacingDp.dp),
+                                equalizeHeights = false,
+                                rowModifier = { videoListItemModifier(enabled = homeSettings.cardAnimationEnabled).fillMaxWidth() },
+                                content = renderContributionVideo,
+                            )
                         }
 
                         if (state.isLoadingMore) {
@@ -3286,19 +3272,15 @@ private fun SpaceContent(
                                 span = { _, _ -> if (contributionVideoLayoutMode == SpaceContributionVideoLayoutMode.GRID) StaggeredGridItemSpan.SingleLane else StaggeredGridItemSpan.FullLine },
                             ) { index, _ -> renderArchive(index, Modifier) }
                         } else {
-                            com.android.purebilibili.feature.home.resolveHomeFeedAlignedRows(archives.size, gridColumns)
-                                .forEach { row ->
-                                    item(key = "space_season_row_${archiveKeys[row.first]}", contentType = "space_video_row", span = StaggeredGridItemSpan.FullLine) {
-                                        com.android.purebilibili.feature.home.HomeAlignedVideoRow(
-                                            indices = row,
-                                            itemKeys = archiveKeys,
-                                            columns = gridColumns,
-                                            horizontalArrangement = Arrangement.spacedBy(spaceFeedCardLayout.itemSpacingDp.dp),
-                                            modifier = Modifier.fillMaxWidth(),
-                                            content = renderArchive,
-                                        )
-                                    }
-                                }
+                            alignedVideoRows(
+                                itemKeys = archiveKeys,
+                                columns = gridColumns,
+                                keyPrefix = "space_season_row_",
+                                contentType = "space_video_row",
+                                horizontalArrangement = Arrangement.spacedBy(spaceFeedCardLayout.itemSpacingDp.dp),
+                                equalizeHeights = false,
+                                content = renderArchive,
+                            )
                         }
                     }
 
@@ -3358,19 +3340,15 @@ private fun SpaceContent(
                                 span = { _, _ -> if (contributionVideoLayoutMode == SpaceContributionVideoLayoutMode.GRID) StaggeredGridItemSpan.SingleLane else StaggeredGridItemSpan.FullLine },
                             ) { index, _ -> renderArchive(index, Modifier) }
                         } else {
-                            com.android.purebilibili.feature.home.resolveHomeFeedAlignedRows(archives.size, gridColumns)
-                                .forEach { row ->
-                                    item(key = "space_series_row_${archiveKeys[row.first]}", contentType = "space_video_row", span = StaggeredGridItemSpan.FullLine) {
-                                        com.android.purebilibili.feature.home.HomeAlignedVideoRow(
-                                            indices = row,
-                                            itemKeys = archiveKeys,
-                                            columns = gridColumns,
-                                            horizontalArrangement = Arrangement.spacedBy(spaceFeedCardLayout.itemSpacingDp.dp),
-                                            modifier = Modifier.fillMaxWidth(),
-                                            content = renderArchive,
-                                        )
-                                    }
-                                }
+                            alignedVideoRows(
+                                itemKeys = archiveKeys,
+                                columns = gridColumns,
+                                keyPrefix = "space_series_row_",
+                                contentType = "space_video_row",
+                                horizontalArrangement = Arrangement.spacedBy(spaceFeedCardLayout.itemSpacingDp.dp),
+                                equalizeHeights = false,
+                                content = renderArchive,
+                            )
                         }
                     }
 
@@ -4974,7 +4952,7 @@ private fun SpaceSupporterAvatarStack(avatarUrls: List<String>) {
                 val smallAvatarRequest = remember(context, url) {
                     ImageRequest.Builder(context)
                         .data(FormatUtils.buildSizedImageUrl(url, width = 72, height = 72))
-                        .crossfade(true)
+                        .crossfade(false)
                         .build()
                 }
                 PageAwareAsyncImage(
@@ -5553,7 +5531,7 @@ private fun SpaceAggregatePosterCard(
                 ImageRequest.Builder(coverContext)
                     .data(FormatUtils.buildSizedImageUrl(item.cover, width = 480, height = 720))
                     .size(480, 720)
-                    .crossfade(true)
+                    .crossfade(false)
                     .build()
             }
             PageAwareAsyncImage(
@@ -6011,7 +5989,7 @@ private fun SpaceAudioListItem(
                 ImageRequest.Builder(coverContext)
                     .data(FormatUtils.buildSizedImageUrl(audio.cover, width = 256, height = 256))
                     .size(256, 256)
-                    .crossfade(true)
+                    .crossfade(false)
                     .build()
             }
             PageAwareAsyncImage(
@@ -6146,7 +6124,7 @@ private fun SpaceBangumiCard(
                         )
                     )
                     .size(480, 720)
-                    .crossfade(true)
+                    .crossfade(false)
                     .build()
             }
             PageAwareAsyncImage(
@@ -6208,7 +6186,7 @@ private fun SpaceCheeseCard(
                     ImageRequest.Builder(coverContext)
                         .data(FormatUtils.buildSizedImageUrl(item.cover, width = 480, height = 300))
                         .size(480, 300)
-                        .crossfade(true)
+                        .crossfade(false)
                         .build()
                 }
                 PageAwareAsyncImage(
@@ -6378,7 +6356,7 @@ private fun SpaceCollectionSummaryCard(
                     ImageRequest.Builder(coverContext)
                         .data(FormatUtils.buildSizedImageUrl(cover, width = 480, height = 300))
                         .size(480, 300)
-                        .crossfade(true)
+                        .crossfade(false)
                         .build()
                 }
                 PageAwareAsyncImage(
@@ -6461,7 +6439,7 @@ private fun SpaceCollectionWithPreviewCard(
                         ImageRequest.Builder(coverContext)
                             .data(FormatUtils.buildSizedImageUrl(cover, width = 480, height = 300))
                             .size(480, 300)
-                            .crossfade(true)
+                            .crossfade(false)
                             .build()
                     }
                     PageAwareAsyncImage(
@@ -6511,7 +6489,7 @@ private fun SpaceCollectionWithPreviewCard(
                             ImageRequest.Builder(previewContext)
                                 .data(FormatUtils.buildSizedImageUrl(preview.cover, width = 320, height = 200))
                                 .size(320, 200)
-                                .crossfade(true)
+                                .crossfade(false)
                                 .build()
                         }
                         Column(modifier = Modifier.width(112.dp)) {
@@ -6801,7 +6779,7 @@ private fun SpaceHeaderBanner(
                 val skinBannerRequest = remember(context, skinPath) {
                     ImageRequest.Builder(context)
                         .data(skinPath)
-                        .crossfade(true)
+                        .crossfade(false)
                         .buildForProfileFusion()
                 }
                 PageAwareAsyncImage(

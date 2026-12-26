@@ -758,6 +758,31 @@ class BackgroundPlaybackPolicyTest {
     }
 
     @Test
+    fun backgroundEntry_pausesActivePlaybackWhenBackgroundAudioDisabled() {
+        assertTrue(
+            shouldPausePlaybackOnEnterBackground(
+                shouldPauseBuffering = false,
+                shouldContinueBackgroundAudio = false,
+                isPlaybackActive = true,
+            )
+        )
+        assertFalse(
+            shouldPausePlaybackOnEnterBackground(
+                shouldPauseBuffering = false,
+                shouldContinueBackgroundAudio = true,
+                isPlaybackActive = true,
+            )
+        )
+        assertTrue(
+            shouldPausePlaybackOnEnterBackground(
+                shouldPauseBuffering = true,
+                shouldContinueBackgroundAudio = false,
+                isPlaybackActive = false,
+            )
+        )
+    }
+
+    @Test
     fun backgroundTrackSelectionDisablesVideoRendererWhenNeeded() {
         val current = TrackSelectionParameters.Builder().build()
 

@@ -1,10 +1,23 @@
 package com.android.purebilibili.feature.video.ui.components
 
+import android.os.Build
 import com.android.purebilibili.app.StatusBarScrollableContent
 import com.android.purebilibili.core.ui.appScrollDrivenBottomHairline
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.draw.clip
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +38,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Sort
+import androidx.compose.material.icons.automirrored.outlined.ViewList
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -36,17 +50,32 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.android.purebilibili.core.ui.LocalComponentMotionEnabled
+import com.android.purebilibili.core.ui.LocalSystemReduceMotion
+import com.android.purebilibili.core.ui.blur.LocalAppLowBlurBudgetForced
+import com.android.purebilibili.core.ui.motion.AppMotionEasing
+import kotlinx.coroutines.launch
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,6 +108,7 @@ const val SUB_REPLY_DETAIL_CLOSE_TAG = "subreply_detail_close"
 const val SUB_REPLY_DETAIL_ROOT_TAG = "subreply_detail_root"
 const val SUB_REPLY_DETAIL_LIST_TAG = "subreply_detail_reply_list"
 const val SUB_REPLY_DETAIL_SECTION_TAG = "subreply_detail_section"
+const val SUB_REPLY_DETAIL_STYLE_TOGGLE_TAG = "subreply_detail_style_toggle"
 const val SUB_REPLY_DETAIL_SORT_TAG = "subreply_detail_sort"
 const val SUB_REPLY_DETAIL_CONVERSATION_TAG_PREFIX = "subreply_detail_conversation_"
 const val SUB_REPLY_DETAIL_ITEM_TAG_PREFIX = "subreply_detail_item_"
@@ -551,6 +581,9 @@ internal fun SubReplyDetailContent(
         .collectAsStateWithLifecycle(initialValue = false)
     val threadedRepliesEnabled by remember(context) { SettingsManager.getSubReplyThreadedEnabled(context) }
         .collectAsStateWithLifecycle(initialValue = false)
+    val styleMorphScope = rememberCoroutineScope()
+    val styleMorphState = rememberSubReplyStyleMorphState(targetThreaded = threadedRepliesEnabled)
+    val lowBlurBudgetForced = LocalAppLowBlurBudgetForced.current
     val avatarPushEnabled = rememberCommentAvatarPushEnabled()
     var wasRefreshing by remember(threadRootId) { mutableStateOf(false) }
     LaunchedEffect(isRefreshing, error) {
@@ -590,7 +623,7 @@ internal fun SubReplyDetailContent(
     val localConversationMode = conversationAnchor != null
     val effectiveConversationMode = isConversationMode || localConversationMode
     val activeConversationId = conversationAnchor?.rpid ?: conversationAnchorId
-    val showThreadedReplies = threadedRepliesEnabled && rootReply != null && !effectiveConversationMode
+    val showThreadedReplies = styleMorphState.displayedThreaded && rootReply != null && !effectiveConversationMode
     val threadConnectorColor = remember(appearance) { appearance.resolveThreadConnectorColor() }
     var collapsedBranches by remember(threadRootId, rootReply?.oid, targetReplyId) {
         mutableStateOf(emptySet<Long>())
@@ -1000,7 +1033,7 @@ internal fun SubReplyDetailContent(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 AppText(
-                                    modifier = if (threaded) Modifier.weight(1f) else Modifier,
+                                    modifier = Modifier.weight(1f),
                                     text = when {
                                         effectiveConversationMode ->
                                             resolveSubReplyConversationSectionTitle(replyCount = visibleReplies.size)
@@ -1012,9 +1045,10 @@ internal fun SubReplyDetailContent(
                                         )
                                     },
                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                    color = appearance.primaryTextColor
+                                    color = appearance.primaryTextColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
-                                if (!threaded) Spacer(modifier = Modifier.weight(1f))
                                 if (effectiveConversationMode && rootReply != null) {
                                     AppText(
                                         text = stringResource(R.string.w10v_back_all_replies),
@@ -1034,25 +1068,43 @@ internal fun SubReplyDetailContent(
                                     )
                                 } else if (rootReply != null) {
                                     Row(
-                                        modifier = Modifier
-                                            .testTag(SUB_REPLY_DETAIL_SORT_TAG)
-                                            .clickable(enabled = !isLoading) { onSortModeChange(sortMode.toggled()) }
-                                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                            .padding(horizontal = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                                     ) {
-                                        AppIcon(
-                                            imageVector = Icons.AutoMirrored.Outlined.Sort,
-                                            contentDescription = stringResource(R.string.w10v_switch_subreply_sort),
+                                        SubReplyStyleToggleButton(
+                                            threaded = threadedRepliesEnabled,
+                                            enabled = !isLoading,
                                             tint = appearance.sortTint,
-                                            modifier = Modifier.size(16.dp)
+                                            onToggle = {
+                                                val nextThreaded = !threadedRepliesEnabled
+                                                styleMorphState.requestAnimatedToggle()
+                                                collapsedBranches = emptySet()
+                                                styleMorphScope.launch {
+                                                    SettingsManager.setSubReplyThreadedEnabled(context, nextThreaded)
+                                                }
+                                            },
                                         )
-                                        AppText(
-                                            text = sortMode.label,
-                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                            color = appearance.sortTint
-                                        )
+                                        Row(
+                                            modifier = Modifier
+                                                .testTag(SUB_REPLY_DETAIL_SORT_TAG)
+                                                .clickable(enabled = !isLoading) { onSortModeChange(sortMode.toggled()) }
+                                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                                .padding(horizontal = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            AppIcon(
+                                                imageVector = Icons.AutoMirrored.Outlined.Sort,
+                                                contentDescription = stringResource(R.string.w10v_switch_subreply_sort),
+                                                tint = appearance.sortTint,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            AppText(
+                                                text = sortMode.label,
+                                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                                color = appearance.sortTint
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1070,16 +1122,22 @@ internal fun SubReplyDetailContent(
                     ) { index ->
                         val threadRow = page.threadRows.getOrNull(index)
                         val item = visibleReplies[threadRow?.sourceIndex ?: index]
+                        val itemMorphModifier = Modifier.subReplyStyleMorphLayer(
+                            state = styleMorphState,
+                            itemIndex = index,
+                            blurEnabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                                !lowBlurBudgetForced.value,
+                        )
                         MaybeDissolvableVideoCard(
                             isDissolving = pageActive && item.rpid in dissolvingIds,
                             onDissolveComplete = { if (pageActive) onDeleteComment?.invoke(item.rpid) },
                             cardId = "subreply_detail_${item.rpid}",
                             // 树状行共享连续的连接线，分支增减时跟随列表布局一次落位。
-                            modifier = if (threadRow == null) {
+                            modifier = (if (threadRow == null) {
                                 videoCommentItemModifier(animatePlacement = true).padding(bottom = 1.dp)
                             } else {
                                 Modifier
-                            },
+                            }).then(itemMorphModifier),
                         ) {
                             val backgroundColor by animateColorAsState(
                                 targetValue = if (item.rpid == highlightedTargetId) {
@@ -1267,5 +1325,225 @@ private fun resolveSubReplyDetailRowBindings(
         ),
         onToggleTopClick = { onToggleTopComment?.invoke(item) },
     )
+}
+
+private const val SUB_REPLY_STYLE_MORPH_OUT_MS = 85
+private const val SUB_REPLY_STYLE_MORPH_MAX_BLUR_DP = 7.5f
+private const val SUB_REPLY_STYLE_MORPH_EXIT_SHIFT_DP = 4f
+private const val SUB_REPLY_STYLE_MORPH_ENTER_SHIFT_DP = 7f
+private const val SUB_REPLY_STYLE_MORPH_VERTICAL_SHIFT_DP = 2.5f
+private const val SUB_REPLY_STYLE_MORPH_STAGGER_STEP = 0.055f
+private const val SUB_REPLY_STYLE_MORPH_MAX_STAGGER_INDEX = 5
+
+private val SubReplyStyleMorphExpandSpring = spring(
+    dampingRatio = 0.92f,
+    stiffness = 360f,
+    visibilityThreshold = 0.001f,
+)
+
+private class SubReplyStyleMorphState(
+    initialThreaded: Boolean,
+) {
+    var displayedThreaded by mutableStateOf(initialThreaded)
+    val morphProgress = Animatable(0f)
+    // +1f = 切向树状（向右展开缩进），-1f = 切回经典（向左收拢平铺）
+    var targetDirection: Float = if (initialThreaded) 1f else -1f
+    // true = 正在柔焦收束离场，false = 正在清晰对焦入场
+    var isExitingPhase: Boolean = false
+    internal var animateNextChange: Boolean = false
+
+    fun requestAnimatedToggle() {
+        animateNextChange = true
+    }
+}
+
+@Composable
+private fun rememberSubReplyStyleMorphState(
+    targetThreaded: Boolean,
+): SubReplyStyleMorphState {
+    val state = remember { SubReplyStyleMorphState(initialThreaded = targetThreaded) }
+    val motionAllowed = !LocalSystemReduceMotion.current && LocalComponentMotionEnabled.current
+    LaunchedEffect(targetThreaded, motionAllowed) {
+        if (state.displayedThreaded == targetThreaded) {
+            state.animateNextChange = false
+            if (state.morphProgress.value > 0f) {
+                state.isExitingPhase = false
+                if (motionAllowed) {
+                    state.morphProgress.animateTo(
+                        targetValue = 0f,
+                        animationSpec = SubReplyStyleMorphExpandSpring,
+                    )
+                } else {
+                    state.morphProgress.snapTo(0f)
+                }
+            }
+            return@LaunchedEffect
+        }
+        val shouldAnimate = state.animateNextChange && motionAllowed
+        state.animateNextChange = false
+        state.targetDirection = if (targetThreaded) 1f else -1f
+        if (!shouldAnimate) {
+            state.displayedThreaded = targetThreaded
+            state.isExitingPhase = false
+            state.morphProgress.snapTo(0f)
+            return@LaunchedEffect
+        }
+        state.isExitingPhase = true
+        state.morphProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(
+                durationMillis = SUB_REPLY_STYLE_MORPH_OUT_MS,
+                easing = AppMotionEasing.EmphasizedExit,
+            ),
+        )
+        state.displayedThreaded = targetThreaded
+        state.isExitingPhase = false
+        // 等待新布局完成首帧测量，避免切换帧吃掉弹簧起跑帧导致顿挫。
+        withFrameNanos { }
+        state.morphProgress.animateTo(
+            targetValue = 0f,
+            animationSpec = SubReplyStyleMorphExpandSpring,
+        )
+    }
+    return state
+}
+
+private class SubReplyStyleBlurCache {
+    private var lastRadius = -1f
+    private var cachedEffect: BlurEffect? = null
+
+    fun resolve(radiusPx: Float): BlurEffect? {
+        if (!radiusPx.isFinite() || radiusPx <= 0.1f) return null
+        val quantized = (kotlin.math.round(radiusPx * 2f) / 2f).coerceAtLeast(0.5f)
+        if (quantized != lastRadius) {
+            lastRadius = quantized
+            cachedEffect = BlurEffect(quantized, quantized, TileMode.Clamp)
+        }
+        return cachedEffect
+    }
+}
+
+@Composable
+private fun Modifier.subReplyStyleMorphLayer(
+    state: SubReplyStyleMorphState,
+    itemIndex: Int,
+    blurEnabled: Boolean,
+): Modifier {
+    val blurCache = remember { SubReplyStyleBlurCache() }
+    val staggerOffset = itemIndex.coerceIn(0, SUB_REPLY_STYLE_MORPH_MAX_STAGGER_INDEX) *
+        SUB_REPLY_STYLE_MORPH_STAGGER_STEP
+    return graphicsLayer {
+        val raw = state.morphProgress.value.coerceIn(0f, 1f)
+        if (raw > 0.001f) {
+            // 展开阶段对前几条可见项施加极轻级联相位，形成波纹对焦感；收束阶段同步收拢。
+            val p = if (state.isExitingPhase || staggerOffset <= 0f) {
+                raw
+            } else {
+                ((raw + staggerOffset * raw) / (1f + staggerOffset)).coerceIn(0f, 1f)
+            }
+            val dir = state.targetDirection
+            // 切向树状：离场向左微退，入场从左向右轻推入槽；切回经典反向。不缩放纵高以保持竖线连续。
+            val shiftDp = if (state.isExitingPhase) {
+                -dir * SUB_REPLY_STYLE_MORPH_EXIT_SHIFT_DP * p
+            } else {
+                -dir * SUB_REPLY_STYLE_MORPH_ENTER_SHIFT_DP * p
+            }
+            translationX = shiftDp * density
+            translationY = if (state.isExitingPhase) {
+                0f
+            } else {
+                SUB_REPLY_STYLE_MORPH_VERTICAL_SHIFT_DP * density * p
+            }
+            // 透明度先于尾段恢复 1f，避免最后几帧文字发灰。
+            val alphaProgress = ((p - 0.12f) / 0.88f).coerceIn(0f, 1f)
+            alpha = 1f - 0.24f * alphaProgress
+            // 光学柔焦使用 SoftClear 曲线：先保留柔焦掩护布局切换，再柔和清焦。
+            renderEffect = if (blurEnabled) {
+                val blurWeight = AppMotionEasing.SoftClear.transform(p)
+                blurCache.resolve(SUB_REPLY_STYLE_MORPH_MAX_BLUR_DP * density * blurWeight)
+            } else {
+                null
+            }
+        } else {
+            translationX = 0f
+            translationY = 0f
+            alpha = 1f
+            renderEffect = null
+        }
+    }
+}
+
+@Composable
+private fun SubReplyStyleToggleButton(
+    threaded: Boolean,
+    enabled: Boolean,
+    tint: Color,
+    onToggle: () -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    val motionAllowed = !LocalSystemReduceMotion.current && LocalComponentMotionEnabled.current
+    val toggleDescription = stringResource(R.string.sub_reply_style_toggle_desc)
+    val currentStyleName = stringResource(
+        if (threaded) R.string.sub_reply_style_tree else R.string.sub_reply_style_classic
+    )
+    Row(
+        modifier = Modifier
+            .testTag(SUB_REPLY_DETAIL_STYLE_TOGGLE_TAG)
+            .clip(RoundedCornerShape(8.dp))
+            .semantics(mergeDescendants = true) {
+                contentDescription = "$toggleDescription，$currentStyleName"
+            }
+            .clickable(enabled = enabled, role = Role.Button) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onToggle()
+            }
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        AnimatedContent(
+            targetState = threaded,
+            transitionSpec = {
+                if (!motionAllowed) {
+                    fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                } else {
+                    val direction = if (targetState) 1 else -1
+                    (fadeIn(tween(180, easing = AppMotionEasing.EmphasizedEnter)) +
+                        scaleIn(initialScale = 0.88f, animationSpec = tween(180, easing = AppMotionEasing.EmphasizedEnter)) +
+                        slideInVertically(tween(180, easing = AppMotionEasing.EmphasizedEnter)) { direction * it / 4 }) togetherWith
+                        (fadeOut(tween(110, easing = AppMotionEasing.EmphasizedExit)) +
+                            scaleOut(targetScale = 0.88f, animationSpec = tween(110, easing = AppMotionEasing.EmphasizedExit)) +
+                            slideOutVertically(tween(110, easing = AppMotionEasing.EmphasizedExit)) { -direction * it / 4 })
+                }
+            },
+            label = "subReplyStyleToggleContent",
+        ) { isThreaded ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                AppIcon(
+                    imageVector = if (isThreaded) {
+                        ImageVector.vectorResource(R.drawable.ph_tree_structure_24)
+                    } else {
+                        Icons.AutoMirrored.Outlined.ViewList
+                    },
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(16.dp),
+                )
+                AppText(
+                    text = stringResource(
+                        if (isThreaded) R.string.sub_reply_style_short_tree
+                        else R.string.sub_reply_style_short_classic
+                    ),
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                    color = tint,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
 }
 

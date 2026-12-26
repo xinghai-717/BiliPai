@@ -315,7 +315,13 @@ private fun LiveAreaRoomPage(
     val visibleRooms = remember(state.rooms, filterSnapshot) {
         val rules = filterSnapshot ?: return@remember state.rooms
         state.rooms.filter { room ->
-            rules.liveBlockMatch(room.title, room.uname, room.areaName, ignoreAreas = rules.liveAreaBlocksRecommendOnly) == null
+            rules.liveBlockMatch(
+                title = room.title,
+                upName = room.uname,
+                areaName = room.areaName,
+                parentAreaName = room.parentName,
+                ignoreAreas = rules.liveAreaBlocksRecommendOnly,
+            ) == null
         }
     }
     LaunchedEffect(state.rooms, filterSnapshot) {
@@ -325,6 +331,7 @@ private fun LiveAreaRoomPage(
                 room.title,
                 room.uname,
                 room.areaName,
+                room.parentName,
                 ignoreAreas = rules.liveAreaBlocksRecommendOnly,
             ) ?: return@forEach
             recordFilteredLiveRoom(room, match.first.reason, match.second)

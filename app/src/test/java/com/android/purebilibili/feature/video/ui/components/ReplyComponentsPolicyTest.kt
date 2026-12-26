@@ -950,7 +950,7 @@ class ReplyComponentsPolicyTest {
         assertEquals(12, policy.horizontalPaddingDp)
         assertEquals(36, policy.avatarSizeDp)
         assertEquals(8, policy.avatarContentSpacingDp)
-        assertEquals(40, policy.actionButtonSizeDp)
+        assertEquals(48, policy.actionButtonSizeDp)
         assertEquals(64, policy.decorationWidthReserveDp)
         assertEquals(56, policy.dividerStartPaddingDp)
         assertEquals(
@@ -958,11 +958,11 @@ class ReplyComponentsPolicyTest {
             resolveReplyItemTextColumnWidthDp(containerWidthDp = 360, policy = policy)
         )
         assertEquals(
-            40,
+            48,
             resolveReplyItemHeaderEndPaddingDp(hasBiliPaiDecoration = false, policy = policy)
         )
         assertEquals(
-            104,
+            112,
             resolveReplyItemHeaderEndPaddingDp(hasBiliPaiDecoration = true, policy = policy)
         )
         assertEquals(

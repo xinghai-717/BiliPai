@@ -1479,6 +1479,9 @@
             <meta-data
                 android:name="androidx.profileinstaller.ProfileInstallerInitializer"
                 tools:node="remove" />
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                tools:node="remove" />
         </provider>
         <!-- BEGIN BILIPAI THEME ICON PALETTE -->
         <activity android:name=".MainActivitySplashBiliPaiTheme000"

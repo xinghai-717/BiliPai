@@ -91,14 +91,21 @@ internal fun shouldRefreshLauncherIconForNightModeChange(
 
 //  实现 SingletonImageLoader.Factory 以提供自定义 Coil 配置
 //  实现 ComponentCallbacks2 响应系统内存警告
-class PureApplication : Application(), SingletonImageLoader.Factory, ComponentCallbacks2 {
+class PureApplication :
+    Application(),
+    SingletonImageLoader.Factory,
+    ComponentCallbacks2,
+    androidx.work.Configuration.Provider {
+
+    override val workManagerConfiguration: androidx.work.Configuration
+        get() = androidx.work.Configuration.Builder().build()
     
     companion object {
         lateinit var instance: PureApplication
             private set
 
         private val STARTUP_PREWARM_PREFS_NAMES = arrayOf(
-            "enhanced_diagnostic_log",
+            "diagnostic_logging",
             "user_agreement",
             "player_settings_cache",
             "app_prefs",
@@ -156,6 +163,8 @@ class PureApplication : Application(), SingletonImageLoader.Factory, ComponentCa
                 // Give the returning main window time to reach STARTED.
                 delay(700)
                 if (BackgroundManager.isInBackground && !WebHostBridgeProvider.hasVisibleWebWindow) {
+                    com.android.purebilibili.feature.video.player.MiniPlayerManager.getInstanceOrNull()
+                        ?.onEnterBackground()
                     trimAfterAppBackgrounded()
                 }
             }
@@ -193,7 +202,7 @@ class PureApplication : Application(), SingletonImageLoader.Factory, ComponentCa
         deepBackgroundTrimJob = AppScope.ioScope.launch {
             delay(DEEP_BACKGROUND_TRIM_DELAY_MS)
             val shouldEvictIdleConnections = kotlinx.coroutines.withContext(Dispatchers.Main.immediate) {
-                if (!canReleaseBackgroundVisuals()) return@withContext false
+                if (!canReleaseBackgroundVisuals()) return@withContext null
                 val miniPlayer = com.android.purebilibili.feature.video.player.MiniPlayerManager.getInstanceOrNull()
                 releaseTransitionVisualCaches()
                 releaseBackgroundPageImages()
@@ -212,6 +221,9 @@ class PureApplication : Application(), SingletonImageLoader.Factory, ComponentCa
                 )
                 miniPlayer?.needsPlaybackConnections() != true
             }
+            if (shouldEvictIdleConnections == null) return@launch
+            com.android.purebilibili.feature.comment.dualengine.DualEngineLocalOnnx.release()
+            com.android.purebilibili.feature.cast.LocalProxyServer.stopIfIdle()
             if (shouldEvictIdleConnections) {
                 NetworkModule.evictIdleConnections()
                 if (com.android.purebilibili.core.store.hasPendingLauncherIconSync(this@PureApplication)) {
@@ -307,8 +319,10 @@ class PureApplication : Application(), SingletonImageLoader.Factory, ComponentCa
             .memoryCachePolicy(CachePolicy.ENABLED)
             .diskCachePolicy(CachePolicy.ENABLED)
             // 保留完整颜色精度；内存由按显示尺寸采样和缓存预算控制。
+            // 全局默认关闭 Coil 淡入，避免非首页滚动列表产生双 Painter 合成与减动效冲突；
+            // 需要淡入的场景由各自组件按需控制。
             .allowRgb565(false)
-            .crossfade(true)
+            .crossfade(false)
             .build()
             .also {
                 _imageLoader = it
@@ -456,6 +470,7 @@ class PureApplication : Application(), SingletonImageLoader.Factory, ComponentCa
         applyThemePreference()
         
         super.onCreate()
+        // 避免冷启动在主线程同步执行 ConnectivityManager Binder IPC 与 data_saver SP 加载。
         com.android.purebilibili.core.store.DataSaverState.get(this)
         initializeNormalRuntime()
     }
@@ -491,6 +506,8 @@ class PureApplication : Application(), SingletonImageLoader.Factory, ComponentCa
                 }
                 com.android.purebilibili.feature.home.HomeUpAvatarCacheStore.trimMemoryForBackground()
                 releaseRebuildableMemoryCaches()
+                com.android.purebilibili.feature.comment.dualengine.DualEngineLocalOnnx.release()
+                com.android.purebilibili.feature.cast.LocalProxyServer.stopIfIdle()
                 // 预警只清可重建缓存，不重置播放器、音频会话、画中画或活跃网络连接。
             },
             checkpoint = {
@@ -881,6 +898,10 @@ class PureApplication : Application(), SingletonImageLoader.Factory, ComponentCa
                 com.android.purebilibili.feature.home.HomeUpAvatarCacheStore.trimMemoryForBackground()
             }
             releaseRebuildableMemoryCaches()
+            AppScope.ioScope.launch {
+                com.android.purebilibili.feature.comment.dualengine.DualEngineLocalOnnx.release()
+                com.android.purebilibili.feature.cast.LocalProxyServer.stopIfIdle()
+            }
         }
 
         // 释放 OkHttp 空闲连接与 socket 缓冲；没有活跃的后台音频播放时才做。
@@ -941,7 +962,9 @@ class PureApplication : Application(), SingletonImageLoader.Factory, ComponentCa
         )
         releaseTransitionVisualCaches()
         releaseBackgroundPageImages()
-        com.android.purebilibili.feature.video.screen.releaseBackgroundReturnCards()
+        if (canReleaseBackgroundVisuals()) {
+            com.android.purebilibili.feature.video.screen.releaseBackgroundReturnCards()
+        }
         _imageLoader?.memoryCache?.clear()
         com.android.purebilibili.core.plugin.feed.PublicContentImageLoader.clearMemoryCache()
         if (canReleaseBackgroundVisuals()) {
@@ -951,6 +974,10 @@ class PureApplication : Application(), SingletonImageLoader.Factory, ComponentCa
         }
         com.android.purebilibili.feature.home.HomeUpAvatarCacheStore.trimMemoryForBackground()
         releaseRebuildableMemoryCaches()
+        AppScope.ioScope.launch {
+            com.android.purebilibili.feature.comment.dualengine.DualEngineLocalOnnx.release()
+            com.android.purebilibili.feature.cast.LocalProxyServer.stopIfIdle()
+        }
         if (plan.notifyPlayerHeavyOptimization) {
             com.android.purebilibili.feature.video.player.MiniPlayerManager
                 .getInstanceOrNull()

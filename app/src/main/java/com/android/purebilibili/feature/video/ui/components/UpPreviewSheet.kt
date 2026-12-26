@@ -392,14 +392,11 @@ fun UpPreviewSheet(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    // key 与行分组必须在这里按当前 videos 计算：该 lambda 由 LazyGrid 的派生状态
+                    // key 必须在这里按当前 videos 计算：该 lambda 由 LazyGrid 的派生状态
                     // 执行，可能早于重组读到新的 videos，组合阶段缓存的旧 key 列表会与条目数错位。
                     val videoKeys = videos.mapIndexed { index, item ->
                         resolveIndexedVideoLazyKey(namespace = "up_preview_video", index = index, bvid = item.bvid)
                     }
-                    val alignedRows = if (alignVideos) {
-                        com.android.purebilibili.feature.home.resolveHomeFeedAlignedRows(videos.size, 2)
-                    } else emptyList()
                     item(
                         key = "up_preview_header",
                         span = { GridItemSpan(maxLineSpan) },
@@ -472,22 +469,7 @@ fun UpPreviewSheet(
                                     },
                                 )
                             }
-                            if (!alignVideos) {
-                                itemsIndexed(videos, key = { index, _ -> videoKeys[index] }, contentType = { _, _ -> "up_preview_video" }) { index, _ -> renderVideo(index, Modifier) }
-                            } else {
-                                alignedRows.forEach { row ->
-                                    item(key = "up_preview_row_${videoKeys[row.first]}", contentType = "up_preview_row", span = { GridItemSpan(maxLineSpan) }) {
-                                        com.android.purebilibili.feature.home.HomeAlignedVideoRow(
-                                            indices = row,
-                                            itemKeys = videoKeys,
-                                            columns = 2,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                            modifier = Modifier.fillMaxWidth(),
-                                            content = renderVideo,
-                                        )
-                                    }
-                                }
-                            }
+                            itemsIndexed(videos, key = { index, _ -> videoKeys[index] }, contentType = { _, _ -> "up_preview_video" }) { index, _ -> renderVideo(index, Modifier) }
                         }
                     }
                 }
@@ -726,10 +708,10 @@ private fun UpPreviewVideoCard(
             text = item.title,
             color = colors.titleColor,
             style = contentTypography.title,
+            minLines = if (bottomAligned) videoCardTitleMaxLines().coerceIn(1, 2) else 1,
             maxLines = videoCardTitleMaxLines(),
             overflow = videoCardTitleOverflow(),
         )
-        if (bottomAligned) Spacer(Modifier.weight(1f))
         if (item.createdAtSeconds > 0L) {
             Spacer(Modifier.height(2.dp))
             AppText(

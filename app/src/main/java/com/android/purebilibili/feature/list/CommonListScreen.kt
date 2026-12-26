@@ -601,39 +601,10 @@ fun CommonListScreen(
         }
     }
 
-    LaunchedEffect(historyViewModel, historyContentFilter, isCurrentPage) {
-        if (isCurrentPage) {
-            historyViewModel?.setHistoryListType(resolveHistoryListType(historyContentFilter))
-        }
-    }
-
-    LaunchedEffect(
-        historyViewModel,
-        historyContentFilter,
-        state.isLoading,
-        state.error,
-        state.loadMoreError,
-        state.items.size,
-        visibleHistoryItems.size,
-        historyHasMore,
-        historyIsLoadingMore,
-        isCurrentPage,
-    ) {
-        if (
-            isCurrentPage && historyViewModel != null &&
-            !state.isLoading &&
-            state.error == null &&
-            state.loadMoreError == null &&
-            shouldLoadMoreHistoryFilterResults(
-                filter = historyContentFilter,
-                filteredItemCount = visibleHistoryItems.size,
-                hasMore = historyHasMore,
-                isLoading = historyIsLoadingMore
-            )
-        ) {
-            historyViewModel.loadMore()
-        }
-    }
+    HistoryFilterPagingEffects(
+        historyViewModel, historyContentFilter, state, visibleHistoryItems.size,
+        historyHasMore, historyIsLoadingMore, isCurrentPage,
+    )
 
     LaunchedEffect(state.items, historyViewModel, isHistoryBatchMode) {
         if (historyViewModel == null) return@LaunchedEffect
@@ -3589,60 +3560,21 @@ internal fun CommonListContent(
     } else {
         null
     }
-    if (error != null && items.isEmpty() && !showInitialSkeleton) {
-        Column(
-            modifier = emptyViewportModifier,
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = if (headerContent == null) Arrangement.Center else Arrangement.spacedBy(16.dp)
-        ) {
-            headerContent?.invoke()
-            AppText(
-                text = error,
-                color = AppContentColors.secondaryText(),
-                style = MaterialTheme.typography.bodyMedium
-            )
-            if (onRetry != null) {
-                Spacer(modifier = Modifier.height(AppSpacingTokens.Medium))
-                AppButton(onClick = onRetry) {
-                    AppText(stringResource(R.string.common_retry))
-                }
-            }
-        }
-    } else if (items.isEmpty() && loadMoreError != null && onRetryLoadMore != null && !showInitialSkeleton) {
-        Box(modifier = emptyViewportModifier, contentAlignment = Alignment.Center) {
-            ListLoadError(
-                message = stringResource(R.string.pm_lst_load_more_err, loadMoreError),
-                onRetry = onRetryLoadMore,
-                modifier = Modifier.fillMaxWidth().padding(AppSpacingTokens.Medium),
-            )
-        }
-    } else if (items.isEmpty() && !showInitialSkeleton) {
-        if (headerContent != null) {
-            Column(
-                modifier = emptyViewportModifier
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = gridOuterPaddingDp.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                headerContent()
-                com.android.purebilibili.core.ui.EmptyState(message = stringResource(R.string.pm_lst_no_data))
-            }
-        } else {
-            Box(modifier = emptyViewportModifier, contentAlignment = Alignment.Center) {
-                com.android.purebilibili.core.ui.EmptyState(message = stringResource(R.string.pm_lst_no_data))
-            }
-        }
+    if (items.isEmpty() && !showInitialSkeleton) {
+        CommonListEmptyContent(
+            emptyViewportModifier, headerContent, gridOuterPaddingDp.dp, error, onRetry,
+            loadMoreError, onRetryLoadMore,
+        )
     } else {
         val filteredItems = androidx.compose.runtime.remember(items, searchQuery) {
             filterCommonListVideosByQuery(items, searchQuery)
         }
-        val renderKeys = androidx.compose.runtime.remember(filteredItems) {
+        val renderKeys = androidx.compose.runtime.remember(filteredItems, resolveHistoryItemKey) {
             resolveCommonListRenderKeys(filteredItems.map(resolveHistoryItemKey))
         }
         val alignRows = columns > 1 && !com.android.purebilibili.core.ui.LocalFullVideoCardContentVisible.current
-        val alignedRows = remember(filteredItems, renderKeys, columns) {
-            resolveCommonListAlignedRows(filteredItems, renderKeys, columns)
+        val alignedRows = remember(filteredItems, renderKeys, columns, alignRows) {
+            if (alignRows) resolveCommonListAlignedRows(filteredItems, renderKeys, columns) else emptyList()
         }
         val favoriteDragResources = remember(filteredItems, renderKeys, onFavoriteDragSelectionChange != null) {
             if (onFavoriteDragSelectionChange == null) emptyMap() else buildMap {
@@ -3654,38 +3586,15 @@ internal fun CommonListContent(
             }
         }
         val favoriteDragRows = remember(alignedRows, renderKeys, favoriteDragResources, alignRows) {
-            if (!alignRows) emptyMap() else alignedRows.filterNot { it.fullWidth }.associate { row ->
+            if (!alignRows || favoriteDragResources.isEmpty()) emptyMap() else alignedRows.filterNot { it.fullWidth }.associate { row ->
                 row.key to row.indices.map { favoriteDragResources[renderKeys[it]] }
             }
         }
         val gridSpacingPx = with(LocalDensity.current) { gridItemSpacingDp.dp.roundToPx().toFloat() }
-        LaunchedEffect(
-            searchPaginationFallbackEnabled,
-            allowAutomaticLoadMore,
-            searchQuery,
-            items.size,
-            filteredItems.size,
-            isLoading,
-            error,
-            loadMoreError,
-            hasMoreSearchResults,
-            isLoadingMoreSearchResults
-        ) {
-            if (
-                allowAutomaticLoadMore && searchPaginationFallbackEnabled &&
-                !isLoading &&
-                error == null &&
-                loadMoreError == null &&
-                shouldLoadMoreCommonListSearchResults(
-                    searchQuery = searchQuery,
-                    filteredItemCount = filteredItems.size,
-                    hasMore = hasMoreSearchResults,
-                    isLoadingMore = isLoadingMoreSearchResults
-                )
-            ) {
-                onLoadMore()
-            }
-        }
+        CommonListSearchPagingEffect(
+            searchPaginationFallbackEnabled, allowAutomaticLoadMore, searchQuery, items.size, filteredItems.size,
+            isLoading, error, loadMoreError, hasMoreSearchResults, isLoadingMoreSearchResults, onLoadMore,
+        )
 
         if (filteredItems.isEmpty() && searchQuery.isNotEmpty()) {
              Box(emptyViewportModifier, contentAlignment = Alignment.Center) {
@@ -3732,6 +3641,7 @@ internal fun CommonListContent(
             val baseCommonListCardStyleConfig = remember(
                 columns,
                 alignRows,
+                isHistoryPersonalList,
                 cardMotionTier,
                 cardTransitionEnabled,
                 videoCardAppearance,
@@ -3756,7 +3666,7 @@ internal fun CommonListContent(
                     coverAspectRatio = cardLayout.coverAspectRatio,
                     compactMetadata = cardLayout.compactMetadata,
                     compactCornerFooter = true,
-                    bottomAlignedMetadata = alignRows,
+                    bottomAlignedMetadata = alignRows && isHistoryPersonalList,
                     homeDurationStyle = homeDurationStyle,
                     compactStatsOnCover = compactStatsOnCover,
                     showPublishTime = showPublishTime,
@@ -3806,8 +3716,6 @@ internal fun CommonListContent(
                         onSelectionChange = { onFavoriteDragSelectionChange?.invoke(it) },
                     )
             ) LazyVerticalStaggeredGrid@{
-                val renderKeys = resolveCommonListRenderKeys(filteredItems.map(resolveHistoryItemKey))
-                val alignedRows = resolveCommonListAlignedRows(filteredItems, renderKeys, columns)
                 // 首屏骨架直接铺在内容网格里：与真实卡片共用同一个 gridState 与同一种
                 // contentPadding / 列数，数据到达时是 item 原地替换，网格本身不重建。
                 // （显式标签：LazyVerticalStaggeredGrid 是 AppLazyVerticalStaggeredGrid 的导入别名，避免隐式
@@ -4144,33 +4052,34 @@ internal fun CommonListContent(
                         )
                     }
                 } else {
-                    alignedRows.forEach { row ->
-                        item(
-                            key = row.key,
-                            contentType = if (row.fullWidth) "collection_resource" else "aligned_video_row",
-                            span = StaggeredGridItemSpan.FullLine,
-                        ) {
-                            if (row.fullWidth) {
-                                renderCard(
-                                    row.indices.first,
-                                    asyncStaggeredItemMotion(
-                                        listMotionPhase,
-                                        enabled = cardAnimationEnabled,
-                                    ),
-                                )
-                            } else {
-                                com.android.purebilibili.feature.home.HomeAlignedVideoRow(
-                                    indices = row.indices,
-                                    itemKeys = renderKeys,
-                                    columns = columns,
-                                    horizontalArrangement = Arrangement.spacedBy(gridItemSpacingDp.dp),
-                                    modifier = asyncStaggeredItemMotion(
-                                        listMotionPhase,
-                                        enabled = cardAnimationEnabled,
-                                    ).fillMaxWidth(),
-                                    content = renderCard,
-                                )
-                            }
+                    items(
+                        count = alignedRows.size,
+                        key = { alignedRows[it].key },
+                        contentType = { if (alignedRows[it].fullWidth) "collection_resource" else "aligned_video_row" },
+                        span = { StaggeredGridItemSpan.FullLine },
+                    ) { rowIndex ->
+                        val row = alignedRows[rowIndex]
+                        if (row.fullWidth) {
+                            renderCard(
+                                row.indices.first,
+                                asyncStaggeredItemMotion(
+                                    listMotionPhase,
+                                    enabled = cardAnimationEnabled,
+                                ),
+                            )
+                        } else {
+                            com.android.purebilibili.feature.home.HomeAlignedVideoRow(
+                                indices = row.indices,
+                                itemKeys = renderKeys,
+                                columns = columns,
+                                horizontalArrangement = Arrangement.spacedBy(gridItemSpacingDp.dp),
+                                equalizeHeights = isHistoryPersonalList,
+                                modifier = asyncStaggeredItemMotion(
+                                    listMotionPhase,
+                                    enabled = cardAnimationEnabled,
+                                ).fillMaxWidth(),
+                                content = renderCard,
+                            )
                         }
                     }
                 }
@@ -5552,4 +5461,149 @@ private fun rememberCommonListScrollAndBackToTopState(
         }
     }
     return result
+}
+
+@Composable
+private fun HistoryFilterPagingEffects(
+    historyViewModel: HistoryViewModel?,
+    historyContentFilter: HistoryContentFilter,
+    state: ListUiState,
+    visibleItemCount: Int,
+    historyHasMore: Boolean,
+    historyIsLoadingMore: Boolean,
+    isCurrentPage: Boolean,
+) {
+    LaunchedEffect(historyViewModel, historyContentFilter, isCurrentPage) {
+        if (isCurrentPage) {
+            historyViewModel?.setHistoryListType(resolveHistoryListType(historyContentFilter))
+        }
+    }
+
+    LaunchedEffect(
+        historyViewModel,
+        historyContentFilter,
+        state.isLoading,
+        state.error,
+        state.loadMoreError,
+        state.items.size,
+        visibleItemCount,
+        historyHasMore,
+        historyIsLoadingMore,
+        isCurrentPage,
+    ) {
+        if (
+            isCurrentPage && historyViewModel != null &&
+            !state.isLoading &&
+            state.error == null &&
+            state.loadMoreError == null &&
+            shouldLoadMoreHistoryFilterResults(
+                filter = historyContentFilter,
+                filteredItemCount = visibleItemCount,
+                hasMore = historyHasMore,
+                isLoading = historyIsLoadingMore
+            )
+        ) {
+            historyViewModel.loadMore()
+        }
+    }
+}
+
+@Composable
+private fun CommonListEmptyContent(
+    emptyViewportModifier: Modifier,
+    headerContent: (@Composable () -> Unit)?,
+    outerPadding: androidx.compose.ui.unit.Dp,
+    error: String?,
+    onRetry: (() -> Unit)?,
+    loadMoreError: String?,
+    onRetryLoadMore: (() -> Unit)?,
+) {
+    if (error != null) {
+        Column(
+            modifier = emptyViewportModifier,
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = if (headerContent == null) Arrangement.Center else Arrangement.spacedBy(16.dp)
+        ) {
+            headerContent?.invoke()
+            AppText(
+                text = error,
+                color = AppContentColors.secondaryText(),
+                style = MaterialTheme.typography.bodyMedium
+            )
+            if (onRetry != null) {
+                Spacer(modifier = Modifier.height(AppSpacingTokens.Medium))
+                AppButton(onClick = onRetry) {
+                    AppText(stringResource(R.string.common_retry))
+                }
+            }
+        }
+    } else if (loadMoreError != null && onRetryLoadMore != null) {
+        Box(modifier = emptyViewportModifier, contentAlignment = Alignment.Center) {
+            ListLoadError(
+                message = stringResource(R.string.pm_lst_load_more_err, loadMoreError),
+                onRetry = onRetryLoadMore,
+                modifier = Modifier.fillMaxWidth().padding(AppSpacingTokens.Medium),
+            )
+        }
+    } else {
+        if (headerContent != null) {
+            Column(
+                modifier = emptyViewportModifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = outerPadding),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                headerContent()
+                com.android.purebilibili.core.ui.EmptyState(message = stringResource(R.string.pm_lst_no_data))
+            }
+        } else {
+            Box(modifier = emptyViewportModifier, contentAlignment = Alignment.Center) {
+                com.android.purebilibili.core.ui.EmptyState(message = stringResource(R.string.pm_lst_no_data))
+            }
+        }
+    }
+}
+
+@Composable
+private fun CommonListSearchPagingEffect(
+    searchPaginationFallbackEnabled: Boolean,
+    allowAutomaticLoadMore: Boolean,
+    searchQuery: String,
+    totalCount: Int,
+    filteredCount: Int,
+    isLoading: Boolean,
+    error: String?,
+    loadMoreError: String?,
+    hasMoreSearchResults: Boolean,
+    isLoadingMoreSearchResults: Boolean,
+    onLoadMore: () -> Unit,
+) {
+    LaunchedEffect(
+        searchPaginationFallbackEnabled,
+        allowAutomaticLoadMore,
+        searchQuery,
+        totalCount,
+        filteredCount,
+        isLoading,
+        error,
+        loadMoreError,
+        hasMoreSearchResults,
+        isLoadingMoreSearchResults
+    ) {
+        if (
+            allowAutomaticLoadMore && searchPaginationFallbackEnabled &&
+            !isLoading &&
+            error == null &&
+            loadMoreError == null &&
+            shouldLoadMoreCommonListSearchResults(
+                searchQuery = searchQuery,
+                filteredItemCount = filteredCount,
+                hasMore = hasMoreSearchResults,
+                isLoadingMore = isLoadingMoreSearchResults
+            )
+        ) {
+            onLoadMore()
+        }
+    }
 }

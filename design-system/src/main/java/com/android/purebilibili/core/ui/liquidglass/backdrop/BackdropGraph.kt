@@ -98,13 +98,10 @@ fun rememberBackdropGraphSource(
     }
     val foldablePaused = LocalFoldableChromeBackdropPaused.current
     val qualityTierState = LocalGlassQualityTier.current
-    val realtimeAllowed by remember(qualityTierState) {
-        androidx.compose.runtime.derivedStateOf { qualityTierState.value.allowsRealtimeBackdrop }
-    }
     controller.updateEnvironment(
         recordingAllowed = recordingAllowed,
         foldablePaused = foldablePaused,
-        qualityTier = if (realtimeAllowed) GlassQualityTier.T3_FULL else GlassQualityTier.T0_SAFE,
+        qualityTier = qualityTierState.value,
     )
     if (alwaysActive) {
         val permanentToken = remember { Any() }

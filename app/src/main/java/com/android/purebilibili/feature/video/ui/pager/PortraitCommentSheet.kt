@@ -16,7 +16,7 @@ fun PortraitCommentSheet(
     commentViewModel: VideoCommentViewModel,
     aid: Long,
     upMid: Long = 0,
-    expectedReplyCount: Int = 0,
+    expectedReplyCount: Int? = null,
     emoteMap: Map<String, String> = emptyMap(),
     maxTimestampMs: Long? = null,
     onRootCommentClick: (() -> Unit)? = null,

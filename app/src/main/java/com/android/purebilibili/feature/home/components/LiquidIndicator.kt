@@ -180,9 +180,14 @@ internal fun LiquidIndicator(
                 val st = latestStyleTuning.value
                 val rt = latestResolvedTuning.value
                 val lp = latestLensProfile.value
-                val blurRadius = st.idleBlurRadius * (0.06f + rt.progress * 0.94f)
+                val tierBlurScale = if (tier == com.android.purebilibili.core.ui.liquidglass.policy.GlassQualityTier.T1_LIGHT) {
+                    0.65f
+                } else {
+                    1f
+                }
+                val blurRadius = st.idleBlurRadius * (0.06f + rt.progress * 0.94f) * tierBlurScale
                 blur(blurRadius, blurRadius)
-                if (lp.shouldRefract && rt.refractionAmount > 0.5f) {
+                if (tier.allowsRefraction && lp.shouldRefract && rt.refractionAmount > 0.5f) {
                     lens(
                         refractionHeight = lp.refractionHeight *
                             latestLensHeightScale.value.coerceIn(0.1f, 1f) *
@@ -358,9 +363,14 @@ fun SimpleLiquidIndicator(
                 val st = latestStyleTuning.value
                 val rt = latestResolvedTuning.value
                 val lp = latestLensProfile.value
-                val blurRadius = st.idleBlurRadius * (0.06f + rt.progress * 0.94f)
+                val tierBlurScale = if (tier == com.android.purebilibili.core.ui.liquidglass.policy.GlassQualityTier.T1_LIGHT) {
+                    0.65f
+                } else {
+                    1f
+                }
+                val blurRadius = st.idleBlurRadius * (0.06f + rt.progress * 0.94f) * tierBlurScale
                 blur(blurRadius, blurRadius)
-                if (lp.shouldRefract && rt.refractionAmount > 0.5f) {
+                if (tier.allowsRefraction && lp.shouldRefract && rt.refractionAmount > 0.5f) {
                     lens(
                         refractionHeight = lp.refractionHeight *
                             blendFloat(1f, 0.35f, rt.progress) *

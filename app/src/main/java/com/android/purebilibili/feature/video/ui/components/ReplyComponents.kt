@@ -293,15 +293,16 @@ internal object TransparentBoundsCropTransformation : Transformation() {
         var top = input.height
         var right = -1
         var bottom = -1
+        // Keep the official artwork scale without a JNI call for each pixel.
+        val row = IntArray(input.width)
         for (y in 0 until input.height) {
-            for (x in 0 until input.width) {
-                if ((input.getPixel(x, y) ushr 24) > 4) {
-                    left = minOf(left, x)
-                    top = minOf(top, y)
-                    right = maxOf(right, x)
-                    bottom = maxOf(bottom, y)
-                }
-            }
+            input.getPixels(row, 0, row.size, 0, y, row.size, 1)
+            val start = row.indexOfFirst { (it ushr 24) > 4 }
+            if (start < 0) continue
+            left = minOf(left, start)
+            top = minOf(top, y)
+            right = maxOf(right, row.indexOfLast { (it ushr 24) > 4 })
+            bottom = y
         }
         if (right < left || bottom < top) return input
 
@@ -338,7 +339,7 @@ internal fun resolveReplyItemLayoutPolicy(): ReplyItemLayoutPolicy {
         horizontalPaddingDp = 12,
         avatarSizeDp = 36,
         avatarContentSpacingDp = 8,
-        actionButtonSizeDp = 40,
+        actionButtonSizeDp = 48,
         decorationWidthReserveDp = 64,
         decorationImageWidthDp = 44,
         decorationImageHeightDp = 36,
@@ -440,12 +441,13 @@ private fun rememberReplyEmoteUrls(content: ReplyContent, emoteMap: Map<String, 
 private fun replyEmoteInlineContent(
     context: android.content.Context,
     url: String,
-    respectPageVisibility: Boolean = false,
+    respectPageVisibility: Boolean = true,
 ): InlineTextContent {
     val request = ImageRequest.Builder(context)
         .data(url)
         .size(128, 128)
-        .crossfade(true)
+        .precision(coil3.size.Precision.INEXACT)
+        .crossfade(false)
         .build()
     return InlineTextContent(
         Placeholder(
@@ -1784,18 +1786,16 @@ fun ReplyItemView(
     } else {
         null
     }
-    val sailingCardBgs = if (showResolvedIdentityDecorations) {
-        resolveFanGroupDecorationCardBgs(item.member)
-    } else {
-        emptyList()
-    }
-    val fanGroupVisual = if (showResolvedIdentityDecorations) {
-        resolveFanGroupVisualFromMemberAndSailing(
-            member = item.member,
-            cardBgs = sailingCardBgs
-        )
-    } else {
-        null
+    val fanGroupVisual = remember(item.member, showResolvedIdentityDecorations) {
+        if (showResolvedIdentityDecorations) {
+            val sailingCardBgs = resolveFanGroupDecorationCardBgs(item.member)
+            resolveFanGroupVisualFromMemberAndSailing(
+                member = item.member,
+                cardBgs = sailingCardBgs
+            )
+        } else {
+            null
+        }
     }
     val biliPaiDecoration = fanGroupVisual
     val replyOfficialBadge = remember(item.member.officialVerify) {
@@ -1857,7 +1857,13 @@ fun ReplyItemView(
     // 入口不同决定菜单项集合：长按正文走精简白名单，三点按钮保留完整菜单。
     var actionSheetFromLongPress by remember(item.rpid) { mutableStateOf(false) }
     val glassActionsAvailable = com.android.purebilibili.core.ui.components.appGlassMenuAvailable()
-    val actionButtonSource = com.android.purebilibili.core.ui.components.rememberAppGlassMenuSource()
+    val actionButtonSource = if (glassActionsAvailable) {
+        com.android.purebilibili.core.ui.components.rememberAppGlassMenuSource(
+            recording = showActionSheet && !actionSheetFromLongPress,
+        )
+    } else {
+        null
+    }
     var actionSource by remember(item.rpid) { mutableStateOf<com.android.purebilibili.core.ui.components.AppGlassMenuSource?>(null) }
     var actionAnchor by remember(item.rpid) { mutableStateOf<Rect?>(null) }
     val actionCoordinates = remember(item.rpid) { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
@@ -2415,8 +2421,12 @@ fun ReplyItemView(
                         }
                     }
 
-                    // Footer Actions；"隐藏回复"开启时收起回复快捷入口（长按菜单仍可回复）。
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Allow the reaction group to wrap in a narrow pane or with larger text.
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.Center,
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
                     if (hasFilteredBody && filteredBodyExpanded) {
                         ReplyTextAction(
                             label = stringResource(R.string.ai_reply_filter_collapse),
@@ -2452,7 +2462,7 @@ fun ReplyItemView(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = 8.dp, vertical = 4.dp)
                             ) {
                                 AppIcon(
                                     imageVector = Icons.Outlined.Translate,
@@ -2483,9 +2493,9 @@ fun ReplyItemView(
                             fontSize = VideoCommentTypographyTokens.action,
                             color = appearance.actionTint,
                             modifier = Modifier
-                                .sizeIn(minHeight = 32.dp)
                                 .testTag("$SUB_REPLY_DETAIL_CONVERSATION_TAG_PREFIX${item.rpid}")
                                 .appActionClickable(onClick = onConversationClick)
+                                .sizeIn(minHeight = 48.dp)
                                 .wrapContentHeight(),
                         )
                     }
@@ -2493,7 +2503,7 @@ fun ReplyItemView(
                     Spacer(modifier = Modifier.weight(1f))
 
                     if (onDeleteClick != null) {
-                        Box(modifier = Modifier.height(32.dp)) {
+                        Box(modifier = Modifier.size(48.dp)) {
                             AppIconButton(onClick = onDeleteClick) {
                                 AppIcon(
                                     imageVector = Icons.Outlined.Delete,
@@ -2506,68 +2516,16 @@ fun ReplyItemView(
                         Spacer(modifier = Modifier.width(8.dp))
                     }
 
-                    val likeIcon = rememberAppLikeIcon()
-                    val likeFilledIcon = rememberAppLikeFilledIcon()
-                    val likeTint = if (effectiveIsLiked) appearance.accentColor else appearance.actionTint
-                    val likeCountSlot = remember(displayLikeCount, effectiveIsLiked) {
-                        resolveReplyLikeCountSlot(displayLikeCount, effectiveIsLiked)
-                    }
-                    val likeCountStyle = appTabularNumberTextStyle().copy(
-                        fontSize = VideoCommentTypographyTokens.actionCount,
+                    ReplyLikeAction(
+                        replyId = item.rpid,
+                        effectiveIsLiked = effectiveIsLiked,
+                        displayLikeCount = displayLikeCount,
+                        likeTint = if (effectiveIsLiked) appearance.accentColor else appearance.actionTint,
+                        effectiveOnLikeClick = effectiveOnLikeClick,
                     )
-                    val countMeasurer = rememberTextMeasurer()
-                    val likeCountSize = remember(countMeasurer, likeCountStyle, likeCountSlot.reservedTexts) {
-                        likeCountSlot.reservedTexts.fold(IntSize.Zero) { size, text ->
-                            val measured = countMeasurer.measure(
-                                text = text,
-                                style = likeCountStyle,
-                                maxLines = 1,
-                                softWrap = false,
-                            ).size
-                            IntSize(maxOf(size.width, measured.width), maxOf(size.height, measured.height))
-                        }
-                    }
-                    val countSlotModifier = with(androidx.compose.ui.platform.LocalDensity.current) {
-                        Modifier.size(likeCountSize.width.toDp(), likeCountSize.height.toDp())
-                    }
-                    var lastReplyLikeCount by remember(item.rpid) { mutableIntStateOf(displayLikeCount) }
-                    var lastReplyLikeDelta by remember(item.rpid) { mutableIntStateOf(0) }
-                    if (displayLikeCount != lastReplyLikeCount) {
-                        lastReplyLikeDelta = displayLikeCount - lastReplyLikeCount
-                        lastReplyLikeCount = displayLikeCount
-                    }
-
-                    // 点赞前后的数字共用同一槽位，0 赞时只保留尺寸。
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .appActionClickable(enabled = effectiveOnLikeClick != null) { effectiveOnLikeClick?.invoke() }
-                            .semantics { selected = effectiveIsLiked }
-                            .padding(4.dp)
-                    ) {
-                        AppIcon(
-                            imageVector = if (effectiveIsLiked) likeFilledIcon else likeIcon,
-                            contentDescription = "Like",
-                            tint = likeTint,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Box(modifier = countSlotModifier, contentAlignment = Alignment.CenterStart) {
-                            likeCountSlot.shownText?.let { text ->
-                                com.android.purebilibili.core.ui.components.AppAnimatedCounterText(
-                                    text = text,
-                                    style = likeCountStyle,
-                                    color = likeTint,
-                                    countDelta = lastReplyLikeDelta.takeIf { it != 0 },
-                                    identity = item.rpid,
-                                    tabularFigures = true,
-                                )
-                            }
-                        }
-                    }
 
                     Spacer(modifier = Modifier.width(8.dp))
-                    Box(modifier = Modifier.height(32.dp)) {
+                    Box(modifier = Modifier.size(48.dp)) {
                         AppIconButton(
                             onClick = { effectiveOnHateClick?.invoke() },
                             enabled = effectiveOnHateClick != null
@@ -2842,7 +2800,13 @@ fun ReplyItemView(
         AppIconButton(
             onClick = openButtonActions,
             modifier = Modifier
-                .appGlassMenuSource(actionButtonSource, onOpen = openButtonActions)
+                .then(
+                    if (actionButtonSource != null) {
+                        Modifier.appGlassMenuSource(actionButtonSource, onOpen = openButtonActions)
+                    } else {
+                        Modifier
+                    }
+                )
                 .align(Alignment.TopEnd)
                 .size(layoutPolicy.actionButtonSizeDp.dp)
                 .testTag("$COMMENT_ACTION_BUTTON_TAG_PREFIX${item.rpid}")
@@ -3282,7 +3246,7 @@ fun RichCommentText(
                 val prefixIconRequest = ImageRequest.Builder(context)
                     .data(FormatUtils.fixImageUrl(prefixIcon))
                     .size(96, 96)
-                    .crossfade(true)
+                    .crossfade(false)
                     .build()
                 put(
                     resolveReplyContentUrlPrefixInlineId(token),
@@ -3584,7 +3548,7 @@ private fun NameplateTag(imageUrl: String) {
         ImageRequest.Builder(context)
             .data(FormatUtils.fixImageUrl(imageUrl))
             .size(64, 40)
-            .crossfade(true)
+            .crossfade(false)
             .build()
     }
     PageAwareAsyncImage(
@@ -3617,7 +3581,7 @@ internal fun ReplyMemberAvatar(
             //  [防闪烁] crossfade 不能随 lightweightMode 翻转：改请求构造会让
             //  Coil 视为新请求重新执行，切回评论页瞬间全部头像重载闪一下。
             //  内存缓存命中本身不播淡入，恒定开启不损失滚动性能。
-            .crossfade(true)
+            .crossfade(false)
             .build()
     }
     val pendantRequest = remember(context, pendantImageUrl) {
@@ -3625,7 +3589,7 @@ internal fun ReplyMemberAvatar(
             ImageRequest.Builder(context)
                 .data(url)
                 .size(192, 192)
-                .crossfade(true)
+                .crossfade(false)
                 .build()
         }
     }
@@ -3681,7 +3645,7 @@ internal fun FanGroupDecorationBadge(
             // 身份装扮只在小尺寸区域显示；限制解码大小，避免异常原图在 Canvas 绘制时崩溃。
             .size(COMMENT_DECORATION_DECODE_MAX_PX, COMMENT_DECORATION_DECODE_MAX_PX)
             .transformations(TransparentBoundsCropTransformation)
-            .crossfade(true)
+            .crossfade(false)
             .build()
     }
     Row(
@@ -3692,7 +3656,7 @@ internal fun FanGroupDecorationBadge(
         if (decorationRequest != null) {
             PageAwareAsyncImage(
                 model = decorationRequest,
-                contentDescription = "Fan group decoration",
+                contentDescription = null,
                 // cardbg 是包含编号与角色图案的透明整图，裁剪会截掉官方素材边缘。
                 contentScale = ContentScale.Fit,
                 alignment = Alignment.Center,
@@ -3810,8 +3774,8 @@ internal fun ReplyTextAction(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
-            .heightIn(min = 32.dp)
             .appActionClickable { onClick() }
+            .heightIn(min = 48.dp)
             .padding(end = 8.dp)
     ) {
         AppIcon(
@@ -4396,4 +4360,70 @@ private fun BoxScope.CommentPictureTopRightBadge(
             .padding(if (isGridCell) 4.dp else 6.dp)
             .height(if (isGridCell) 16.dp else 20.dp),
     )
+}
+
+@Composable
+private fun ReplyLikeAction(
+    replyId: Long,
+    effectiveIsLiked: Boolean,
+    displayLikeCount: Int,
+    likeTint: Color,
+    effectiveOnLikeClick: (() -> Unit)?,
+) {
+    val likeIcon = rememberAppLikeIcon()
+    val likeFilledIcon = rememberAppLikeFilledIcon()
+    val likeCountSlot = remember(displayLikeCount, effectiveIsLiked) {
+        resolveReplyLikeCountSlot(displayLikeCount, effectiveIsLiked)
+    }
+    val likeCountStyle = appTabularNumberTextStyle().copy(
+        fontSize = VideoCommentTypographyTokens.actionCount,
+    )
+    val countMeasurer = rememberTextMeasurer()
+    val likeCountSize = remember(countMeasurer, likeCountStyle, likeCountSlot.reservedTexts) {
+        likeCountSlot.reservedTexts.fold(IntSize.Zero) { size, text ->
+            val measured = countMeasurer.measure(
+                text = text,
+                style = likeCountStyle,
+                maxLines = 1,
+                softWrap = false,
+            ).size
+            IntSize(maxOf(size.width, measured.width), maxOf(size.height, measured.height))
+        }
+    }
+    val countSlotModifier = with(androidx.compose.ui.platform.LocalDensity.current) {
+        Modifier.size(likeCountSize.width.toDp(), likeCountSize.height.toDp())
+    }
+    val previous = remember(replyId) { intArrayOf(displayLikeCount) }
+    val lastReplyLikeDelta = remember(replyId, displayLikeCount) { displayLikeCount - previous[0] }
+    androidx.compose.runtime.SideEffect { previous[0] = displayLikeCount }
+
+    // 点赞前后的数字共用同一槽位，0 赞时只保留尺寸。
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .appActionClickable(enabled = effectiveOnLikeClick != null) { effectiveOnLikeClick?.invoke() }
+            .semantics(mergeDescendants = true) { selected = effectiveIsLiked }
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .padding(4.dp)
+    ) {
+        AppIcon(
+            imageVector = if (effectiveIsLiked) likeFilledIcon else likeIcon,
+            contentDescription = stringResource(if (effectiveIsLiked) R.string.w9v_unlike else R.string.w9v_like),
+            tint = likeTint,
+            modifier = Modifier.size(16.dp)
+        )
+        Spacer(modifier = Modifier.width(4.dp))
+        Box(modifier = countSlotModifier, contentAlignment = Alignment.CenterStart) {
+            likeCountSlot.shownText?.let { text ->
+                com.android.purebilibili.core.ui.components.AppAnimatedCounterText(
+                    text = text,
+                    style = likeCountStyle,
+                    color = likeTint,
+                    countDelta = lastReplyLikeDelta.takeIf { it != 0 },
+                    identity = replyId,
+                    tabularFigures = true,
+                )
+            }
+        }
+    }
 }

@@ -21,6 +21,7 @@ import com.android.purebilibili.core.ui.rememberAppBackIcon
 import com.android.purebilibili.feature.bangumi.shouldShowBangumiPlayerControls
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.draw.drawBehind
 import com.android.purebilibili.core.ui.components.AppText
 import com.android.purebilibili.core.ui.components.AppHorizontalDivider
 
@@ -1075,9 +1076,12 @@ internal fun BangumiPlayerView(
                     }
                 },
                 compact = !isFullscreen || bangumiTabletopFullscreen,
-                glassBackdrop = readyPageBackdrop,
-                gestureGlassVisible = pageBackdropCapture.gestureGlassVisible,
-                glassEnabled = pageGlassSupported,
+                glassBackdrop = readyPageBackdrop.takeIf { pageGlassSupported },
+                gestureGlassVisible = pageBackdropCapture.gestureGlassVisible.takeIf { pageGlassSupported },
+                glassEnabled = com.android.purebilibili.feature.video.ui.section.resolvePlayerGestureLevelGlassEnabled(
+                    playerGlassEnabled = LocalAppThemeConfig.current.playerGlassEnabled,
+                    isInPipMode = features.isInPipMode,
+                ),
             )
             CompositionLocalProvider(LocalPlayerFeedbackCapture provides pageBackdropCapture) {
                 TwoFingerSpeedFeedbackOverlay(
@@ -1600,18 +1604,26 @@ fun BangumiMiniProgressBar(
     var bufferedProgress by remember { mutableFloatStateOf(0f) }
     var isDragging by remember { mutableStateOf(false) }
     var dragProgress by remember { mutableFloatStateOf(0f) }
+    val progressSamplingActive = com.android.purebilibili.feature.video.ui.overlay.rememberPlayerProgressSamplingActive()
 
-    // 定期更新进度
-    LaunchedEffect(player) {
-        while (true) {
-            if (player.duration > 0 && !isDragging) {
-                progress = player.currentPosition.toFloat() / player.duration
-                bufferedProgress = player.bufferedPosition.toFloat() / player.duration
+    // 仅在前台活跃可见时按播放状态采样进度，避免退后台或暂停期空转。
+    LaunchedEffect(player, progressSamplingActive) {
+        if (!progressSamplingActive) return@LaunchedEffect
+        com.android.purebilibili.feature.video.ui.overlay.observeVideoPlayerProgress(
+            player = player,
+            videoDuration = player.duration.coerceAtLeast(0L),
+            pollingIntervalMs = 200L,
+        ) { snapshot ->
+            if (snapshot.duration > 0L && !isDragging) {
+                progress = (snapshot.current.toFloat() / snapshot.duration).coerceIn(0f, 1f)
+                bufferedProgress = (snapshot.buffered.toFloat() / snapshot.duration).coerceIn(0f, 1f)
             }
-            kotlinx.coroutines.delay(200)
         }
     }
 
+    val trackColor = MediaContrastPalette.Track
+    val bufferedColor = Color.White.copy(alpha = 0.3f)
+    val accentColor = AppContentColors.accent()
     Box(
         modifier = modifier
             .height(12.dp)
@@ -1641,28 +1653,29 @@ fun BangumiMiniProgressBar(
             },
         contentAlignment = Alignment.Center
     ) {
-        // 进度条容器 - 实际显示的细条
+        // 延后到绘制阶段读取进度，避免 5Hz 重组与 fillMaxWidth 重排。
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(3.dp)
-                .background(MediaContrastPalette.Track)
-        ) {
-            // 缓冲进度
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .fillMaxWidth(bufferedProgress.coerceIn(0f, 1f))
-                    .background(Color.White.copy(alpha = 0.3f))
-            )
-            // 播放进度
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .fillMaxWidth((if (isDragging) dragProgress else progress).coerceIn(0f, 1f))
-                    .background(AppContentColors.accent())
-            )
-        }
+                .drawBehind {
+                    drawRect(color = trackColor)
+                    val bufferedFraction = bufferedProgress.coerceIn(0f, 1f)
+                    if (bufferedFraction > 0f) {
+                        drawRect(
+                            color = bufferedColor,
+                            size = size.copy(width = size.width * bufferedFraction),
+                        )
+                    }
+                    val playedFraction = (if (isDragging) dragProgress else progress).coerceIn(0f, 1f)
+                    if (playedFraction > 0f) {
+                        drawRect(
+                            color = accentColor,
+                            size = size.copy(width = size.width * playedFraction),
+                        )
+                    }
+                }
+        )
     }
 }
 

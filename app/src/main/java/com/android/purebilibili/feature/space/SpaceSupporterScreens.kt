@@ -434,7 +434,7 @@ private fun SpaceSupporterAvatar(url: String, size: androidx.compose.ui.unit.Dp)
         ImageRequest.Builder(context)
             .data(FormatUtils.buildSizedImageUrl(url, width = 120, height = 120))
             .size(120, 120)
-            .crossfade(true)
+            .crossfade(false)
             .build()
     }
     PageAwareAsyncImage(

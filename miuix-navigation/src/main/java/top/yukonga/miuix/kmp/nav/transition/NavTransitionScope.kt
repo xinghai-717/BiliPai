@@ -130,6 +130,13 @@ interface NavTransitionScope {
     val gesture: NavGesture?
 
     /**
+     * Coarse, composition-safe flag indicating whether a gesture currently owns this transition.
+     * Unlike [gesture] (replaced on every pointer event), live scopes derive this so it only flips
+     * at gesture start and resolution.
+     */
+    val isGestureActive: Boolean get() = gesture != null
+
+    /**
      * Whether this [NavDisplay] is currently handling a navigation transition.
      *
      * Unlike per-frame values such as [relativeDepth], this is a coarse, composition-safe signal.

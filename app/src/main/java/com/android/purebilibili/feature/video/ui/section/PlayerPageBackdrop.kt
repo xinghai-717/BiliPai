@@ -193,6 +193,16 @@ internal fun supportsPlayerPageGlass(
 ): Boolean = liquidGlassEnabled && (fullscreen || portraitFullscreen || detailInline) &&
     !hdr && !anime4k && !audioOnly && !pip
 
+/**
+ * 音量/亮度手势调节浮窗在开启播放器液态玻璃时保持新样式；
+ * HDR / 杜比视界 / Anime4K 因 SurfaceView 无法做实时 backdrop 采样，仅关闭采样并保留磨砂降级胶囊，
+ * 不再退回旧样式。
+ */
+internal fun resolvePlayerGestureLevelGlassEnabled(
+    playerGlassEnabled: Boolean,
+    isInPipMode: Boolean = false,
+): Boolean = playerGlassEnabled && !isInPipMode
+
 internal fun shouldUsePlayerPageTexture(
     hdr: Boolean,
     existingTextureRequest: Boolean,

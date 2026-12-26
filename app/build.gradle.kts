@@ -162,8 +162,8 @@ android {
         targetSdk = 37
         // 版本名按发行计划确定；versionCode 每次发布单调 +1
         // 规范：docs/wiki/VERSIONING.md · 更新日志：CHANGELOG.md
-        versionCode = bilipaiVersionCodeOverride ?: 697
-        versionName = bilipaiVersionNameOverride ?: "0.15.4"
+        versionCode = bilipaiVersionCodeOverride ?: 700
+        versionName = bilipaiVersionNameOverride ?: "0.15.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -479,12 +479,11 @@ dependencies {
     implementation("gsai.sdk:sharedview-kit:1.0.0.6")
     lintChecks(project(":ci-lint"))
     implementation(project(":brand-motion"))
-    val material3Version = "1.5.0-alpha29"
     val material3AdaptiveVersion = "1.3.0"
-    val media3Version = "1.11.1"
+    val media3Version = "1.11.2"
     val lifecycleVersion = "2.11.0"
     val roomVersion = "2.8.4"
-    val hazeVersion = "2.0.1"
+    val hazeVersion = "2.3.0"
 
     implementation(project(":settings-core"))
     implementation(project(":network-core"))
@@ -500,9 +499,7 @@ dependencies {
     baselineProfile(project(":baselineprofile"))
 
     // --- 1. Compose UI ---
-    // Material3 1.5.0-alpha25 is built against Compose 1.12.0-beta01. Use the
-    // matching beta BOM so Compose groups are intentionally aligned instead of
-    // being upgraded transitively past the stable BOM's 1.11.4 constraints.
+    // Stable Compose BOM 2026.12.00 aligns Compose 1.13.1 and Material 3 1.5.0 stable.
     implementation(platform(libs.androidx.compose.bom))
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.appcompat:appcompat:1.7.1")  // 🚀 For AppCompatDelegate night mode
@@ -517,7 +514,7 @@ dependencies {
         debugImplementation("androidx.compose.runtime:runtime-tracing")
     }
     implementation("androidx.compose.ui:ui-tooling-preview")
-    implementation("androidx.compose.material3:material3:$material3Version")
+    implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material3.adaptive:adaptive:$material3AdaptiveVersion")
     implementation("androidx.compose.material3.adaptive:adaptive-layout:$material3AdaptiveVersion")
     implementation("androidx.compose.material3.adaptive:adaptive-navigation3:$material3AdaptiveVersion")
@@ -532,9 +529,8 @@ dependencies {
     // 图标扩展库 (全屏、设置图标等)
     implementation(project(":material-icons"))
     implementation("androidx.compose.animation:animation")
-    // Compose UI 1.12 requires AndroidClipboard for native text selection/paste.
-    // rc14's wrapper only implements Clipboard and crashes in RSS/video note editors (#744).
-    implementation("com.mohamedrejeb.richeditor:richeditor-compose:1.0.0-cmp-1.12.0-beta03")
+    // Compose UI 1.12+ requires AndroidClipboard for native text selection/paste (#744).
+    implementation("com.mohamedrejeb.richeditor:richeditor-compose:1.3.0")
 
     // --- 2. Network (网络请求) ---
     implementation("com.squareup.retrofit2:retrofit:3.0.0")
@@ -547,15 +543,15 @@ dependencies {
     implementation("org.brotli:dec:0.1.2")
 
     // --- 3. Image (图片加载) ---
-    implementation("io.coil-kt.coil3:coil-compose:3.6.3")
-    implementation("io.coil-kt.coil3:coil-network-okhttp:3.6.3")
-    implementation("io.coil-kt.coil3:coil-network-cache-control:3.6.3")
-    implementation("io.coil-kt.coil3:coil-gif:3.6.3")  // 🔥 GIF 动图支持
+    implementation("io.coil-kt.coil3:coil-compose:3.7.0")
+    implementation("io.coil-kt.coil3:coil-network-okhttp:3.7.0")
+    implementation("io.coil-kt.coil3:coil-network-cache-control:3.7.0")
+    implementation("io.coil-kt.coil3:coil-gif:3.7.0")  // 🔥 GIF 动图支持
     implementation("com.caverock:androidsvg-aar:1.4")
     
     // --- 3.1 Palette (颜色提取 - 动态取色) ---
     implementation("androidx.palette:palette-ktx:1.0.0")
-    implementation("com.materialkolor:material-kolor-material3:6.0.0-beta01")
+    implementation("com.materialkolor:material-kolor-material3:6.1.0")
     implementation("com.github.skydoves:colorpicker-compose:1.1.4")
     
     // --- 3.2 Lottie (动画效果) ---
@@ -646,7 +642,7 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.11.2")
     // --- 8.2 Google Cast (CAF) ---
     implementation("com.google.android.gms:play-services-cast-framework:22.3.1")
-    implementation("androidx.mediarouter:mediarouter:1.8.1")
+    implementation("androidx.mediarouter:mediarouter:1.9.1")
     // --- 8.2.1 Wear OS 腕上伴生遥控通信 ---
     implementation("com.google.android.gms:play-services-wearable:20.0.1")
 

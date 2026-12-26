@@ -241,7 +241,7 @@ internal fun DownloadMultiPartGroupItem(
                             coil3.request.ImageRequest.Builder(coverContext)
                                 .data(localCoverFile)
                                 .size(480, 300)
-                                .crossfade(true)
+                                .crossfade(false)
                                 .build()
                         } else {
                             val coverUrl = primary.cover.let { url ->
@@ -251,7 +251,7 @@ internal fun DownloadMultiPartGroupItem(
                                 .data(coverUrl)
                                 .size(480, 300)
                                 .httpHeaders(NetworkHeaders.Builder().set("Referer", "https://www.bilibili.com").build())
-                                .crossfade(true)
+                                .crossfade(false)
                                 .build()
                         }
                     }

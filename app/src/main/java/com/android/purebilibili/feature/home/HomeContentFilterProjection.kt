@@ -7,6 +7,8 @@ import android.content.Context
 import com.android.purebilibili.core.filter.recordFilteredVideo
 import com.android.purebilibili.core.store.ContentFilterRules
 import com.android.purebilibili.core.store.ContentFilterSnapshot
+import com.android.purebilibili.feature.live.liveBlockMatch
+import com.android.purebilibili.feature.live.recordFilteredLiveRoom
 import kotlinx.coroutines.flow.Flow
 import com.android.purebilibili.data.model.response.VideoItem
 import kotlinx.collections.immutable.toImmutableList
@@ -43,7 +45,21 @@ internal fun StateFlow<HomeUiState>.filteredHomeContent(
                         rules.keepsVideo(video, category.toFeedKind(popular))
                     }
                 }.toImmutableList(),
-                liveRooms = content.liveRooms.filterNot { rules.blocksUser(it.uid) }.toImmutableList(),
+                liveRooms = content.liveRooms.filter { room ->
+                    if (rules.blocksUser(room.uid)) return@filter false
+                    val match = rules.liveBlockMatch(
+                        title = room.title,
+                        upName = room.uname,
+                        areaName = room.areaName,
+                        parentAreaName = room.parentName,
+                    )
+                    if (match != null) {
+                        recordFilteredLiveRoom(room, match.first.reason, match.second)
+                        false
+                    } else {
+                        true
+                    }
+                }.toImmutableList(),
                 followedLiveRooms = content.followedLiveRooms.filterNot { rules.blocksUser(it.uid) }.toImmutableList(),
             )
         }

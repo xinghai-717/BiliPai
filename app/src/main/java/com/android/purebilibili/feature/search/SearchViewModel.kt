@@ -962,7 +962,7 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
             _uiState.update { state ->
                 state.copy(
                     isRefreshingHotList = false,
-                    hotListError = it.message ?: "热榜加载失败"
+                    hotListError = it.toUserFriendlyMessage(getApplication<android.app.Application>().getString(com.android.purebilibili.R.string.w14_srch_hotlist_err))
                 )
             }
         }
@@ -986,7 +986,7 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
             _uiState.update { state ->
                 state.copy(
                     isRefreshingDiscoverList = false,
-                    discoverListError = it.message ?: "搜索发现加载失败"
+                    discoverListError = it.toUserFriendlyMessage(getApplication<android.app.Application>().getString(com.android.purebilibili.R.string.w14_srch_discover_err))
                 )
             }
         }

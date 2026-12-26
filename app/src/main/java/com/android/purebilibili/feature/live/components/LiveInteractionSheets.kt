@@ -216,8 +216,16 @@ private fun LiveEmoticonGridCell(
             contentAlignment = Alignment.Center
         ) {
             if (item.url.isNotBlank()) {
+                val context = androidx.compose.ui.platform.LocalContext.current
+                val emoteRequest = remember(context, item.url) {
+                    coil3.request.ImageRequest.Builder(context)
+                        .data(item.url)
+                        .size(160, 160)
+                        .precision(coil3.size.Precision.INEXACT)
+                        .build()
+                }
                 PageAwareAsyncImage(
-                    model = item.url,
+                    model = emoteRequest,
                     contentDescription = item.description.ifBlank { item.emoji },
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize()

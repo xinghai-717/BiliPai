@@ -8,4 +8,6 @@
     <string name="wear_action_play">Play</string>
     <string name="wear_action_previous">Prev</string>
     <string name="wear_action_next">Next</string>
+    <string name="wear_disconnected">Phone disconnected or unavailable</string>
+    <string name="wear_retry">Reconnect</string>
 </resources>

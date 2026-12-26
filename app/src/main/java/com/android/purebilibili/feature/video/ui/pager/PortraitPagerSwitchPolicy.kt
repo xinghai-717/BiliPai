@@ -105,11 +105,16 @@ internal fun shouldShowPortraitPauseIcon(
     return true
 }
 
+/** A restored lock belongs to a video part, even after the list has been reordered. */
+internal fun retainedPortraitLock(owner: String?, current: String?, inPip: Boolean): String? =
+    owner?.takeIf { !inPip && (current == null || current == it) }
+
 internal fun shouldEnablePortraitPagerUserScroll(
     commentOverlayActive: Boolean,
-    upPreviewActive: Boolean
+    upPreviewActive: Boolean,
+    screenLocked: Boolean = false,
 ): Boolean {
-    return !commentOverlayActive && !upPreviewActive
+    return !commentOverlayActive && !upPreviewActive && !screenLocked
 }
 
 internal fun shouldBlockPortraitPagerScrollForCommentOverlay(

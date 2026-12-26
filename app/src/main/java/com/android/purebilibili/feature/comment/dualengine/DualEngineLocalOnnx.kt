@@ -5,6 +5,8 @@ import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.File
 import java.nio.LongBuffer
@@ -15,9 +17,11 @@ object DualEngineLocalOnnx {
     private const val TAG = "BiliPaiDualEngineAI"
     private const val DEFAULT_MAX_SEQ_LEN = 192
     private const val MAX_CHUNK_BATCH = 24
+    private const val IDLE_UNLOAD_DELAY_MS = 60_000L
 
     private val lock = Any()
     @Volatile var appContext: Context? = null
+    private var idleUnloadJob: kotlinx.coroutines.Job? = null
     private var env: OrtEnvironment? = null
     private var session: OrtSession? = null
     private var tokenizer: com.android.purebilibili.data.repository.dualengine.WordPieceTokenizer? = null
@@ -41,21 +45,37 @@ object DualEngineLocalOnnx {
     fun predictBatch(modelDir: String?, texts: List<String>): FloatArray? {
         if (texts.isEmpty()) return FloatArray(0)
         if (modelDir.isNullOrBlank()) return null
-        synchronized(lock) {
+        return synchronized(lock) {
+            idleUnloadJob?.cancel()
+            idleUnloadJob = null
             if (!ensureLoadedLocked(modelDir)) return null
-            if (texts.size <= MAX_CHUNK_BATCH) {
-                return runChunkLocked(texts)
+            try {
+                predictLocked(texts)
+            } finally {
+                idleUnloadJob = com.android.purebilibili.core.coroutines.AppScope.ioScope.launch {
+                    delay(IDLE_UNLOAD_DELAY_MS)
+                    synchronized(lock) {
+                        if (idleUnloadJob === coroutineContext[kotlinx.coroutines.Job]) {
+                            idleUnloadJob = null
+                            closeSessionLocked()
+                        }
+                    }
+                }
             }
-            val all = FloatArray(texts.size)
-            var offset = 0
-            while (offset < texts.size) {
-                val end = minOf(offset + MAX_CHUNK_BATCH, texts.size)
-                val chunkProbs = runChunkLocked(texts.subList(offset, end)) ?: return null
-                System.arraycopy(chunkProbs, 0, all, offset, chunkProbs.size)
-                offset = end
-            }
-            return all
         }
+    }
+
+    private fun predictLocked(texts: List<String>): FloatArray? {
+        if (texts.size <= MAX_CHUNK_BATCH) return runChunkLocked(texts)
+        val all = FloatArray(texts.size)
+        var offset = 0
+        while (offset < texts.size) {
+            val end = minOf(offset + MAX_CHUNK_BATCH, texts.size)
+            val chunk = runChunkLocked(texts.subList(offset, end)) ?: return null
+            System.arraycopy(chunk, 0, all, offset, chunk.size)
+            offset = end
+        }
+        return all
     }
 
     private fun runChunkLocked(texts: List<String>): FloatArray? {
@@ -244,6 +264,8 @@ object DualEngineLocalOnnx {
 
     fun release() {
         synchronized(lock) {
+            idleUnloadJob?.cancel()
+            idleUnloadJob = null
             closeSessionLocked()
         }
     }
