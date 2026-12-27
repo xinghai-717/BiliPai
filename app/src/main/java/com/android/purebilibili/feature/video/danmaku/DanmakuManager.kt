@@ -1176,6 +1176,7 @@ class DanmakuManager private constructor(
             scrollDurationSeconds = settings.scrollDurationSeconds,
             displayArea = settings.displayArea,
             strokeWidth = settings.strokeWidth,
+            darkBgAdaptiveStroke = settings.darkBgAdaptiveStroke,
             textColor = settings.textColor,
             lineHeight = settings.lineHeight,
             staticDurationSeconds = settings.staticDurationSeconds,
@@ -1205,6 +1206,7 @@ class DanmakuManager private constructor(
         scrollDurationSeconds: Float = this.scrollDurationSeconds,
         displayArea: Float = this.displayArea,
         strokeWidth: Float = this.strokeWidth,
+        darkBgAdaptiveStroke: Boolean = config.darkBgAdaptiveStroke,
         textColor: Int = this.textColor,
         lineHeight: Float = this.lineHeight,
         staticDurationSeconds: Float = this.staticDurationSeconds,
@@ -1249,6 +1251,7 @@ class DanmakuManager private constructor(
         config.scrollDurationSeconds = scrollDurationSeconds
         config.displayAreaRatio = displayArea
         config.strokeWidth = strokeWidth
+        config.darkBgAdaptiveStroke = darkBgAdaptiveStroke
         config.textColor = textColor
         config.lineHeight = lineHeight
         config.staticDurationSeconds = staticDurationSeconds
@@ -1319,6 +1322,12 @@ class DanmakuManager private constructor(
         if (config.hotBarReservedHeightPx == resolved) return
         config.hotBarReservedHeightPx = resolved
         applyConfigToController("hot_bar_slot")
+    }
+
+    fun updateAdaptiveLightBackground(lightBackground: Boolean) {
+        if (config.adaptiveLightBackground == lightBackground) return
+        config.adaptiveLightBackground = lightBackground
+        applyConfigToController("adaptive_contrast")
     }
 
     /** Hides only the rendered copies that the counted bar already shows; layout is untouched. */
@@ -1924,27 +1933,54 @@ class DanmakuManager private constructor(
                 newPosition: Player.PositionInfo,
                 reason: Int
             ) {
+                val isSameMediaItemRepeatLoop =
+                    reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION && (
+                        exoPlayer.repeatMode == Player.REPEAT_MODE_ONE ||
+                            (
+                                oldPosition.mediaItemIndex == newPosition.mediaItemIndex &&
+                                    newPosition.positionMs < oldPosition.positionMs
+                                )
+                        )
                 if (
                     resolveDanmakuActionForPositionDiscontinuity(
                         reason = reason,
-                        hasData = cachedDanmakuList != null
+                        hasData = cachedDanmakuList != null,
+                        isSameMediaItemRepeatLoop = isSameMediaItemRepeatLoop,
                     ) == DanmakuSyncAction.HardResync
                 ) {
                     if (isSeekScrubbing) return
+                    val discontinuityTag = if (isSameMediaItemRepeatLoop) "repeat_loop" else "seek_discontinuity"
                     val danmakuPositionMs = applyDanmakuTimeOffsetMs(newPosition.positionMs, timeOffsetMs)
                     cancelObsoleteWindowRequest(danmakuPositionMs)
-                    requestSpecialDanmakuWindow(danmakuPositionMs, "seek_discontinuity")
+                    requestSpecialDanmakuWindow(danmakuPositionMs, discontinuityTag)
                     requestWebMaskWindow(newPosition.positionMs)
-                    requestSegmentWindow(danmakuPositionMs, "seek_discontinuity", refreshSource = true)
-                    Log.w(TAG, " Seek detected: ${oldPosition.positionMs}ms -> ${newPosition.positionMs}ms")
-                    if (shouldSuppressFollowupHardResync(newPosition.positionMs)) {
-                        Log.w(TAG, " Skip duplicate danmaku hard resync after explicit seek at ${newPosition.positionMs}ms (seek_discontinuity)")
+                    requestSegmentWindow(danmakuPositionMs, discontinuityTag, refreshSource = true)
+                    Log.w(TAG, " Discontinuity ($discontinuityTag): ${oldPosition.positionMs}ms -> ${newPosition.positionMs}ms")
+                    if (!isSameMediaItemRepeatLoop && shouldSuppressFollowupHardResync(newPosition.positionMs)) {
+                        Log.w(TAG, " Skip duplicate danmaku hard resync after explicit seek at ${newPosition.positionMs}ms ($discontinuityTag)")
                     } else if (shouldReplaceDanmakuWindow(activeSegmentIndices, danmakuPositionMs, totalSegmentCount)) {
                         controller?.pause()
                         controller?.clear()
+                    } else if (isSameMediaItemRepeatLoop) {
+                        val shouldPlay = exoPlayer.isPlaying || exoPlayer.playWhenReady
+                        cachedDanmakuList?.let { list ->
+                            resyncDanmakuTimeline(
+                                list = list,
+                                positionMs = newPosition.positionMs,
+                                shouldPlay = shouldPlay,
+                                reason = discontinuityTag,
+                            )
+                            if (shouldPlay && isRenderingEnabled) {
+                                startDriftSync()
+                            }
+                        }
                     } else {
-                        controller?.seekTo(newPosition.positionMs)
-                        if (!exoPlayer.isPlaying) controller?.pause()
+                        controller?.seekTo(danmakuPositionMs)
+                        if (exoPlayer.isPlaying) {
+                            controller?.start(danmakuPositionMs)
+                        } else {
+                            controller?.pause()
+                        }
                     }
                 }
             }

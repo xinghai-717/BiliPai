@@ -1692,6 +1692,12 @@ fun SearchScreen(
                                                         )
                                                     }
                                                 }
+                                                com.android.purebilibili.feature.plugin.bpx.BpxSearchSourcesEntryBar(
+                                                    query = remember(state.searchSessionId, state.showResults) {
+                                                        searchState.value.query
+                                                    },
+                                                    onOpenVideo = { bvid -> onVideoClick(bvid, 0L, "", false) },
+                                                )
                                             }
                                             if (pinSearchInput && isSearchCollapseEnabled) {
                                                 // 分类、排序和提示从输入框下方收起，搜索操作始终可用。
@@ -3176,6 +3182,14 @@ fun SearchResultCard(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(8.dp),
+            )
+
+            com.android.purebilibili.feature.plugin.FeedVideoStatusBadges(
+                bvid = video.bvid.ifBlank { video.aid.takeIf { it > 0L }?.let { "av$it" }.orEmpty() },
+                labels = video.statusLabels,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp),
             )
 
         }

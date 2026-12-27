@@ -427,6 +427,10 @@ fun DanmakuSettingsPanel(
                             titleColor = panelColors.titleColor,
                             supportingColor = panelColors.supportingColor,
                         )
+                        DanmakuDarkBgAdaptiveStrokeSwitch(
+                            colors = panelColors,
+                            fullscreenStyle = false,
+                        )
                         DanmakuSliderItem(stringResource(R.string.vp_dm_font_size), inlineFontScale, 0.5f..2.5f, displayValue = { "${(it * 100).roundToInt()}%" }, onValueChange = onInlineFontScaleChange ?: onFontScaleChange, colors = panelColors, resetValue = com.android.purebilibili.feature.video.danmaku.DANMAKU_DEFAULT_FONT_SCALE,
                             onValuePreview = if (onInlineFontScaleChange == null) onSliderPreview?.let { preview -> { next -> preview(DanmakuSliderParameter.FONT_SCALE, next) } } else null)
                         onFullscreenFontScaleChange?.let { change ->
@@ -775,6 +779,10 @@ fun DanmakuSettingsPanel(
                                     onColorSelected = onTextColorChange,
                                     titleColor = panelColors.titleColor,
                                     supportingColor = panelColors.supportingColor,
+                                )
+                                DanmakuDarkBgAdaptiveStrokeSwitch(
+                                    colors = panelColors,
+                                    fullscreenStyle = isFullscreenStyle,
                                 )
                                 if (!isFullscreenStyle) {
                                     DanmakuSliderItem(
@@ -1918,6 +1926,32 @@ private fun DanmakuSliderItem(
 }
 
 @Composable
+private fun DanmakuDarkBgAdaptiveStrokeSwitch(
+    colors: DanmakuSettingsPanelSurfaceColors,
+    fullscreenStyle: Boolean,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val darkBgAdaptiveStroke by remember(context) {
+        com.android.purebilibili.core.store.danmaku.DanmakuSettingsStore
+            .observeDarkBgAdaptiveStroke(context)
+    }.collectAsStateWithLifecycle(initialValue = false)
+    DanmakuFilterSwitchRow(
+        label = "深色弹幕自动白描边",
+        checked = darkBgAdaptiveStroke,
+        onCheckedChange = { enabled ->
+            scope.launch {
+                com.android.purebilibili.core.store.danmaku.DanmakuSettingsStore
+                    .setDarkBgAdaptiveStroke(context, enabled)
+            }
+        },
+        colors = colors,
+        fullscreenStyle = fullscreenStyle,
+        showDivider = false,
+    )
+}
+
+@Composable
 internal fun DanmakuTextColorSelector(
     selectedColor: Int,
     onColorSelected: (Int) -> Unit,
@@ -1927,8 +1961,9 @@ internal fun DanmakuTextColorSelector(
     val presetOptions = remember { danmakuSendColorOptions() }
     var showCustomColorPicker by remember { mutableStateOf(false) }
     val isOriginal = selectedColor == 0
-    val selectedRgb = if (isOriginal) -1 else (selectedColor and 0xFFFFFF)
-    val isCustomColor = !isOriginal && presetOptions.none { it.value == selectedRgb }
+    val isAutoContrast = selectedColor == com.android.purebilibili.core.store.danmaku.DANMAKU_TEXT_COLOR_AUTO_CONTRAST
+    val selectedRgb = if (isOriginal || isAutoContrast) -1 else (selectedColor and 0xFFFFFF)
+    val isCustomColor = !isOriginal && !isAutoContrast && presetOptions.none { it.value == selectedRgb }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -1948,6 +1983,12 @@ internal fun DanmakuTextColorSelector(
                 AppText(
                     text = stringResource(R.string.vp_dm_color_original_full),
                     color = supportingColor,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            } else if (isAutoContrast) {
+                AppText(
+                    text = stringResource(R.string.vp_dm_color_auto_contrast_full),
+                    color = MaterialTheme.colorScheme.primary,
                     style = MaterialTheme.typography.labelSmall,
                 )
             } else {
@@ -1979,6 +2020,24 @@ internal fun DanmakuTextColorSelector(
                 selected = isOriginal,
                 onClick = { onColorSelected(0) },
                 label = { AppText(stringResource(R.string.vp_dm_color_original_short)) },
+            )
+            com.android.purebilibili.core.ui.components.AppFilterChip(
+                selected = isAutoContrast,
+                onClick = {
+                    onColorSelected(com.android.purebilibili.core.store.danmaku.DANMAKU_TEXT_COLOR_AUTO_CONTRAST)
+                },
+                leadingIcon = {
+                    Row(
+                        modifier = Modifier
+                            .size(12.dp)
+                            .clip(CircleShape)
+                            .border(1.dp, supportingColor.copy(alpha = 0.55f), CircleShape),
+                    ) {
+                        Box(Modifier.weight(1f).fillMaxHeight().background(Color.White))
+                        Box(Modifier.weight(1f).fillMaxHeight().background(Color(0xFF141414)))
+                    }
+                },
+                label = { AppText(stringResource(R.string.vp_dm_color_auto_contrast_short)) },
             )
             com.android.purebilibili.core.ui.components.AppFilterChip(
                 selected = isCustomColor,
@@ -2018,7 +2077,7 @@ internal fun DanmakuTextColorSelector(
                 DanmakuColorSwatchItem(
                     colorInt = option.value,
                     label = option.label,
-                    selected = !isOriginal && selectedRgb == option.value,
+                    selected = !isOriginal && !isAutoContrast && selectedRgb == option.value,
                     onClick = { onColorSelected(option.value or 0xFF000000.toInt()) },
                     swatchSize = 36.dp,
                     unselectedBorderColor = supportingColor.copy(alpha = 0.28f),
@@ -2026,7 +2085,10 @@ internal fun DanmakuTextColorSelector(
             }
         }
         AppText(
-            text = stringResource(R.string.vp_dm_color_override_hint),
+            text = stringResource(
+                if (isAutoContrast) R.string.vp_dm_color_auto_contrast_hint
+                else R.string.vp_dm_color_override_hint
+            ),
             color = supportingColor,
             style = MaterialTheme.typography.bodySmall,
         )
@@ -2034,7 +2096,7 @@ internal fun DanmakuTextColorSelector(
 
     if (showCustomColorPicker) {
         DanmakuCustomColorPickerDialog(
-            initialColor = if (!isOriginal) selectedRgb else 0xFFFFFF,
+            initialColor = if (!isOriginal && !isAutoContrast) selectedRgb else 0xFFFFFF,
             onConfirm = { rgb ->
                 onColorSelected(rgb or 0xFF000000.toInt())
                 showCustomColorPicker = false

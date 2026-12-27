@@ -21,6 +21,7 @@ import com.android.purebilibili.core.ui.components.VideoListLayoutToggle
 import com.android.purebilibili.core.ui.components.resolveVideoListColumns
 import com.android.purebilibili.core.ui.components.rememberVideoListLayoutControl
 import com.android.purebilibili.core.ui.components.videoListBoundsAnimation
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.runtime.key
 import coil3.request.crossfade
@@ -1922,7 +1923,7 @@ private fun ProfileSpaceContent(
     )
 
     var mobileFeedRootTopPx by remember { mutableStateOf(0f) }
-    var mobileTabsRootBottomPx by remember { mutableStateOf(Float.POSITIVE_INFINITY) }
+    val mobileTabsRootBottomPxRef = remember { floatArrayOf(Float.POSITIVE_INFINITY) }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -2125,7 +2126,7 @@ private fun ProfileSpaceContent(
                         .contentTabPagerGestures(
                             pager = pagerState,
                             enabled = true,
-                            contentTopPx = { mobileTabsRootBottomPx - mobileFeedRootTopPx },
+                            contentTopPx = { mobileTabsRootBottomPxRef[0] - mobileFeedRootTopPx },
                         ),
                 ) {
                     LazyColumn(
@@ -2188,7 +2189,7 @@ private fun ProfileSpaceContent(
                                     selectedTab = space.selectedTab,
                                     onTabSelected = onTabSelected,
                                     modifier = Modifier.onGloballyPositioned {
-                                        mobileTabsRootBottomPx = it.boundsInRoot().bottom
+                                        mobileTabsRootBottomPxRef[0] = it.boundsInRoot().bottom
                                     },
                                     pagerState = pagerState,
                                 )
@@ -2372,11 +2373,15 @@ private fun ProfilePinnedSpaceTopBar(
             )
         }
     }
-    val topBarIconColor = androidx.compose.ui.graphics.lerp(
-        heroTextColor,
-        contentColor,
-        topChromeScrim.value,
-    )
+    val topBarIconColorProvider: () -> Color = remember(heroTextColor, contentColor, topChromeScrim) {
+        {
+            androidx.compose.ui.graphics.lerp(
+                heroTextColor,
+                contentColor,
+                topChromeScrim.value,
+            )
+        }
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -2393,11 +2398,17 @@ private fun ProfilePinnedSpaceTopBar(
         val resolvedTopBarBackdrop = topBarBackdrop
             ?: com.android.purebilibili.core.ui.components.LocalAppTopBarIconBackdrop.current
         val useTopBarBackdropDecoration = liquidGlassEnabled && resolvedTopBarBackdrop != null
-        val haloAlpha = ((1f - topChromeScrim.value) * (1f - photoFractionProvider())).coerceIn(0f, 1f)
-        val iconHaloColor = if (!useTopBarBackdropDecoration && heroTextColor == Color.White) {
-            Color.Black.copy(alpha = 0.28f * haloAlpha)
+        val haloModifier = if (!useTopBarBackdropDecoration && heroTextColor == Color.White) {
+            Modifier
+                .clip(CircleShape)
+                .drawBehind {
+                    val haloAlpha = ((1f - topChromeScrim.value) * (1f - photoFractionProvider())).coerceIn(0f, 1f)
+                    if (haloAlpha > 0.001f) {
+                        drawRect(Color.Black.copy(alpha = 0.28f * haloAlpha))
+                    }
+                }
         } else {
-            Color.Transparent
+            Modifier
         }
         CompositionLocalProvider(
             com.android.purebilibili.core.ui.components.LocalAppTopBarIconBackdrop provides resolvedTopBarBackdrop,
@@ -2406,30 +2417,18 @@ private fun ProfilePinnedSpaceTopBar(
         ) {
         AppIconButton(
             onClick = onBack,
-            modifier = if (useTopBarBackdropDecoration) {
-                Modifier
-            } else {
-                Modifier
-                    .clip(CircleShape)
-                    .background(iconHaloColor)
-            },
+            modifier = haloModifier,
         ) {
             ProfilePhotoToolbarIcon(
-                rememberAppBackIcon(),
-                stringResource(R.string.common_back),
-                topBarIconColor,
-                photoFractionProvider,
+                imageVector = rememberAppBackIcon(),
+                contentDescription = stringResource(R.string.common_back),
+                photoFractionProvider = photoFractionProvider,
+                normalColorProvider = topBarIconColorProvider,
             )
         }
         Spacer(modifier = Modifier.weight(1f))
         Box(
-            modifier = if (useTopBarBackdropDecoration) {
-                Modifier
-            } else {
-                Modifier
-                    .clip(CircleShape)
-                    .background(iconHaloColor)
-            },
+            modifier = haloModifier,
         ) {
         AppWindowActionMenu(
             onActionSource = LocalProfileAccountPopupSource.current,
@@ -2467,7 +2466,12 @@ private fun ProfilePinnedSpaceTopBar(
                 ),
             ),
         ) {
-            ProfilePhotoToolbarIcon(Icons.Rounded.MoreVert, stringResource(R.string.common_more), topBarIconColor, photoFractionProvider)
+            ProfilePhotoToolbarIcon(
+                imageVector = Icons.Rounded.MoreVert,
+                contentDescription = stringResource(R.string.common_more),
+                photoFractionProvider = photoFractionProvider,
+                normalColorProvider = topBarIconColorProvider,
+            )
         }
         }
         }
@@ -2504,7 +2508,7 @@ private fun ProfileSpaceFeedColumn(
     onTabsHeightChanged: (Int) -> Unit = {},
 ) {
     var feedRootTopPx by remember { mutableStateOf(0f) }
-    var tabsRootBottomPx by remember { mutableStateOf(Float.POSITIVE_INFINITY) }
+    val tabsRootBottomPxRef = remember { floatArrayOf(Float.POSITIVE_INFINITY) }
     val tabs = remember { defaultProfileSpaceTabs() }
     val density = LocalDensity.current
     val contentTopPx = with(density) { contentPadding.calculateTopPadding().toPx() }
@@ -2522,7 +2526,7 @@ private fun ProfileSpaceFeedColumn(
                 pager = pagerState,
                 enabled = true,
                 contentTopPx = {
-                    if (listState.firstVisibleItemIndex > 0) 0f else tabsRootBottomPx - feedRootTopPx
+                    if (listState.firstVisibleItemIndex > 0) 0f else tabsRootBottomPxRef[0] - feedRootTopPx
                 },
             ),
     ) {
@@ -2549,7 +2553,7 @@ private fun ProfileSpaceFeedColumn(
                         selectedTab = space.selectedTab,
                         onTabSelected = onTabSelected,
                         modifier = Modifier.onGloballyPositioned {
-                            tabsRootBottomPx = it.boundsInRoot().bottom
+                            tabsRootBottomPxRef[0] = it.boundsInRoot().bottom
                         },
                         pagerState = pagerState,
                     )

@@ -333,20 +333,24 @@ private fun BuiltinPluginSectionCard(
             entries.forEachIndexed { index, pluginInfo ->
                 key(pluginInfo.plugin.id) {
                     val pluginId = pluginInfo.plugin.id
-                    SettingsNavigationContainerOrigin(
-                        target = BiliPaiNavKey.BuiltinPluginSettings(pluginId),
-                        first = index == 0,
-                        last = index == entries.lastIndex,
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        onClick = { onOpenBuiltInPlugin(pluginId) },
-                    ) { contentModifier, open ->
-                        PluginItem(
-                            pluginInfo = pluginInfo,
-                            iconTint = rememberPluginEntryIconTint(allPlugins.indexOf(pluginInfo)),
-                            onToggle = { enabled -> onTogglePlugin(pluginId, enabled) },
-                            onOpen = open,
-                            contentModifier = contentModifier,
-                        )
+                    com.android.purebilibili.feature.settings.SettingsItemAnchor(
+                        settingId = "plugins.$pluginId",
+                    ) {
+                        SettingsNavigationContainerOrigin(
+                            target = BiliPaiNavKey.BuiltinPluginSettings(pluginId),
+                            first = index == 0,
+                            last = index == entries.lastIndex,
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            onClick = { onOpenBuiltInPlugin(pluginId) },
+                        ) { contentModifier, open ->
+                            PluginItem(
+                                pluginInfo = pluginInfo,
+                                iconTint = rememberPluginEntryIconTint(allPlugins.indexOf(pluginInfo)),
+                                onToggle = { enabled -> onTogglePlugin(pluginId, enabled) },
+                                onOpen = open,
+                                contentModifier = contentModifier,
+                            )
+                        }
                     }
                 }
                 if (index < entries.lastIndex) AppPreferenceDivider()
@@ -2304,13 +2308,21 @@ internal fun PluginCenterDetailScreen(
     key: BiliPaiNavKey,
     onBack: () -> Unit,
     onOpenFilterHistory: () -> Unit,
+    onOpenBuiltinPluginSettings: (String) -> Unit = {},
+    onOpenSettingsAssistant: (() -> Unit)? = null,
 ) {
     when (key) {
         is BiliPaiNavKey.BuiltinPluginSettings -> {
             val plugins by PluginManager.pluginsFlow.collectAsStateWithLifecycle()
             val pluginInfo = plugins.firstOrNull { it.plugin.id == key.pluginId }
             if (pluginInfo != null) {
-                PluginDetailScreen(pluginInfo, onBack, onOpenFilterHistory)
+                PluginDetailScreen(
+                    pluginInfo = pluginInfo,
+                    onBack = onBack,
+                    onOpenFilterHistory = onOpenFilterHistory,
+                    onOpenBuiltinPluginSettings = onOpenBuiltinPluginSettings,
+                    onOpenSettingsAssistant = onOpenSettingsAssistant,
+                )
             } else {
                 MissingPluginCenterItem(stringResource(R.string.plug_detail_title), stringResource(R.string.plug_detail_unavailable), onBack)
             }
@@ -2347,6 +2359,8 @@ private fun PluginDetailScreen(
     pluginInfo: PluginInfo,
     onBack: () -> Unit,
     onOpenFilterHistory: () -> Unit,
+    onOpenBuiltinPluginSettings: (String) -> Unit = {},
+    onOpenSettingsAssistant: (() -> Unit)? = null,
 ) {
     val plugin = pluginInfo.plugin
     val bottomContentPadding = LocalBottomBarContentPadding.current
@@ -2403,6 +2417,13 @@ private fun PluginDetailScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp),
+                    )
+                } else if (plugin === SettingsAssistantPlugin) {
+                    SettingsAssistantPlugin.SettingsContent(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        onOpenAssistantChat = onOpenSettingsAssistant,
                     )
                 } else {
                     plugin.SettingsContent(
