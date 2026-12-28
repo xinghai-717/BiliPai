@@ -3997,6 +3997,30 @@ fun AppNavigation(
                                 )
                             }
                         },
+                        onPlayPlaylistItems = { items, startIndex, shuffle ->
+                            if (items.isNotEmpty()) {
+                                val resolvedIndex = if (shuffle && items.size > 1) {
+                                    kotlin.random.Random.nextInt(items.size)
+                                } else {
+                                    startIndex.coerceIn(0, items.lastIndex)
+                                }
+                                PlaylistManager.setExternalPlaylist(
+                                    items = items,
+                                    startIndex = resolvedIndex,
+                                    source = ExternalPlaylistSource.FAVORITE,
+                                )
+                                if (shuffle) {
+                                    PlaylistManager.setShuffleEnabled(true)
+                                }
+                                val target = items[resolvedIndex]
+                                pushNavigation3Key(
+                                    BiliPaiNavKey.AudioMode(
+                                        sourceBvid = target.bvid,
+                                        sourceCid = target.cid,
+                                    )
+                                )
+                            }
+                        },
                         onLogin = { pushNavigation3Key(BiliPaiNavKey.Login) }
                     )
                 }
@@ -7855,6 +7879,7 @@ private fun AppNavigationChromeCompositionLocals(
                     )
                 com.android.purebilibili.feature.settings.highlights.UpdateHighlightAction.OPEN_SETTINGS ->
                     onPushKey(BiliPaiNavKey.Settings, null)
+                com.android.purebilibili.feature.settings.highlights.UpdateHighlightAction.REVIEW_AGREEMENT,
                 com.android.purebilibili.feature.settings.highlights.UpdateHighlightAction.OPEN_DONATE,
                 com.android.purebilibili.feature.settings.highlights.UpdateHighlightAction.PREVIEW_CMF -> Unit
             }
