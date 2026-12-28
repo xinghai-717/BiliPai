@@ -202,3 +202,6 @@ reasonix.toml
 docs-site/node_modules/
 docs-site/.vitepress/cache/
 docs-site/.vitepress/dist/
+# Python 工具的字节码缓存（scripts/ 下的检查脚本会生成）
+__pycache__/
+*.pyc

@@ -69,7 +69,7 @@ internal fun resolvePortraitCollectionNeighbors(
     val nextSeason: List<Any>
     if (season != null) {
         val orderedEpisodes = season.episodesInPublishOrder()
-            .let { if (reverseSeason) it.reversed() else it }
+            .let { if (reverseSeason) it.asReversed() else it }
             .filter { episode ->
                 episode.bvid.trim().isNotEmpty() || episode.aid > 0L
             }

@@ -179,7 +179,7 @@ class ChatViewModel(
                     size = 30,
                 ).getOrThrow()
                 if (!accountRequests.isCurrent(requestedIdentity)) return@withLock
-                var incoming = data.messages.orEmpty().reversed()
+                var incoming = data.messages.orEmpty().asReversed().toList()
                 var emotes = data.e_infos.orEmpty()
                 val existingKeys = _uiState.value.messages.map(::chatMessageKey).toSet()
                 var gapCursor = data.min_seqno
@@ -196,7 +196,7 @@ class ChatViewModel(
                         size = 30,
                         endSeqno = gapCursor,
                     ).getOrThrow()
-                    val older = gapPage.messages.orEmpty().reversed()
+                    val older = gapPage.messages.orEmpty().asReversed().toList()
                     incoming = mergeChatMessages(older, incoming)
                     emotes = emotes + gapPage.e_infos.orEmpty()
                     gapHasMore = older.isNotEmpty() && gapPage.has_more == 1 &&
@@ -351,7 +351,7 @@ class ChatViewModel(
                         size = 30,
                         endSeqno = cursor,
                     ).getOrThrow()
-                    val older = data.messages.orEmpty().reversed()
+                    val older = data.messages.orEmpty().asReversed().toList()
                     _uiState.update {
                         it.copy(
                             messages = mergeChatMessages(older, it.messages).toImmutableList(),

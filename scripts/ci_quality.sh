@@ -41,6 +41,11 @@ DESIGN_SYSTEM_TESTS=(
 
 GRADLE_TASKS=()
 
+# API 35 的 SequencedCollection 成员（List.removeFirst/removeLast/getFirst/getLast/reversed 等）
+# 在 minSdk 26..34 设备上不存在；JDK 21 + compileSdk 37 会把它们解析成 Java 成员，
+# release 包直接在真机上抛 NoSuchMethodError（0.15.7 弹幕 ReverseScrollLayer 即此坑）。
+python3 scripts/check_android_api_compat.py
+
 add_filters() {
   local name
   for name in "$@"; do
