@@ -423,6 +423,14 @@ object TokenManager {
         }
     }
 
+    /** 清除本机保存的 buvid3（重置设备指纹用），不触碰登录凭据。 */
+    suspend fun clearBuvid3(context: Context) {
+        synchronized(this) { buvid3Cache = null }
+        context.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE)
+            .edit().remove(SP_KEY_BUVID).apply()
+        context.dataStore.edit { prefs -> prefs.remove(BUVID3_KEY) }
+    }
+
     suspend fun applyStoredSession(
         context: Context,
         sessData: String,

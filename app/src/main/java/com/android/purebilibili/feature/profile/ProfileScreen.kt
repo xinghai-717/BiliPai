@@ -2394,6 +2394,16 @@ private fun ProfilePinnedSpaceTopBar(
         if (showQrAuthorization) {
             OfficialQrAuthorizationDialog(onDismiss = { showQrAuthorization = false })
         }
+        var showAccountManageDialog by remember { mutableStateOf(false) }
+        if (showAccountManageDialog) {
+            AccountManageDialog(
+                onDismiss = { showAccountManageDialog = false },
+                onLogout = {
+                    showAccountManageDialog = false
+                    onLogout()
+                },
+            )
+        }
         val liquidGlassEnabled = com.android.purebilibili.core.ui.LocalAppThemeConfig.current.liquidGlassEnabled
         val resolvedTopBarBackdrop = topBarBackdrop
             ?: com.android.purebilibili.core.ui.components.LocalAppTopBarIconBackdrop.current
@@ -2443,7 +2453,10 @@ private fun ProfilePinnedSpaceTopBar(
                             AppWindowAction(label = stringResource(R.string.home_switch_account), onClick = onAccountManageClick),
                             AppWindowAction(label = stringResource(R.string.profile_menu_qr_authorize), onClick = { showQrAuthorization = true }),
                         ) + ledgerMenuActions(openLedger, openComments) + listOf(
-                            AppWindowAction(label = stringResource(R.string.drawer_logout), onClick = onLogout),
+                            AppWindowAction(
+                                label = stringResource(R.string.account_manage_title),
+                                onClick = { showAccountManageDialog = true },
+                            ),
                         ),
                     ),
                 ),

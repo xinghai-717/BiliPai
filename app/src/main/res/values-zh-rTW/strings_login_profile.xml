@@ -273,4 +273,15 @@
     <string name="annual_report_changed">帳號已變更，請重新開啟年度報告。</string>
     <string name="annual_report_unsupported">請更新 Android 系統 WebView，或在嗶哩嗶哩中開啟報告。</string>
     <string name="annual_report_login">登入後查看你的嗶哩嗶哩年度報告</string>
+
+    <string name="account_manage_title">帳號管理</string>
+    <string name="account_manage_device_id_label">裝置識別碼</string>
+    <string name="account_manage_device_id_hint">僅用於本機畫像分組與統計，不會上傳給嗶哩嗶哩。</string>
+    <string name="account_manage_fingerprint_label">裝置指紋</string>
+    <string name="account_manage_fingerprint_empty">尚未產生（下次啟動自動領取）</string>
+    <string name="account_manage_fingerprint_hint">由嗶哩嗶哩伺服器簽發；刪除後下次啟動會自動領取新值，登入狀態不受影響，彈幕等部分介面可能需要它。</string>
+    <string name="account_manage_delete_fingerprint">登出時同時刪除裝置指紋</string>
+    <string name="account_manage_logout">登出</string>
+    <string name="account_manage_copy">複製</string>
+    <string name="account_manage_copied">已複製</string>
 </resources>

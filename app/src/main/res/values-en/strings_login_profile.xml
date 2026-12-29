@@ -273,4 +273,15 @@
     <string name="annual_report_changed">Account changed. Reopen your report.</string>
     <string name="annual_report_unsupported">Update Android System WebView or open the report in Bilibili.</string>
     <string name="annual_report_login">Sign in to see your Bilibili year in review</string>
+
+    <string name="account_manage_title">Account management</string>
+    <string name="account_manage_device_id_label">Device identifier</string>
+    <string name="account_manage_device_id_hint">Used only for on-device portrait grouping and statistics, never uploaded to Bilibili.</string>
+    <string name="account_manage_fingerprint_label">Device fingerprint</string>
+    <string name="account_manage_fingerprint_empty">Not generated yet (issued on next launch)</string>
+    <string name="account_manage_fingerprint_hint">Issued by Bilibili; after deletion a new value is requested on next launch. Sign-in state is unaffected, but some APIs such as danmaku may need it.</string>
+    <string name="account_manage_delete_fingerprint">Also delete device fingerprint when signing out</string>
+    <string name="account_manage_logout">Sign out</string>
+    <string name="account_manage_copy">Copy</string>
+    <string name="account_manage_copied">Copied</string>
 </resources>

@@ -147,6 +147,15 @@ object AccountCookieStore {
             ?.remove(session.storageKey)?.apply()
     }
 
+    /** 删除会话里指定的 Cookie 键（用于重置设备指纹，不影响其它凭据）。 */
+    @Synchronized
+    fun removeKeys(context: Context?, session: AccountCookieSession, keys: Set<String>) {
+        val current = read(context, session)
+        val filtered = current.filterKeys { it !in keys }
+        if (filtered.size == current.size) return
+        write(context, session, filtered)
+    }
+
     @Synchronized
     fun cachedCookie(sessData: String?, name: String): String? {
         val session = AccountCookieSession(sessData.orEmpty(), emptyMap())

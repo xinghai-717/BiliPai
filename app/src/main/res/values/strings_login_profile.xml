@@ -273,4 +273,15 @@
     <string name="annual_report_changed">账号已变更，请重新打开年度报告。</string>
     <string name="annual_report_unsupported">请更新 Android 系统 WebView，或在哔哩哔哩中打开报告。</string>
     <string name="annual_report_login">登录后查看你的哔哩哔哩年度报告</string>
+
+    <string name="account_manage_title">账号管理</string>
+    <string name="account_manage_device_id_label">设备标识</string>
+    <string name="account_manage_device_id_hint">仅用于本机画像分组与统计，不上传给哔哩哔哩。</string>
+    <string name="account_manage_fingerprint_label">设备指纹</string>
+    <string name="account_manage_fingerprint_empty">尚未生成（下次启动自动领取）</string>
+    <string name="account_manage_fingerprint_hint">由哔哩哔哩服务端签发；删除后下次启动会自动领取新值，登录状态不受影响，弹幕等部分接口可能需要它。</string>
+    <string name="account_manage_delete_fingerprint">退出登录时同时删除设备指纹</string>
+    <string name="account_manage_logout">退出登录</string>
+    <string name="account_manage_copy">复制</string>
+    <string name="account_manage_copied">已复制</string>
 </resources>
