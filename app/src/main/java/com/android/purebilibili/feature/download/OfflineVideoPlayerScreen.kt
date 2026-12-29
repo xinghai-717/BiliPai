@@ -1835,6 +1835,9 @@ fun OfflineVideoPlayerScreen(
                     useTextureVideoSurface = useTextureSurface,
                     anime4kActive = false,
                     isInPipMode = isOfflineInPipMode,
+                    exposesLetterboxOutsideVideo = isFullscreen &&
+                        viewportAspectRatio != VideoAspectRatio.FILL &&
+                        viewportAspectRatio != VideoAspectRatio.STRETCH,
                 )
                 val danmakuOverlayVisible = showDanmakuLayer && sharedDanmakuVisible
                 val danmakuTargetFrameRateHz = rememberPlayerDanmakuTargetFrameRateHz(
