@@ -27,6 +27,19 @@ object AccountDeviceFingerprintStore {
         return mask(buvid3)
     }
 
+    /**
+     * 主动确保本机已有服务端签发的指纹：本地还没有真实 buvid3 时立即向 SPI 领取一套，
+     * 再返回摘要。领取失败（如离线）时返回空串，由调用方展示「尚未生成」。
+     */
+    suspend fun ensureFingerprint(context: Context): String {
+        maskedSummary(context).takeIf { it.isNotBlank() }?.let { return it }
+        runCatching { BuvidManager.ensureBuvid3() }
+        maskedSummary(context).takeIf { it.isNotBlank() }?.let { return it }
+        // 兜底：SPI 写入的备份值（Cookie 解密失败时仍可用）。
+        val backup = TokenManager.buvid3Cache.orEmpty()
+        return if (backup.isBlank() || backup.endsWith(LOCAL_BUVID_MARKER)) "" else mask(backup)
+    }
+
     /** 清掉本机保存的设备指纹，下一次请求会重新领取。 */
     suspend fun reset(context: Context) {
         val session = AccountCookieSession.main()

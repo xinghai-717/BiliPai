@@ -51,13 +51,13 @@ internal fun AccountManageDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val deviceId = remember(context) { AccountPortraitStore.getOrCreate(context) }
-    var fingerprint by remember(context) { mutableStateOf("") }
+    var fingerprint by remember(context) { mutableStateOf<String?>(null) }
     var deleteFingerprint by remember { mutableStateOf(false) }
     var copied by remember { mutableStateOf(false) }
 
     LaunchedEffect(context) {
         fingerprint = withContext(Dispatchers.IO) {
-            AccountDeviceFingerprintStore.maskedSummary(context)
+            AccountDeviceFingerprintStore.ensureFingerprint(context)
         }
     }
 
@@ -109,8 +109,13 @@ internal fun AccountManageDialog(
                     fontSize = 13.sp,
                     fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
                 )
+                val fingerprintText = when {
+                    fingerprint == null -> stringResource(R.string.account_manage_fingerprint_loading)
+                    fingerprint.isNullOrBlank() -> stringResource(R.string.account_manage_fingerprint_empty)
+                    else -> fingerprint.orEmpty()
+                }
                 AppText(
-                    text = fingerprint.ifBlank { stringResource(R.string.account_manage_fingerprint_empty) },
+                    text = fingerprintText,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 12.sp,
                 )
