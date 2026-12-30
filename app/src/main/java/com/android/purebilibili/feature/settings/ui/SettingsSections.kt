@@ -1230,6 +1230,8 @@ fun FeedApiSection(
         SettingsAdaptiveDivider()
         com.android.purebilibili.feature.settings.DynamicUpListVisibilityPreference()
         SettingsAdaptiveDivider()
+        com.android.purebilibili.feature.settings.DynamicUpListShowSelfPreference()
+        SettingsAdaptiveDivider()
         com.android.purebilibili.feature.settings.LiveTabUnifiedSearchPreference()
         SettingsAdaptiveDivider()
         com.android.purebilibili.feature.settings.SearchHistoryVisibleLimitPreference()

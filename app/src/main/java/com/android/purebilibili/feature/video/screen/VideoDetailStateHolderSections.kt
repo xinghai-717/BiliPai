@@ -90,7 +90,7 @@ import com.android.purebilibili.core.ui.AppStatusPillBus
 internal fun VideoDetailPhoneAutoRotateEffects(
     context: Context,
     activity: Activity?,
-    autoRotateEnabled: Boolean,
+    appOrientationPolicy: com.android.purebilibili.core.store.AppOrientationPolicy,
     sensorAutoRotateEnabled: Boolean,
     systemAutoRotateEnabled: Boolean,
     isFullscreenMode: Boolean,
@@ -115,6 +115,7 @@ internal fun VideoDetailPhoneAutoRotateEffects(
     lastPortraitAppliedAtMsState: MutableState<Long?>,
 ) {
     PhoneAutoRotateSensorEffect(
+        appOrientationPolicy = appOrientationPolicy,
         activity = activity,
         displayContext = displayContext,
         enabled = orientationRequestsAllowed &&
@@ -385,7 +386,14 @@ internal fun VideoDetailTabletLayoutHost(
             )
             .onSizeChanged { size ->
                 if (size.width > 0 && size.height > 0 && size != hostSizePx) {
-                    hostSizePx = size
+                    val measuredWidthDp = with(density) { size.width.toDp().value }
+                    val measuredHeightDp = with(density) { size.height.toDp().value }
+                    if (
+                        kotlin.math.abs(measuredWidthDp - resolvedWidthDp) > 0.5f ||
+                        kotlin.math.abs(measuredHeightDp - resolvedHeightDp) > 0.5f
+                    ) {
+                        hostSizePx = size
+                    }
                 }
             },
     ) {

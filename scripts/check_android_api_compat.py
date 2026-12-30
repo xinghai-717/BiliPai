@@ -21,7 +21,7 @@ import re
 import sys
 from pathlib import Path
 
-MODULES = ("app", "danmaku-engine", "core-data", "design-system", "ci-lint")
+MODULES = ("app", "danmaku-engine", "core-data", "core-database", "design-system", "ci-lint")
 CALLS = ("removeLast", "removeFirst", "addFirst", "addLast", "getFirst", "getLast", "reversed")
 
 SAFE_HINTS = (
