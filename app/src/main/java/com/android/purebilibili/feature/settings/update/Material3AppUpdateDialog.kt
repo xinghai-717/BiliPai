@@ -113,7 +113,7 @@ internal fun Material3AppUpdateDialog(
                     },
                     modifier = Modifier.appElasticPress(),
                 ) {
-                    Text(
+                    AppText(
                         text = appUpdateSecondaryLabel(state.downloadState, state.showReleaseNotesOnly),
                         maxLines = 1,
                         softWrap = false,
