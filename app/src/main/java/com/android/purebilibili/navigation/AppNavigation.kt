@@ -3694,10 +3694,11 @@ fun AppNavigation(
                             })
                         },
                         onOpenAdFilterUpTagRule = { upMid, upName ->
+                            // 按 UP 主的标签规则已随上游整合进「内容过滤」插件，入口改指 FEED_FILTER。
                             com.android.purebilibili.feature.plugin.AdFilterUpTagShortcut.request(upMid, upName)
                             pushNavigation3Key(
                                 BiliPaiNavKey.BuiltinPluginSettings(
-                                    com.android.purebilibili.core.plugin.BuiltinPluginIds.AD_FILTER
+                                    com.android.purebilibili.core.plugin.BuiltinPluginIds.FEED_FILTER
                                 )
                             )
                         },
@@ -3960,6 +3961,7 @@ fun AppNavigation(
                         onWatchLaterClick = { pushNavigation3Target(BiliPaiNavKey.WatchLater) },
                         onDownloadClick = { pushNavigation3Target(BiliPaiNavKey.DownloadList) },
                         onInboxClick = { pushNavigation3Target(BiliPaiNavKey.Inbox) },
+                        onListenVideoClick = { pushNavigation3Target(BiliPaiNavKey.ListenVideo) },
                         onStoryClick = { pushNavigation3Key(BiliPaiNavKey.Story()) },
                         onSpaceClick = { mid ->
                             pushNavigation3Target(BiliPaiNavKey.Space(mid))
@@ -4017,8 +4019,17 @@ fun AppNavigation(
                             )
                         },
                         onPlayTracks = { tracks, clickedBvid ->
+                            val blocked = com.android.purebilibili.core.store.ListenVideoBlacklistStore.currentBlockedBvids()
+                            val playableTracks = if (blocked.isEmpty()) {
+                                tracks
+                            } else {
+                                tracks.filter { track ->
+                                    val bvid = track.bvid.trim()
+                                    bvid == clickedBvid.trim() || bvid !in blocked
+                                }
+                            }
                             val selection = resolveListenVideoPlaybackSelection(
-                                tracks = tracks,
+                                tracks = playableTracks,
                                 clickedBvid = clickedBvid
                             )
                             if (selection.items.isNotEmpty() && selection.startIndex >= 0) {
@@ -4704,6 +4715,7 @@ fun AppNavigation(
                         resumePositionMsFromRoute = videoKey.resumePositionMs,
                         linkStartPositionMs = videoKey.linkStartPositionMs,
                         suppressPortraitAutoEnter = videoKey.suppressPortraitAutoEnter,
+                        initialAutoPlayFromRoute = videoKey.initialAutoPlay,
                         openCommentRootRpidFromRoute = videoKey.commentRootRpid,
                         openCommentTargetRpidFromRoute = videoKey.commentTargetRpid,
                         sourceRouteForSharedElement = videoKey.sourceRoute,
@@ -4896,6 +4908,7 @@ fun AppNavigation(
                             resumePositionMsFromRoute = videoKey.resumePositionMs,
                             linkStartPositionMs = videoKey.linkStartPositionMs,
                             suppressPortraitAutoEnter = videoKey.suppressPortraitAutoEnter,
+                            initialAutoPlayFromRoute = videoKey.initialAutoPlay,
                             openCommentRootRpidFromRoute = videoKey.commentRootRpid,
                             openCommentTargetRpidFromRoute = videoKey.commentTargetRpid,
                             sourceRouteForSharedElement = videoKey.sourceRoute,
@@ -5712,6 +5725,29 @@ fun AppNavigation(
                 }
 
                 @Composable
+                fun RenderSubscriptionArticleEntryContent(key: BiliPaiNavKey) {
+                    val subArticleKey = key as BiliPaiNavKey.SubscriptionArticle
+                    com.android.purebilibili.feature.home.subscription.SubscriptionArticleRouteScreen(
+                        articleKey = subArticleKey.articleKey,
+                        onBack = { performSystemBackAction() },
+                        onNavigateArticle = { target ->
+                            val targetKey = com.android.purebilibili.core.plugin.feed.feedItemKey(target)
+                            val updated = navigation3BackStack.dropLast(1) +
+                                BiliPaiNavKey.SubscriptionArticle(articleKey = targetKey)
+                            replaceNavigation3BackStack(updated)
+                        },
+                        onOpenWeb = { url ->
+                            pushNavigation3Key(
+                                BiliPaiNavKey.Web(
+                                    url = url,
+                                    title = localizedString(R.string.w8h_sub_source_web, "原文网页"),
+                                )
+                            )
+                        },
+                    )
+                }
+
+                @Composable
                 fun RenderArticleDetailEntryContent(key: BiliPaiNavKey) {
                     val articleKey = key as BiliPaiNavKey.ArticleDetail
                     val latestNavTopStillDetail by rememberUpdatedState(
@@ -6021,6 +6057,7 @@ fun AppNavigation(
                         BiliPaiNavEntryContentRole.PLUGIN_CENTER_DETAIL,
                         BiliPaiNavEntryContentRole.CONTENT_FILTER_HISTORY,
                         BiliPaiNavEntryContentRole.JS_PLUGIN_CONTENT,
+                        BiliPaiNavEntryContentRole.BPX_CHANNEL,
                         BiliPaiNavEntryContentRole.EXTERNAL_MEDIA,
                         BiliPaiNavEntryContentRole.BOTTOM_BAR_SETTINGS,
                         BiliPaiNavEntryContentRole.SETTINGS_SHARE,
@@ -6113,6 +6150,8 @@ fun AppNavigation(
                             RenderArticleCollectionEntryContent(key)
                         BiliPaiNavEntryContentRole.ARTICLE_DETAIL ->
                             RenderArticleDetailEntryContent(key)
+                        BiliPaiNavEntryContentRole.SUBSCRIPTION_ARTICLE ->
+                            RenderSubscriptionArticleEntryContent(key)
                         BiliPaiNavEntryContentRole.BANGUMI_DETAIL ->
                             RenderBangumiDetailEntryContent(key)
                     }
@@ -6301,6 +6340,12 @@ fun AppNavigation(
                                 com.android.purebilibili.feature.video.screen.LocalCompanionActiveVideoBvid provides
                                     (companionPlaybackIdentity?.first ?: companionVideoDetailKey?.bvid)
                                         .takeIf { companionSessionVisible && companionCanSplit },
+                                com.android.purebilibili.feature.plugin.bpx.LocalExternalMediaLauncher provides { launchId ->
+                                    pushNavigation3Key(BiliPaiNavKey.ExternalMedia(launchId))
+                                },
+                                com.android.purebilibili.feature.plugin.bpx.LocalBpxChannelLauncher provides { extensionId, mountId ->
+                                    pushNavigation3Key(BiliPaiNavKey.BpxChannel(extensionId, mountId))
+                                },
                             ) {
                                 RenderNavigationContent(key)
                             }
@@ -6963,6 +7008,7 @@ private fun NavigationRouteOrientationEffect(
         currentNavigation3Key is BiliPaiNavKey.BangumiPlayer ||
         currentNavigation3Key is BiliPaiNavKey.Live ||
         currentNavigation3Key is BiliPaiNavKey.OfflineVideoPlayer ||
+        currentNavigation3Key is BiliPaiNavKey.ExternalMedia ||
         currentNavigation3Key is BiliPaiNavKey.AudioMode
     LaunchedEffect(currentNavigation3Key, appOrientationPolicy) {
         latestOnSurfaceViewPlaybackRouteChanged(
@@ -6972,6 +7018,7 @@ private fun NavigationRouteOrientationEffect(
             previousOrientationDestination is BiliPaiNavKey.BangumiPlayer ||
             previousOrientationDestination is BiliPaiNavKey.Live ||
             previousOrientationDestination is BiliPaiNavKey.OfflineVideoPlayer ||
+            previousOrientationDestination is BiliPaiNavKey.ExternalMedia ||
             previousOrientationDestination is BiliPaiNavKey.AudioMode
         val keepLandscape = (previousOrientationDestination is BiliPaiNavKey.VideoDetail) &&
             orientationActivity?.let {
@@ -7404,14 +7451,19 @@ private fun rememberAppNavigationAudioAndDockState(
 ): AppNavigationAudioAndDockState {
     val audioNowPlayingBarEnabled by remember(context) { SettingsManager.getAudioNowPlayingBarEnabled(context) }
         .collectAsStateWithLifecycle(initialValue = true)
-    val audioNowPlayingBarOpensAudioMode by remember(context) { SettingsManager.getAudioNowPlayingBarOpensAudioMode(context) }
-        .collectAsStateWithLifecycle(initialValue = false)
+    val audioNowPlayingBarOpensAudioModePreference by remember(context) {
+        SettingsManager.getAudioNowPlayingBarOpensAudioMode(context)
+    }.collectAsStateWithLifecycle(initialValue = false)
+    val audioNowPlayingPreferAudioMode by AudioNowPlayingSession.preferAudioModeReturn
+        .collectAsStateWithLifecycle()
+    val audioNowPlayingBarOpensAudioMode =
+        audioNowPlayingBarOpensAudioModePreference || audioNowPlayingPreferAudioMode
     val audioNowPlayingBarDeleteButton = remember(context) { SettingsManager.getAudioNowPlayingBarDeleteButton(context) }
         .collectAsStateWithLifecycle(initialValue = true)
     val audioNowPlayingActive by AudioNowPlayingSession.active.collectAsStateWithLifecycle()
-    val audioPlaylist by PlaylistManager.playlist.collectAsStateWithLifecycle()
-    val audioPlaylistIndex by PlaylistManager.currentIndex.collectAsStateWithLifecycle()
-    val audioNowPlayingItem = audioPlaylist.getOrNull(audioPlaylistIndex)
+    val audioNowPlayingItem = PlaylistManager.currentItem.collectAsStateWithLifecycle(
+        initialValue = PlaylistManager.currentItemSnapshot(),
+    ).value
     val audioNowPlayingCover = audioNowPlayingItem?.let { rememberAudioNowPlayingCover(it.bvid, it.cover) }
     val nowPlayingVideoHandoff = remember(miniPlayerMotion) {
         derivedStateOf { miniPlayerMotion?.handoff?.takeIf { it.nowPlayingLanding?.committed == true } }

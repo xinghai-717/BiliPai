@@ -20,7 +20,7 @@ internal enum class VideoTagBlockResult {
 
 /**
  * 长按菜单「获取视频标签」用的数据入口：
- * 按视频号拉取真实标签，并把用户点选的标签写进去广告增强的屏蔽词。
+ * 按视频号拉取真实标签，并把用户点选的标签写进「内容过滤」插件的视频标签屏蔽词。
  *
  * 首页推荐流的条目常常只有 av 号（`av<aid>`），而标签接口 x/tag/archive/tags
  * 只认 BV 号（传 av 号直接 -400）。这类条目先用 x/web-interface/view 换出真实
@@ -77,7 +77,7 @@ internal object VideoTagBlockService {
 
     /** 当前「视频标签屏蔽词」快照，面板据此把已屏蔽标签标成可撤销状态。 */
     suspend fun blockedTags(context: Context): Set<String> =
-        runCatching { readConfig(context).blockedTagKeywords.toSet() }.getOrDefault(emptySet())
+        runCatching { blockedTagList(readConfig(context).banWordForTag).toSet() }.getOrDefault(emptySet())
 
     /** 从「视频标签屏蔽词」里摘掉某个标签。 */
     suspend fun removeBlockedTag(context: Context, tag: String): VideoTagBlockResult {
@@ -85,14 +85,14 @@ internal object VideoTagBlockService {
         if (keyword.isEmpty()) return VideoTagBlockResult.FAILED
         return try {
             val current = readConfig(context)
-            val remaining = current.blockedTagKeywords.filterNot { it.equals(keyword, ignoreCase = true) }
-            if (remaining.size == current.blockedTagKeywords.size) {
+            val existing = blockedTagList(current.banWordForTag)
+            val remaining = existing.filterNot { it.equals(keyword, ignoreCase = true) }
+            if (remaining.size == existing.size) {
                 VideoTagBlockResult.ABSENT
             } else {
-                PluginStore.setConfigJson(
+                BiliPaiFeedFilterPlugin.saveAndSyncConfig(
                     context,
-                    BuiltinPluginIds.AD_FILTER,
-                    json.encodeToString(AdFilterConfig.serializer(), current.copy(blockedTagKeywords = remaining)),
+                    current.copy(banWordForTag = remaining.joinToString("\n")),
                 )
                 Logger.d(TAG, "已从视频标签屏蔽词移除: $keyword")
                 VideoTagBlockResult.REMOVED
@@ -111,14 +111,13 @@ internal object VideoTagBlockService {
         if (keyword.isEmpty()) return VideoTagBlockResult.FAILED
         return try {
             val current = readConfig(context)
-            if (current.blockedTagKeywords.any { it.equals(keyword, ignoreCase = true) }) {
+            val existing = blockedTagList(current.banWordForTag)
+            if (existing.any { it.equals(keyword, ignoreCase = true) }) {
                 VideoTagBlockResult.EXISTS
             } else {
-                val updated = current.copy(blockedTagKeywords = current.blockedTagKeywords + keyword)
-                PluginStore.setConfigJson(
+                BiliPaiFeedFilterPlugin.saveAndSyncConfig(
                     context,
-                    BuiltinPluginIds.AD_FILTER,
-                    json.encodeToString(AdFilterConfig.serializer(), updated),
+                    current.copy(banWordForTag = (existing + keyword).joinToString("\n")),
                 )
                 Logger.d(TAG, "已加入视频标签屏蔽词: $keyword")
                 VideoTagBlockResult.ADDED
@@ -190,15 +189,19 @@ internal object VideoTagBlockService {
         }
     }
 
-    private suspend fun readConfig(context: Context): AdFilterConfig {
-        val raw = PluginStore.getConfigJson(context, BuiltinPluginIds.AD_FILTER)
-            ?: return AdFilterConfig()
-        return runCatching { json.decodeFromString(AdFilterConfig.serializer(), raw) }
+    private suspend fun readConfig(context: Context): BiliPaiFeedFilterConfig {
+        val raw = PluginStore.getConfigJson(context, BuiltinPluginIds.FEED_FILTER)
+            ?: return BiliPaiFeedFilterConfig()
+        return runCatching { json.decodeFromString(BiliPaiFeedFilterConfig.serializer(), raw) }
             .getOrElse {
-                Logger.w(TAG, "现有去广告配置解析失败，按默认配置写入: ${it.message}")
-                AdFilterConfig()
+                Logger.w(TAG, "现有内容过滤配置解析失败，按默认配置处理: " + it.message)
+                BiliPaiFeedFilterConfig()
             }
     }
+
+    /** 标签屏蔽词在配置里是换行分隔的一整段文本。 */
+    private fun blockedTagList(raw: String): List<String> =
+        raw.lineSequence().map(String::trim).filter(String::isNotEmpty).distinct().toList()
 
     private fun String.toAidOrNull(): Long? =
         if (startsWith("av", ignoreCase = true)) drop(2).toLongOrNull() else null
