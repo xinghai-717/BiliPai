@@ -9,8 +9,6 @@ import kotlinx.coroutines.sync.withLock
 
 /** 设备标识由服务端 SPI 签发（与 PiliPlus 一致）；每个会话在进程内至多激活一次。 */
 object BuvidManager {
-    /** 本地伪造 buvid3 的后缀，用于识别需要替换掉的旧值。 */
-    private const val LOCAL_BUVID_MARKER = "infoc"
 
     private val mutex = Mutex()
     private val activatedSessions = mutableSetOf<String>()
@@ -19,9 +17,8 @@ object BuvidManager {
         val session = account?.let(AccountCookieSession::from) ?: AccountCookieSession.main()
         val context = NetworkModule.appContext
         val cookies = AccountCookieStore.read(context, session).toMutableMap()
-        val storedBuvid = cookies["buvid3"].orEmpty()
-        // 本地 UUID+"infoc" 不是真实设备指纹，服务端会当成全新设备，改用 SPI 签发值。
-        if (storedBuvid.isBlank() || storedBuvid.endsWith(LOCAL_BUVID_MARKER)) {
+        // 本地 UUID+"infoc" 伪值要换成 SPI 签发值；真实指纹（含 buvid4/b_nut 或已打标）不再重领。
+        if (AccountDeviceFingerprintStore.needsServerIssue(context, session, cookies)) {
             requestSpiBuvid(context, session, cookies)
         }
         val key = session.storageKey + ":" + cookies["buvid3"].orEmpty()
@@ -49,24 +46,41 @@ object BuvidManager {
         }
     }
 
+    /**
+     * 只负责拿到一组可用的服务端签发指纹并返回其 buvid3：已有真实值直接返回，
+     * 否则向 SPI 领取。供「账号管理」弹窗展示使用，不触发设备激活上报。
+     */
+    suspend fun issueFingerprint(): String? = mutex.withLock {
+        val session = AccountCookieSession.main()
+        val context = NetworkModule.appContext
+        val cookies = AccountCookieStore.read(context, session).toMutableMap()
+        val current = cookies["buvid3"].orEmpty()
+        if (current.isNotBlank() &&
+            !AccountDeviceFingerprintStore.needsServerIssue(context, session, cookies)
+        ) {
+            return@withLock current
+        }
+        requestSpiBuvid(context, session, cookies)
+    }
+
     /** 取服务端签发的 buvid3/buvid4 并写回会话 Cookie，保证后续请求与激活用的是同一身份。 */
     private suspend fun requestSpiBuvid(
         context: Context?,
         session: AccountCookieSession,
         cookies: MutableMap<String, String>,
-    ) {
+    ): String? {
         val response = try {
             NetworkModule.buvidApi.getSpi()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
             CoreDataLog.w("BuvidManager", "SPI buvid request failed: ${error.message}")
-            return
+            return null
         }
         val buvid3 = response.data?.b_3.orEmpty()
         if (response.code != 0 || buvid3.isBlank()) {
             CoreDataLog.w("BuvidManager", "SPI buvid rejected: code=${response.code}")
-            return
+            return null
         }
         cookies["buvid3"] = buvid3
         response.data?.b_4?.takeIf { it.isNotBlank() }?.let { cookies["buvid4"] = it }
@@ -75,5 +89,8 @@ object BuvidManager {
         if (context != null) {
             TokenManager.saveBuvid3(context, buvid3)
         }
+        AccountDeviceFingerprintStore.markServerIssued(context, session)
+        CoreDataLog.d("BuvidManager", "SPI buvid issued: ${buvid3.take(6)}…")
+        return buvid3
     }
 }
