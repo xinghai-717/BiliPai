@@ -208,6 +208,9 @@ data class Upper(
     val face: String = ""
 )
 
+/** 上游测试与部分响应字段用 FavoriteUpper 指代收藏夹里的 UP 主信息（字段同 [Upper]）。 */
+typealias FavoriteUpper = Upper
+
 @Serializable
 data class CntInfo(
     val play: Int? = null,
