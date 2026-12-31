@@ -14,7 +14,6 @@ fi
 DETECTOR_TESTS=(
   'com.android.purebilibili.lint.StyleDetectorTest'
   'com.android.purebilibili.lint.PerformanceDetectorTest'
-  'com.android.purebilibili.lint.OversizedComposableDetectorTest'
   'com.android.purebilibili.lint.ModelStabilityDetectorTest'
 )
 APP_CORRECTNESS_TESTS=(

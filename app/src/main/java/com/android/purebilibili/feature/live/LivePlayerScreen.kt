@@ -1002,7 +1002,8 @@ private fun LiveRoomScreen(
                     isOverlay = isOverlay,
                     compact = landscapeInteractionAvailable,
                     landscapeInteractionVisible = landscapeInteractionVisible,
-                    active = liveChatWorkActive && !miniPlayerManager.isMiniMode && !pipPresentation,
+                    active = liveChatWorkActive && !miniPlayerManager.isMiniMode && !pipPresentation &&
+                        !isFullscreen && liveLayoutMode != LiveRoomLayoutMode.LandscapeOverlay,
                     onUserClick = onUserClick,
                     openDanmakuInput = { openDanmakuInput() },
                     addLiveBlockKeyword = ::addLiveBlockKeyword,
@@ -1015,6 +1016,7 @@ private fun LiveRoomScreen(
                     LiveSuperChatSection(
                         items = superChatItems,
                         active = chatState.selectedTab == 1 && liveChatWorkActive &&
+                            !isFullscreen && liveLayoutMode != LiveRoomLayoutMode.LandscapeOverlay &&
                             (!landscapeInteractionAvailable || !chatState.collapsed),
                         listState = chatState.superChats,
                         onCountdownPauseChange = onSuperChatCountdownPauseChange,
@@ -1540,6 +1542,7 @@ private fun LiveDanmakuPreferencesDialog(
             allowTop = liveDanmakuSettings.allowTop,
             allowBottom = liveDanmakuSettings.allowBottom,
             allowColorful = liveDanmakuSettings.allowColorful,
+            mergeDuplicates = liveDanmakuSettings.mergeDuplicates,
             superChatEnabled = preferences.superChatEnabled,
             onSuperChatEnabledChange = { enabled ->
                 coroutineScope.launch { SettingsManager.setLiveSuperChatEnabled(context, enabled) }
@@ -1589,6 +1592,11 @@ private fun LiveDanmakuPreferencesDialog(
             onToggleAllowColorful = {
                 coroutineScope.launch {
                     SettingsManager.setDanmakuAllowColorful(context, !liveDanmakuSettings.allowColorful, preferences.scope)
+                }
+            },
+            onMergeDuplicatesChanged = { enabled ->
+                coroutineScope.launch {
+                    SettingsManager.setDanmakuMergeDuplicates(context, enabled, preferences.scope)
                 }
             },
             onToggleSuperChatFlash = {
@@ -2019,6 +2027,7 @@ private fun LiveDanmakuSettingsDialog(
     allowTop: Boolean,
     allowBottom: Boolean,
     allowColorful: Boolean,
+    mergeDuplicates: Boolean,
     superChatEnabled: Boolean,
     onSuperChatEnabledChange: (Boolean) -> Unit,
     superChatPanelEnabled: Boolean,
@@ -2040,6 +2049,7 @@ private fun LiveDanmakuSettingsDialog(
     onToggleAllowTop: () -> Unit,
     onToggleAllowBottom: () -> Unit,
     onToggleAllowColorful: () -> Unit,
+    onMergeDuplicatesChanged: (Boolean) -> Unit,
     onToggleSuperChatFlash: () -> Unit,
     onToggleSuperChatPersistent: () -> Unit,
     onToggleKeyboardControls: () -> Unit,
@@ -2147,6 +2157,11 @@ private fun LiveDanmakuSettingsDialog(
                             com.android.purebilibili.core.ui.components.AppFilterChip(!allowBottom, onToggleAllowBottom, label = { AppText(stringResource(R.string.sm_live_dm_bottom)) })
                             com.android.purebilibili.core.ui.components.AppFilterChip(!allowColorful, onToggleAllowColorful, label = { AppText(stringResource(R.string.sm_live_dm_color)) })
                         }
+                        LiveSettingSwitchRow(
+                            title = stringResource(R.string.vp_dm_merge_duplicates),
+                            checked = mergeDuplicates,
+                            onCheckedChange = onMergeDuplicatesChanged,
+                        )
                     }
                     1 -> LiveDanmakuAdvancedSettings(
                         settings = advancedSettings,

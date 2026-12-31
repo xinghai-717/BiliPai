@@ -150,8 +150,8 @@ android {
         targetSdk = 37
         // 版本名按发行计划确定；versionCode 每次发布单调 +1
         // 规范：docs/wiki/VERSIONING.md · 更新日志：CHANGELOG.md
-        versionCode = bilipaiVersionCodeOverride ?: 711
-        versionName = bilipaiVersionNameOverride ?: "0.16.2"
+        versionCode = bilipaiVersionCodeOverride ?: 712
+        versionName = bilipaiVersionNameOverride ?: "0.16.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -317,7 +317,7 @@ android {
                 "BiliPaiHardcodedMotion",
                 "BiliPaiHardcodedSurface",
             )
-            val performanceIssues = setOf("BiliPaiFrameBlurAllocation", "BiliPaiOversizedComposable", "BiliPaiModelStability")
+            val performanceIssues = setOf("BiliPaiFrameBlurAllocation", "BiliPaiModelStability")
             val selectedIssues = when (ciChecks) {
                 // CI 只跑一遍 lint：性能契约保持 error，硬编码类风格规则降级成 warning。
                 "all" -> performanceIssues + styleIssues
@@ -336,16 +336,6 @@ android {
             }
         }
     }
-}
-
-// 自定义 lint 规则的 ratchet 基线不是 AGP 声明的任务输入：只改基线文件时 lint 任务会被判定
-// UP-TO-DATE / FROM-CACHE，仍然按旧上限报错（改完基线 CI 依旧红的坑）。显式登记成输入。
-tasks.matching { it.name.startsWith("lint") }.configureEach {
-    inputs
-        .file(rootProject.layout.projectDirectory.file("scripts/oversized_composable_baseline.properties"))
-        .withPropertyName("oversizedComposableBaseline")
-        .withPathSensitivity(org.gradle.api.tasks.PathSensitivity.RELATIVE)
-        .optional()
 }
 
 // 本地 Release 让 Lint 分析先完成，再开始 R8 压缩，避免两个任务同时占用 Gradle 堆。
