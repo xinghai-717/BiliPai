@@ -3036,7 +3036,11 @@ private fun VideoPageItem(
     val playerInteractionSettings by remember(context) {
         SettingsManager.getPlayerInteractionSettings(context)
     }.collectAsStateWithLifecycle(
-        initialValue = com.android.purebilibili.core.store.PlayerInteractionSettings()
+        initialValue = remember(context) {
+            com.android.purebilibili.core.store.PlayerInteractionSettings(
+                portraitSingleTapAction = SettingsManager.getPortraitSingleTapActionSync(context),
+            )
+        }
     )
     // 竖屏流此前没有小窗概念，弹幕会无条件跟随；进入 PiP 后与播放器共用同一套
     // 「小窗和画中画中不显示弹幕」设置，避免两条播放面在小窗里策略不一致。
@@ -3860,7 +3864,7 @@ private fun VideoPageItem(
                     val minDragPx = with(density) { sensitivityPolicy.minDragDistanceDp.dp.toPx() }
                     if (
                         com.android.purebilibili.feature.video.ui.section
-                            .shouldUnlockLockedLongPressSpeedFromRightDownDrag(
+                            .shouldUnlockLockedLongPressSpeed(
                                 longPressSpeedLocked = longPressSpeedLocked,
                                 isLongPressing = isLongPressing,
                                 lockedAtGestureStart = longPressLockedAtGestureStart,
@@ -3868,8 +3872,11 @@ private fun VideoPageItem(
                                 startY = longPressStartY,
                                 currentY = position.y,
                                 containerWidthPx = containerWidthPx,
+                                containerHeightPx = containerHeightPx,
+                                lockZoneHeightPx = lockZonePx,
+                                accumulatedDragYPx = longPressSlideAccumulatedY,
                                 holdDurationMs = android.os.SystemClock.elapsedRealtime() - longPressStartedAt,
-                                minDownDragPx = minDragPx,
+                                minDragDistancePx = minDragPx,
                             )
                     ) {
                         portraitLockHaptic(HapticType.MEDIUM)
@@ -4278,6 +4285,15 @@ private fun VideoPageItem(
             }
         }
         val portraitDanmakuVisible = danmakuEnabled && pipDanmakuVisible && !portraitCleanScreen
+        val portraitHdrPresentation = com.android.purebilibili.feature.video.playback.policy.rememberVideoHdrPresentationEffect(
+            requiresHdrSurface = surfaceHdrRequired,
+            controlsVisible = { portraitOverlayControlsVisible || glassFeedbackVisible },
+            shouldShowDanmakuLayer = portraitDanmakuVisible,
+            active = isCurrentPage,
+        )
+        val portraitDanmakuBrightnessFactorState =
+            com.android.purebilibili.feature.video.playback.policy.rememberHdrDanmakuBrightnessFactor(portraitHdrPresentation)
+        val portraitDanmakuBrightnessFactor = portraitDanmakuBrightnessFactorState.value
         val portraitDanmakuPaused = !isCurrentPage || !portraitVisualWorkActive ||
             !portraitDanmakuVisible || !isPortraitPlaybackAllowed
         val portraitDanmakuTargetFrameRateHz = com.android.purebilibili.feature.video.danmaku
@@ -4354,6 +4370,7 @@ private fun VideoPageItem(
                             useIndependentSurface = useIndependentPortraitDanmakuSurface,
                             surfaceVisible = portraitDanmakuSurfaceVisible,
                             targetFrameRateHz = portraitDanmakuTargetFrameRateHz,
+                            brightnessFactor = portraitDanmakuBrightnessFactor,
                             // 沉浸时挖孔仍占顶部边缘：与 Page 表面共用同一安全 inset，
                             // 首行弹幕不得被屏幕边缘/挖孔裁切。
                             modifier = Modifier
@@ -4382,6 +4399,7 @@ private fun VideoPageItem(
                     useIndependentSurface = useIndependentPortraitDanmakuSurface,
                     surfaceVisible = portraitDanmakuSurfaceVisible,
                     targetFrameRateHz = portraitDanmakuTargetFrameRateHz,
+                    brightnessFactor = portraitDanmakuBrightnessFactor,
                     modifier = Modifier.align(Alignment.TopCenter),
                 )
             }
@@ -4403,6 +4421,7 @@ private fun VideoPageItem(
                     useIndependentSurface = useIndependentPortraitDanmakuSurface,
                     surfaceVisible = portraitDanmakuSurfaceVisible,
                     targetFrameRateHz = portraitDanmakuTargetFrameRateHz,
+                    brightnessFactor = portraitDanmakuBrightnessFactor,
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(top = pageDanmakuTopInset),
@@ -4640,6 +4659,7 @@ private fun VideoPageItem(
             isSlidingSpeed = longPressSlideSession.isSlidingSpeed,
             hintStyle = longPressSpeedHintStyle,
             longPressSpeedLockEnabled = playerInteractionSettings.longPressSpeedLockEnabled,
+            isLongPressing = isLongPressing,
             pageDanmakuTopInset = pageDanmakuTopInset,
             backdrop = portraitFeedbackBackdrop,
             onDismiss = {
@@ -4847,12 +4867,29 @@ private fun VideoPageItem(
                 videoEnhancementAlgorithm = enhancement.config.algorithm,
                 anime4kPreset = enhancement.config.preset,
                 fsrSharpness = enhancement.config.fsrSharpness,
+                portraitSingleTapAction = playerInteractionSettings.portraitSingleTapAction,
             )
         val portraitOverlayActions = com.android.purebilibili.feature.video.ui.overlay.VideoPlayerOverlayActions(
                 onToggleVisible = null,
                 onEnterCleanScreen = {
                     onPortraitCleanScreenChange(true)
                     showPortraitFeedback(context.getString(R.string.w10v_clean_screen_toast))
+                },
+                onTogglePortraitSingleTapAction = {
+                    val nextAction = if (
+                        playerInteractionSettings.portraitSingleTapAction ==
+                        com.android.purebilibili.core.store.PortraitSingleTapAction.TOGGLE_CONTROLS
+                    ) {
+                        com.android.purebilibili.core.store.PortraitSingleTapAction.TOGGLE_PLAY_PAUSE
+                    } else {
+                        com.android.purebilibili.core.store.PortraitSingleTapAction.TOGGLE_CONTROLS
+                    }
+                    scope.launch {
+                        SettingsManager.setPortraitSingleTapAction(context, nextAction)
+                        showPortraitFeedback(
+                            context.getString(R.string.w9v_portrait_single_tap_switched_fmt, nextAction.label),
+                        )
+                    }
                 },
                 onOpenVideoDetails = { showDetailSheet = true },
                 onOpenAuthorPreview = portraitDetailInfo?.takeIf { it.owner.mid > 0L }?.let {
@@ -5533,6 +5570,7 @@ private fun PortraitUpperRegionDanmakuHost(
     useIndependentSurface: Boolean,
     surfaceVisible: Boolean,
     targetFrameRateHz: Float,
+    brightnessFactor: Float = 1f,
     modifier: Modifier = Modifier,
 ) {
     val region = regionProvider() ?: return
@@ -5543,6 +5581,7 @@ private fun PortraitUpperRegionDanmakuHost(
         useIndependentSurface = useIndependentSurface,
         surfaceVisible = surfaceVisible,
         targetFrameRateHz = targetFrameRateHz,
+        brightnessFactor = brightnessFactor,
         fillDisplayArea = true,
         modifier = modifier
             .offset { IntOffset(0, region.topPx) }
@@ -5558,6 +5597,7 @@ private fun PortraitDanmakuOverlay(
     useIndependentSurface: Boolean,
     surfaceVisible: Boolean,
     targetFrameRateHz: Float,
+    brightnessFactor: Float = 1f,
     fillDisplayArea: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -5568,6 +5608,7 @@ private fun PortraitDanmakuOverlay(
             useFullscreenTextSize = false,
             renderingPaused = renderingPaused,
             preserveFrameOnPause = surfaceVisible,
+            brightnessFactor = brightnessFactor,
             useIndependentSurface = useIndependentSurface,
             surfaceVisible = surfaceVisible,
             targetFrameRateHz = targetFrameRateHz,

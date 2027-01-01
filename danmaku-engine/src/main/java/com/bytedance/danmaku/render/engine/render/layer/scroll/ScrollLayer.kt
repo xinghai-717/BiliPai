@@ -82,6 +82,42 @@ class ScrollLayer : IRenderLayer, ITouchDelegate, ConfigChangeListener {
         createItem: (DanmakuData) -> DrawItem<DanmakuData>,
     ) = mBuffer.addData(playTime, list, createItem)
 
+    override fun prefillItems(
+        playTime: Long,
+        list: List<DanmakuData>,
+        createItem: (DanmakuData) -> DrawItem<DanmakuData>,
+    ) {
+        if (mWidth <= 0 || mLines.isEmpty() || list.isEmpty()) return
+        val moveTime = mConfig.scroll.moveTime
+        if (moveTime <= 0L) return
+        val playSpeed = mConfig.common.playSpeed.coerceAtLeast(1)
+        val viewportWidth = mWidth.toFloat()
+        for (data in list) {
+            if (!data.isVisible) continue
+            val videoElapsedMs = playTime - data.showAtTime
+            if (videoElapsedMs <= 0L) continue
+            val elapsedRealMs = videoElapsedMs * 100L / playSpeed
+            if (elapsedRealMs <= 0L || elapsedRealMs >= moveTime) continue
+            val item = createItem(data)
+            val speed = (item.width + viewportWidth) / moveTime.toFloat()
+            val timelineX = viewportWidth - speed * elapsedRealMs
+            val targetX = if (data.isLocalPreview) {
+                timelineX.coerceAtMost(previewStartX(item))
+            } else timelineX
+            var placed = false
+            for (index in 0 until mLines.size) {
+                if (mLines[index].addPrefilledItem(item, targetX, data.showAtTime, elapsedRealMs)) {
+                    mController.dispatchEventIfObserved(EVENT_DANMAKU_SHOW, item.data)
+                    placed = true
+                    break
+                }
+            }
+            if (!placed) {
+                mCachePool.release(item)
+            }
+        }
+    }
+
     override fun releaseItem(item: DrawItem<DanmakuData>) {
         mController.dispatchEventIfObserved(EVENT_DANMAKU_DISMISS, item.data)
         mCachePool.release(item)
@@ -89,7 +125,7 @@ class ScrollLayer : IRenderLayer, ITouchDelegate, ConfigChangeListener {
 
     override fun typesetting(playTime: Long, isPlaying: Boolean, configChanged: Boolean): Int {
         mBuffer.forEach {
-            distributeItemToLines(playTime, it)
+            distributeItemToLines(playTime, it, isPlaying)
         }
         mTotalDanmakuCountInLayer = 0
         for (index in 0 until mLines.size) {
@@ -171,15 +207,26 @@ class ScrollLayer : IRenderLayer, ITouchDelegate, ConfigChangeListener {
      * Try add item to lines.
      * Return true if find a line has enough space to add, return false otherwise.
      */
-    private fun distributeItemToLines(playTime: Long, item: DrawItem<DanmakuData>): Boolean {
+    private fun distributeItemToLines(playTime: Long, item: DrawItem<DanmakuData>, isPlaying: Boolean): Boolean {
+        // A paused frame never advances an item from the off-screen entry point.
+        val preview = !isPlaying && item.data?.isLocalPreview == true
         for (index in 0 until mLines.size) {
-            if (mLines[index].addItem(playTime, item)) {
+            val line = mLines[index]
+            val placed = if (preview) {
+                line.addPrefilledItem(item, previewStartX(item), playTime, 0L)
+            } else {
+                line.addItem(playTime, item)
+            }
+            if (placed) {
                 mController.dispatchEventIfObserved(EVENT_DANMAKU_SHOW, item.data)
                 return true
             }
         }
         return false
     }
+
+    private fun previewStartX(item: DrawItem<DanmakuData>): Float =
+        (mWidth - item.width).coerceAtLeast(0f)
 
     private fun configLines() {
         val lineCount = mConfig.scroll.lineCount

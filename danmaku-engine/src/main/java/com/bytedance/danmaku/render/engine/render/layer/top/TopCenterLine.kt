@@ -37,7 +37,7 @@ class TopCenterLine(controller: DanmakuController,
             if (it.isPaused) {
                 return false
             }
-            if (it.showDuration < mConfig.top.showTimeMin) {
+            if (it.showDuration < mConfig.top.showTimeMin && item.data?.isLocalPreview != true) {
                 return false
             }
             mDrawingItems.clear()
@@ -48,6 +48,23 @@ class TopCenterLine(controller: DanmakuController,
         item.showTime = playTime
         beginItemTiming(item)
         mDrawingItems.clear()
+        mDrawingItems.add(item)
+        return true
+    }
+
+    fun addPrefilledItem(
+        item: DrawItem<DanmakuData>,
+        showTimeMs: Long,
+        elapsedRealMs: Long,
+    ): Boolean {
+        if (width <= 0f || mDrawingItems.isNotEmpty() || elapsedRealMs >= mConfig.top.showTimeMax) {
+            return false
+        }
+        item.x = (width - item.width) / 2
+        item.y = this.y
+        item.showTime = showTimeMs
+        item.showDuration = elapsedRealMs
+        beginItemTiming(item)
         mDrawingItems.add(item)
         return true
     }

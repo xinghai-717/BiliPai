@@ -2,6 +2,10 @@
 //  [重构] 简化版 VideoPlaybackViewModel - 使用 UseCase 层
 package com.android.purebilibili.feature.video.viewmodel
 
+import com.android.purebilibili.feature.video.playback.next.PlaybackSwitchKind
+import com.android.purebilibili.feature.video.playback.next.PlaybackSwitch
+import com.android.purebilibili.feature.video.playback.next.playbackStep
+
 import com.android.purebilibili.core.filter.keepsVideo
 import com.android.purebilibili.feature.download.downloadAudioBackupUrls
 import com.android.purebilibili.feature.download.downloadAudioForBatch
@@ -1077,7 +1081,7 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
     private var pageSwitchJob: Job? = null
     private var pageSwitchGeneration: Long = 0L
     private var pendingPageSwitchCid: Long? = null
-    private var onPageIdentityCommitted: ((String, Long) -> Unit)? = null
+    private var onPageIdentityCommitted: ((PlaybackSwitch) -> Unit)? = null
 
     /**
      * 最近一次由播放器内部发起的原地换片身份（bvid to cid，如合集/队列自动连播）。
@@ -1086,15 +1090,22 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
      * 与“presentation 领先于 VM”（如从子详情页返回，应恢复旧视频）。
      * UI 发起的切换（合集面板选集等）在调用 loadVideo 前已同步 presentation，不打此标记。
      */
-    @Volatile
-    private var inPageInitiatedPlaybackIdentity: Pair<String, Long>? = null
+    private val _playerAdvance = MutableStateFlow<PlaybackSwitch?>(null)
+    internal val playerAdvance = _playerAdvance.asStateFlow()
 
-    internal fun peekInPageInitiatedPlaybackIdentityBvid(): String? {
-        return inPageInitiatedPlaybackIdentity?.first
+    internal fun peekInPageInitiatedPlaybackIdentityBvid(): String? = _playerAdvance.value?.bvid
+
+    private fun markInPageInitiatedPlayback(
+        bvid: String,
+        cid: Long,
+        cover: String = "",
+        forward: Boolean = true,
+    ) {
+        _playerAdvance.value = PlaybackSwitch(bvid, cid, playbackStep(forward), cover)
     }
 
-    private fun markInPageInitiatedPlayback(bvid: String, cid: Long) {
-        inPageInitiatedPlaybackIdentity = bvid to cid
+    internal fun clearPlayerAdvance() {
+        _playerAdvance.value = null
     }
 
     private var playerInfoJob: Job? = null
@@ -1170,8 +1181,8 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
 
     private val sleepTimerManager = MiniPlayerManager.getInstance(application)
     private val sleepTimerPlayer = MutableStateFlow<ExoPlayer?>(null)
-    private val playerSleepTimer = combine(sleepTimerManager.sleepTimer, sleepTimerPlayer) { timer, player ->
-        timer?.takeIf { it.player === player }?.timer
+    private val playerSleepTimer = combine(sleepTimerManager.sleepTimer, sleepTimerPlayer) { local, player ->
+        local?.resolveForPlayer(player)
     }
     val sleepTimerMinutes = playerSleepTimer
         .map { (it as? PlaybackSleepTimer.Countdown)?.minutes }
@@ -1625,8 +1636,8 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
             playbackStallRecoveryFirstFrameRendered = false
             flushPlaybackHeartbeatSnapshot(reason = "replace_player")
             saveCurrentPosition()
-            // 切换播放器时立即停止旧实例，避免转场期间双播
-            sleepTimerManager.setSleepTimer(previousPlayer, null)
+            // 切换播放器时立即停止旧实例，避免转场期间双播；倒计时定时关闭跨视频保留
+            sleepTimerManager.detachSleepTimerPlayer(previousPlayer)
             previousPlayer.removeListener(playbackEndListener)
             previousPlayer.playWhenReady = false
             previousPlayer.pause()
@@ -1634,6 +1645,7 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
 
         exoPlayer = player
         sleepTimerPlayer.value = player
+        sleepTimerManager.attachSleepTimerPlayer(player)
         playbackAudioSessionId.value = player.audioSessionId
         playbackUseCase.attachPlayer(player)
         PlayerHistorySessions.forPlayer(player)
@@ -2318,7 +2330,13 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
     internal fun resolveNextWatchSuggestion(): NextWatchSuggestion? {
         val current = _uiState.value as? VideoPlaybackUiState.Success ?: return null
         val context = appContext ?: return null
-        if (isPortraitPlaybackSessionActive || _isInAudioMode.value || exoPlayer?.let(sleepTimerManager::sleepTimerFor) != null) return null
+        if (
+            isPortraitPlaybackSessionActive ||
+            _isInAudioMode.value ||
+            com.android.purebilibili.feature.audio.player.shouldSuppressNextWatchSuggestionForSleepTimer(
+                exoPlayer?.let(sleepTimerManager::sleepTimerFor)
+            )
+        ) return null
         val behavior = SettingsManager.getPlaybackCompletionBehaviorSync(context)
         if (behavior == com.android.purebilibili.core.store.PlaybackCompletionBehavior.REPEAT_ONE) return null
         val info = current.info
@@ -2376,10 +2394,10 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
     internal fun playNextWatchSuggestion(target: NextWatchSuggestion): Boolean {
         if (resolveNextWatchSuggestion() != target) return false
         if (target.pageIndex != null) {
-            switchPage(target.pageIndex, ignoreSavedProgress = true)
+            switchPageWithIntent(target.pageIndex, PlaybackSwitchKind.Forward, ignoreSavedProgress = true)
         } else {
             target.playlistIndex?.let { if (PlaylistManager.playAt(it) == null) return false }
-            markInPageInitiatedPlayback(target.bvid, target.cid)
+            markInPageInitiatedPlayback(target.bvid, target.cid, target.cover)
             loadVideo(target.bvid, cid = target.cid, autoPlay = true, ignoreSavedProgress = true)
         }
         return true
@@ -2394,7 +2412,7 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
                 toast(w10bStr(R.string.w10b_now_playing_fmt, "正在播放: ${nextItem.title}", nextItem.title))
             }
             // 续播和用户主动切换都由调用方指定是否立即播放。
-            markInPageInitiatedPlayback(nextItem.bvid, nextItem.cid)
+            markInPageInitiatedPlayback(nextItem.bvid, nextItem.cid, nextItem.cover)
             loadVideo(
                 nextItem.bvid,
                 cid = nextItem.cid,
@@ -2493,7 +2511,7 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
         if (nextIndex !in items.indices) return false
 
         val target = PlaylistManager.playAt(nextIndex) ?: return false
-        markInPageInitiatedPlayback(target.bvid, target.cid)
+        markInPageInitiatedPlayback(target.bvid, target.cid, target.cover)
         loadVideo(
             target.bvid,
             cid = target.cid,
@@ -2520,7 +2538,7 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
         if (previousIndex !in items.indices) return false
 
         val target = PlaylistManager.playAt(previousIndex) ?: return false
-        markInPageInitiatedPlayback(target.bvid, target.cid)
+        markInPageInitiatedPlayback(target.bvid, target.cid, target.cover, forward = false)
         loadVideo(
             target.bvid,
             cid = target.cid,
@@ -2625,9 +2643,9 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
         autoPlay: Boolean,
     ): Boolean {
         if (target.pageIndex != null) {
-            switchPage(target.pageIndex, ignoreSavedProgress = ignoreSavedProgress, autoPlay = autoPlay)
+            switchPageWithIntent(target.pageIndex, PlaybackSwitchKind.Forward, ignoreSavedProgress, autoPlay)
         } else {
-            markInPageInitiatedPlayback(target.bvid, target.cid)
+            markInPageInitiatedPlayback(target.bvid, target.cid, target.cover)
             loadVideo(target.bvid, cid = target.cid, autoPlay = autoPlay, ignoreSavedProgress = ignoreSavedProgress)
         }
         return true
@@ -2665,9 +2683,9 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
             } else null
         if (target == null) return false
         if (target.pageIndex != null) {
-            switchPage(target.pageIndex, ignoreSavedProgress = ignoreSavedProgress)
+            switchPageWithIntent(target.pageIndex, PlaybackSwitchKind.Backward, ignoreSavedProgress)
         } else {
-            markInPageInitiatedPlayback(target.bvid, target.cid)
+            markInPageInitiatedPlayback(target.bvid, target.cid, target.cover, forward = false)
             loadVideo(target.bvid, cid = target.cid, autoPlay = true, ignoreSavedProgress = ignoreSavedProgress)
         }
         return true
@@ -2852,7 +2870,7 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
         viewModelScope.launch {
             toast(w10bStr(R.string.w10b_now_playing_fmt, "正在播放: ${item.title}", item.title))
         }
-        markInPageInitiatedPlayback(item.bvid, item.cid)
+        markInPageInitiatedPlayback(item.bvid, item.cid, item.cover)
         loadVideo(
             bvid = item.bvid,
             cid = item.cid,
@@ -2869,7 +2887,7 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
             viewModelScope.launch {
                 toast(w10bStr(R.string.w10b_now_playing_fmt, "正在播放: ${prevItem.title}", prevItem.title))
             }
-            markInPageInitiatedPlayback(prevItem.bvid, prevItem.cid)
+            markInPageInitiatedPlayback(prevItem.bvid, prevItem.cid, prevItem.cover, forward = false)
             loadVideo(
                 prevItem.bvid,
                 cid = prevItem.cid,
@@ -3412,6 +3430,7 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
         clearInteractiveChoiceRuntime()
         creatorWatchProgress.reset(TodayWatchProfileStore.currentSession(), requestedStartPositionMs / 1000L)
         onlineCountRequest.value = null
+        if (_playerAdvance.value?.bvid != playbackRequest.bvid) clearPlayerAdvance()
         val loadRequestContext = playbackSessionStore.beginLoadRequest(playbackRequest)
         val requestToken = loadRequestContext.requestToken
         val loadAccount = com.android.purebilibili.data.repository.videoPlaybackAccountScope()
@@ -9067,7 +9086,7 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
     
     // ========== Page Switch ==========
 
-    internal fun setPageIdentityCommitListener(listener: ((String, Long) -> Unit)?) {
+    internal fun setPageIdentityCommitListener(listener: ((PlaybackSwitch) -> Unit)?) {
         onPageIdentityCommitted = listener
     }
 
@@ -9082,6 +9101,13 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
     
     fun switchPage(
         pageIndex: Int,
+        ignoreSavedProgress: Boolean = false,
+        autoPlay: Boolean = true,
+    ) = switchPageWithIntent(pageIndex, null, ignoreSavedProgress, autoPlay)
+
+    internal fun switchPageWithIntent(
+        pageIndex: Int,
+        kind: PlaybackSwitchKind?,
         ignoreSavedProgress: Boolean = false,
         autoPlay: Boolean = true,
     ) {
@@ -9274,7 +9300,9 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
                                 info = switchedState.info,
                             )
                         }
-                        onPageIdentityCommitted?.invoke(targetBvid, page.cid)
+                        // 只提交获胜请求的动作，取消或失败不能影响下一次选择。
+                        clearPlayerAdvance()
+                        onPageIdentityCommitted?.invoke(PlaybackSwitch(targetBvid, page.cid, kind))
                         val matchedPlaylistIndex = PlaylistManager.playlist.value.indexOfFirst { item ->
                             item.bvid == targetBvid && item.cid == page.cid
                         }
@@ -9603,7 +9631,8 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
                     info = switchedState.info,
                 )
             }
-            onPageIdentityCommitted?.invoke(expectedBvid, targetCid)
+            clearPlayerAdvance()
+            onPageIdentityCommitted?.invoke(PlaybackSwitch(expectedBvid, targetCid, null))
             exoPlayer?.let { PlayerHistorySessions.forPlayer(it).bindMedia(expectedBvid, targetCid) }
             playResolvedPlayback(
                 videoUrl = cdnSelection.playUrl,

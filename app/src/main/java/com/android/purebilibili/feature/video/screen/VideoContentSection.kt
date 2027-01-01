@@ -27,6 +27,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.handwriting.handwritingDetector
 import androidx.compose.foundation.layout.*
 import com.android.purebilibili.core.ui.components.AppLazyColumn as LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -1386,11 +1387,14 @@ internal fun VideoContentSection(
                     currentCid = info.cid,
                     inlinePanel = true,
                     onDismiss = { showCollectionSheet = false },
-                    onEpisodeClick = { episode ->
+                    onEpisodeClick = { episode, forward ->
                         showCollectionSheet = false
                         onRelatedVideoClick(
                             episode.bvid,
-                            buildVideoNavigationOptions(targetCid = episode.cid)
+                            buildVideoNavigationOptions(
+                                targetCid = episode.cid,
+                                forward = forward,
+                            )
                         )
                     }
                 )
@@ -1852,6 +1856,8 @@ internal fun VideoCommentTab(
             if (foldedReplyIds.isEmpty() || bpxShowFoldedReplies) replies
             else replies.filterNot { it.rpid in foldedReplyIds }
         }
+        val commentSortBlurEnabled =
+            com.android.purebilibili.core.ui.components.rememberCommentSortBlurTransitionEnabled()
         val commentSortTransitionModifier =
             com.android.purebilibili.core.ui.components.rememberListSortBlurTransitionModifier(
                 sortKey = sortMode,
@@ -1860,6 +1866,7 @@ internal fun VideoCommentTab(
                     descending = sortMode == CommentSortMode.NEWEST,
                 ),
                 loading = isRepliesLoading,
+                enabled = commentSortBlurEnabled,
             )
         VideoCommentRefreshContainer(
             isRefreshing = isRepliesRefreshing,
@@ -2274,7 +2281,10 @@ internal fun LandscapeCommentPanel(
                         AppHorizontalDivider()
                         AppTextButton(
                             onClick = onRootCommentClick,
-                            modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .handwritingDetector { onRootCommentClick() },
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                         ) {
                             com.android.purebilibili.feature.video.ui.components.CommentEntryBarContent(

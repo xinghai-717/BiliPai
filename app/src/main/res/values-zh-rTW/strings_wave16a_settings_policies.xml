@@ -320,7 +320,7 @@
     <string name="w16a_sdesc_hide_cmd">隱藏畫面內的追蹤、三連、UP 提示與投票；關閉後照常顯示互動提示</string>
     <string name="w16a_sdesc_lq_cover">省流量時進一步降低全域封面解析度；關閉時保留高畫質尺寸</string>
     <string name="w16a_sdesc_fs_swipe">清單與設定頁可從螢幕中間右滑返回；或使用螢幕邊緣的系統返回手勢</string>
-    <string name="w16a_sdesc_video_free_drag">在播放器外橫滑、滑到頂部後下拉或使用系統返回手勢，可向任意方向拖曳影片，放手確認返回時彈回原卡片</string>
+    <string name="w16a_sdesc_video_free_drag">在支援的頁面順手橫滑，或在影片/直播/番劇/聽影片頁頂部下拉，均可全向自由拖曳浮卡，越過門檻放手後彈回原卡片</string>
     <string name="w16a_sdesc_img_3d">滑動圖片時使用立體翻頁效果；否則使用平面橫滑瀏覽</string>
     <string name="w16a_sdesc_img_lp">檢視圖片時長按可分享、複製連結或儲存；關閉後不回應長按操作</string>
     <string name="w16a_sdesc_vid_sb">狀態列背景隨畫面模糊（保留系統圖示與手勢條）；否則使用純黑背景</string>
@@ -329,7 +329,7 @@
     <string name="w16a_sdesc_loudness">自動平衡不同影片間的響度差異（切換後重新播放生效）；關閉後保留原始響度</string>
     <string name="w16a_sdesc_pip_prereq">請先關閉「離開播放頁後停止」，或先開啟「背景播放」</string>
     <string name="w16a_sdesc_mob_q">關閉「自動最高畫質」後生效；僅於行動網路環境生效</string>
-    <string name="w16a_sdesc_aud_ui">專輯封面雙頁沉浸或播客隨聽卡片與快捷互動控制，可於聽影片頂列或更多選單切換</string>
+    <string name="w16a_sdesc_aud_ui">專輯封面雙頁沉浸、播客隨聽卡片或純歌詞頁，可於聽影片頂列或更多選單切換</string>
     <string name="w16a_sdesc_pod_vid">僅於播客隨聽介面生效；關閉時僅顯示音訊封面且不解碼視訊軌更省電省流</string>
     <string name="w16a_sdesc_aud_lyrics">經典全螢幕歌詞或大字逐字高亮歌詞，可於聽影片右上角選單暫時切換</string>
     <string name="w16a_sdesc_hide_rel">隱藏影片詳情頁中的相關推薦區域，不影響自動連播</string>

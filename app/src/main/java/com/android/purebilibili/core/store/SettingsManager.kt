@@ -92,6 +92,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -468,6 +469,7 @@ object SettingsManager {
     internal val KEY_MODAL_SHEET_DEPTH_ENABLED = booleanPreferencesKey("modal_sheet_depth_enabled")
     internal val KEY_INTERACTIVE_IME_SCROLL_ENABLED = booleanPreferencesKey("interactive_ime_scroll_enabled")
     internal val KEY_SEEK_PREVIEW_PENDULUM_ENABLED = booleanPreferencesKey("seek_preview_pendulum_enabled")
+    internal val KEY_COMMENT_SORT_BLUR_ENABLED = booleanPreferencesKey("comment_sort_blur_enabled")
     internal val KEY_UI_ENTRANCE_ANIMATION_ENABLED =
         booleanPreferencesKey("ui_entrance_animation_enabled")
     internal val KEY_FOLDABLE_UNFOLD_EFFECT_ENABLED =
@@ -947,7 +949,10 @@ object SettingsManager {
             pinchZoomSnapAndBadgeEnabled = preferences[KEY_PINCH_ZOOM_SNAP_AND_BADGE_ENABLED] ?: true,
             twoFingerChapterSkipEnabled = preferences[KEY_TWO_FINGER_CHAPTER_SKIP_ENABLED] ?: true,
             portraitSwipeDownMinimizeEnabled = preferences[KEY_PORTRAIT_SWIPE_DOWN_MINIMIZE_ENABLED] ?: true,
-            collectionSwipeSwitchEnabled = preferences[KEY_COLLECTION_SWIPE_SWITCH_ENABLED] ?: false
+            collectionSwipeSwitchEnabled = preferences[KEY_COLLECTION_SWIPE_SWITCH_ENABLED] ?: false,
+            portraitSingleTapAction = PortraitSingleTapAction.fromStorageValue(
+                preferences[KEY_PORTRAIT_SINGLE_TAP_ACTION]
+            ),
         )
     }
 
@@ -1025,6 +1030,8 @@ object SettingsManager {
     private const val CACHE_KEY_LONG_PRESS_SPEED_HINT_ALPHA = "long_press_speed_hint_alpha"
     internal const val VIDEO_PAGE_STATUS_BAR_CACHE_PREFS = "video_page_status_bar_cache"
     internal const val CACHE_KEY_HIDE_VIDEO_PAGE_STATUS_BAR = "hide_video_page_status_bar"
+    internal const val PORTRAIT_INTERACTION_CACHE_PREFS = "portrait_interaction_cache"
+    internal const val CACHE_KEY_PORTRAIT_SINGLE_TAP_ACTION = "portrait_single_tap_action"
 
     fun getClickToPlay(context: Context): Flow<Boolean> = context.settingsDataStore.data
         .map { preferences -> preferences[KEY_CLICK_TO_PLAY] ?: true }.distinctUntilChanged()
@@ -3120,6 +3127,14 @@ object SettingsManager {
 
     suspend fun setSeekPreviewPendulumEnabled(context: Context, value: Boolean) {
         context.settingsDataStore.edit { preferences -> preferences[KEY_SEEK_PREVIEW_PENDULUM_ENABLED] = value }
+    }
+
+    fun getCommentSortBlurEnabled(context: Context): Flow<Boolean> = context.settingsDataStore.data
+        .map { preferences -> preferences[KEY_COMMENT_SORT_BLUR_ENABLED] ?: true }
+        .distinctUntilChanged()
+
+    suspend fun setCommentSortBlurEnabled(context: Context, value: Boolean) {
+        context.settingsDataStore.edit { preferences -> preferences[KEY_COMMENT_SORT_BLUR_ENABLED] = value }
     }
 
     fun getUiEntranceAnimationEnabled(context: Context): Flow<Boolean> = context.settingsDataStore.data
@@ -6724,21 +6739,35 @@ object SettingsManager {
 
     fun effectiveBackgroundPlayback(context: Context): Flow<Boolean> = context.settingsDataStore.data
         .map { preferences ->
-            val resolved = resolvePlaybackExitPreferences(preferences)
-            !resolved.stopPlaybackOnExit && resolved.backgroundPlaybackEnabled
+            resolvePlaybackExitPreferences(preferences).backgroundPlaybackEnabled
         }
         .distinctUntilChanged()
 
     suspend fun setBackgroundPlaybackEnabled(context: Context, value: Boolean) {
-        // 菜单记忆与设置页使用同一次写入，避免中途离开页面只改了一项。
         context.settingsDataStore.edit { preferences ->
             preferences[KEY_BACKGROUND_PLAYBACK_ENABLED] = value
-            if (value) preferences[KEY_STOP_PLAYBACK_ON_EXIT] = false
         }
-        val editor = context.getSharedPreferences("mini_player", Context.MODE_PRIVATE).edit()
+        context.getSharedPreferences("mini_player", Context.MODE_PRIVATE).edit()
             .putBoolean("background_playback_enabled", value)
-        if (value) editor.putBoolean("stop_playback_on_exit", false)
-        editor.apply()
+            .apply()
+    }
+
+    internal suspend fun setPlaybackExitScenarios(
+        context: Context,
+        stopPlaybackOnExit: Boolean,
+        backgroundPlaybackEnabled: Boolean,
+        miniPlayerMode: MiniPlayerMode,
+    ) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[KEY_STOP_PLAYBACK_ON_EXIT] = stopPlaybackOnExit
+            preferences[KEY_BACKGROUND_PLAYBACK_ENABLED] = backgroundPlaybackEnabled
+            preferences[KEY_MINI_PLAYER_MODE] = miniPlayerMode.value
+        }
+        context.getSharedPreferences("mini_player", Context.MODE_PRIVATE).edit()
+            .putBoolean("stop_playback_on_exit", stopPlaybackOnExit)
+            .putBoolean("background_playback_enabled", backgroundPlaybackEnabled)
+            .putInt("mode", miniPlayerMode.value)
+            .apply()
     }
 
     fun getBackgroundPlaybackEnabledSync(context: Context): Boolean {
@@ -6817,6 +6846,19 @@ object SettingsManager {
             val raw = preferences[KEY_SLEEP_TIMER_FADE_DURATION_SEC]
                 ?: com.android.purebilibili.feature.audio.player.SLEEP_TIMER_FADE_DURATION_DEFAULT_SEC
             com.android.purebilibili.feature.audio.player.normalizeSleepTimerFadeDurationSec(raw)
+        }.distinctUntilChanged()
+
+    internal fun observeSleepTimerFadeConfig(
+        context: Context,
+    ): Flow<com.android.purebilibili.feature.audio.player.SleepTimerFadeConfig> =
+        combine(
+            getSleepTimerFadeOutEnabled(context),
+            getSleepTimerFadeDurationSec(context),
+        ) { enabled, durationSec ->
+            com.android.purebilibili.feature.audio.player.SleepTimerFadeConfig(
+                fadeEnabled = enabled,
+                fadeDurationSec = durationSec,
+            )
         }.distinctUntilChanged()
 
     suspend fun setSleepTimerFadeDurationSec(context: Context, seconds: Int) {
@@ -7036,25 +7078,29 @@ object SettingsManager {
      * 听视频界面风格。
      * - ALBUM: 专辑封面沉浸界面（封面/唱片 + 歌词双页）
      * - PODCAST: 播客随听界面（封面卡片 + 作者关注 + 互动统计 + 15秒快进退）
+     * - LYRICS_ONLY: 纯歌词页（隐藏唱片/封面，上半区专注歌名与大面积歌词，保留底部播放控制）
      */
     enum class MusicPlayerUiStyle(val value: Int, private val defaultLabel: String) {
         ALBUM(0, "专辑封面"),
-        PODCAST(1, "播客随听");
+        PODCAST(1, "播客随听"),
+        LYRICS_ONLY(2, "纯歌词页");
     val label: String
         get() = when (this) {
             ALBUM -> R.string.pm_aud_album_art
             PODCAST -> R.string.pb_enum_music_ui_podcast
-            else -> null
-        }?.let { localizedString(it, defaultLabel) } ?: defaultLabel
+            LYRICS_ONLY -> R.string.pb_enum_music_ui_lyrics_only
+        }.let { localizedString(it, defaultLabel) }
 
     fun next(): MusicPlayerUiStyle = when (this) {
             ALBUM -> PODCAST
-            PODCAST -> ALBUM
+            PODCAST -> LYRICS_ONLY
+            LYRICS_ONLY -> ALBUM
         }
 
         companion object {
             fun fromValue(value: Int): MusicPlayerUiStyle = when (value) {
                 1 -> PODCAST
+                2 -> LYRICS_ONLY
                 else -> ALBUM
             }
         }
@@ -7774,6 +7820,7 @@ object SettingsManager {
     /** Auto-pause when the detail player is swipe-collapsed; default on. */
     internal val KEY_PAUSE_ON_PLAYER_COLLAPSE = booleanPreferencesKey("pause_on_player_collapse")
     internal val KEY_PORTRAIT_SWIPE_TO_FULLSCREEN = booleanPreferencesKey("portrait_swipe_to_fullscreen")
+    internal val KEY_PORTRAIT_SINGLE_TAP_ACTION = stringPreferencesKey("portrait_single_tap_action")
     internal val KEY_CENTER_SWIPE_TO_FULLSCREEN = booleanPreferencesKey("center_swipe_to_fullscreen")
     internal val KEY_FULLSCREEN_SWIPE_SEEK_ENABLED = booleanPreferencesKey("fullscreen_swipe_seek_enabled")
     internal val KEY_SWIPE_SEEK_SECONDS = intPreferencesKey("swipe_seek_seconds")
@@ -7949,6 +7996,29 @@ object SettingsManager {
         context.settingsDataStore.edit { preferences -> preferences[KEY_PORTRAIT_SWIPE_TO_FULLSCREEN] = value }
     }
 
+    // --- 竖屏刷视频单击画面行为（默认显隐控制栏） ---
+    fun getPortraitSingleTapAction(context: Context): Flow<PortraitSingleTapAction> =
+        context.settingsDataStore.data
+            .map { preferences ->
+                PortraitSingleTapAction.fromStorageValue(preferences[KEY_PORTRAIT_SINGLE_TAP_ACTION])
+            }.distinctUntilChanged()
+
+    suspend fun setPortraitSingleTapAction(context: Context, action: PortraitSingleTapAction) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[KEY_PORTRAIT_SINGLE_TAP_ACTION] = action.storageValue
+        }
+        context.getSharedPreferences(PORTRAIT_INTERACTION_CACHE_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(CACHE_KEY_PORTRAIT_SINGLE_TAP_ACTION, action.storageValue)
+            .apply()
+    }
+
+    fun getPortraitSingleTapActionSync(context: Context): PortraitSingleTapAction =
+        PortraitSingleTapAction.fromStorageValue(
+            context.getSharedPreferences(PORTRAIT_INTERACTION_CACHE_PREFS, Context.MODE_PRIVATE)
+                .getString(CACHE_KEY_PORTRAIT_SINGLE_TAP_ACTION, null)
+        )
+
     // --- 中部滑动切换全屏（默认开启） ---
     fun getCenterSwipeToFullscreenEnabled(context: Context): Flow<Boolean> = context.settingsDataStore.data
         .map { preferences -> preferences[KEY_CENTER_SWIPE_TO_FULLSCREEN] ?: true }.distinctUntilChanged()
@@ -7990,6 +8060,16 @@ object SettingsManager {
     internal val KEY_VIDEO_AMBIENT_ENABLED = booleanPreferencesKey("video_ambient_enabled")
     internal val KEY_VIDEO_AMBIENT_STRENGTH = intPreferencesKey("video_ambient_strength")
     internal val KEY_VIDEO_AMBIENT_SAVING = booleanPreferencesKey("video_ambient_saving")
+    internal val KEY_HDR_SOFTENING_ENABLED = booleanPreferencesKey("hdr_softening_enabled")
+
+    internal fun getHdrSofteningEnabled(context: Context): Flow<Boolean> =
+        context.settingsDataStore.data
+            .map { preferences -> preferences[KEY_HDR_SOFTENING_ENABLED] ?: true }
+            .distinctUntilChanged()
+
+    internal suspend fun setHdrSofteningEnabled(context: Context, enabled: Boolean) {
+        context.settingsDataStore.edit { it[KEY_HDR_SOFTENING_ENABLED] = enabled }
+    }
 
     internal fun getVideoAmbientSettings(context: Context): Flow<com.android.purebilibili.feature.video.ambient.AmbientSettings> =
         context.settingsDataStore.data.map { preferences ->

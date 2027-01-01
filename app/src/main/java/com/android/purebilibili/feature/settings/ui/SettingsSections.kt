@@ -1317,14 +1317,16 @@ fun FeedApiSection(
             onSelectionChange = onDynamicFeedLayoutModeChange,
         )
         SettingsAdaptiveDivider()
-        FeedDynamicTabVisibilityItem(
-            icon = visibilityIcon,
-            visibleTabIds = dynamicVisibleTabIds,
-            onTabVisibilityChange = onDynamicTabVisibilityChange,
-            tabOrder = dynamicTabOrder,
-            onTabOrderChange = onDynamicTabOrderChange,
-            iconTint = siblingTints[7]
-        )
+        SettingsItemAnchor("home.dynamic_tab_visibility") {
+            FeedDynamicTabVisibilityItem(
+                icon = visibilityIcon,
+                visibleTabIds = dynamicVisibleTabIds,
+                onTabVisibilityChange = onDynamicTabVisibilityChange,
+                tabOrder = dynamicTabOrder,
+                onTabOrderChange = onDynamicTabOrderChange,
+                iconTint = siblingTints[7]
+            )
+        }
     }
 }
 
@@ -1402,8 +1404,9 @@ private fun FeedDynamicTabVisibilityItem(
                 currentVisibleTabIds = visibleTabIds,
                 targetTabId = tab.id
             )
+            val tabLabel = tab.localizedTitle()
             SettingSwitchItem(
-                title = tab.title,
+                title = tabLabel,
                 checked = checked,
                 onCheckedChange = { onTabVisibilityChange(tab.id) },
                 enabled = enabled
@@ -1424,7 +1427,7 @@ private fun FeedDynamicTabVisibilityItem(
                 ) {
                     AppIcon(
                         androidx.compose.material.icons.Icons.Default.KeyboardArrowUp,
-                        contentDescription = stringResource(R.string.common_move_up_item, tab.title)
+                        contentDescription = stringResource(R.string.common_move_up_item, tabLabel)
                     )
                 }
                 AppIconButton(
@@ -1439,7 +1442,7 @@ private fun FeedDynamicTabVisibilityItem(
                 ) {
                     AppIcon(
                         androidx.compose.material.icons.Icons.Default.KeyboardArrowDown,
-                        contentDescription = stringResource(R.string.common_move_down_item, tab.title)
+                        contentDescription = stringResource(R.string.common_move_down_item, tabLabel)
                     )
                 }
             }

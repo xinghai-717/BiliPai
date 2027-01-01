@@ -254,6 +254,8 @@ internal enum class SettingsIconRole(
     DANMAKU_TAP(R.drawable.ic_settings_danmaku_tap_24),
     INTERACTIVE_COMMANDS(R.drawable.ms_comments_disabled_24, R.drawable.ph_chat_slash_24),
     PORTRAIT_SWIPE_FULLSCREEN(R.drawable.ms_swipe_up_24, R.drawable.ph_hand_arrow_up_24),
+    PORTRAIT_SINGLE_TAP(R.drawable.ms_visibility_24, R.drawable.ph_eye_24),
+    HDR_SOFTENING(R.drawable.ms_filter_hdr_24, R.drawable.ph_sun_dim_24),
     CENTER_SWIPE_FULLSCREEN(R.drawable.ms_swipe_24, R.drawable.ph_hand_swipe_left_24),
     SYSTEM_BRIGHTNESS(R.drawable.ms_brightness_medium_24, R.drawable.ph_sun_dim_24),
     APP_ICON(R.drawable.ms_apps_24, R.drawable.ph_app_window_24),
@@ -419,6 +421,7 @@ internal enum class SettingsIconRole(
     MODAL_SHEET_DEPTH(R.drawable.ms_dialogs_24, R.drawable.ph_app_window_24),
     INTERACTIVE_IME_SCROLL(R.drawable.ms_keyboard_24, R.drawable.ph_keyboard_24),
     SEEK_PREVIEW_PENDULUM(R.drawable.ic_settings_progress_relative_drag_24),
+    COMMENT_SORT_BLUR(R.drawable.ms_chat_bubble_outline_24, R.drawable.ph_chat_circle_24),
     APP_ORIENTATION_POLICY(R.drawable.ms_screen_rotation_24, R.drawable.ph_device_rotate_24),
 }
 

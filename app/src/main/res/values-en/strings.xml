@@ -445,7 +445,12 @@
     <string name="animation_speed_standard">Standard</string>
     <string name="animation_speed_slow">Slow</string>
     <string name="animation_speed_custom">Custom</string>
-    <string name="animation_back_style_none">None</string>
+    <string name="animation_group_platform">Platform and classic</string>
+    <string name="animation_group_slide">Directional slides</string>
+    <string name="animation_group_fade">Fades and blends</string>
+    <string name="animation_group_reveal">Scale and reveal</string>
+    <string name="animation_group_off">Disable animations</string>
+    <string name="animation_back_style_none">Disable back gesture preview only</string>
     <string name="animation_back_style_none_summary">Disables predictive back preview while keeping standard page sliding</string>
     <string name="animation_page_instant_summary">Disables all page transition animations and switches immediately</string>
     <string name="animation_back_style_scale">Scale</string>
@@ -688,7 +693,7 @@
     <string name="animation_exit_direction_summary">Only used with the Scale style</string>
     <string name="animation_fullscreen_swipe_back_on">Swipe right from the middle of lists and settings pages to go back</string>
     <string name="animation_fullscreen_swipe_back_off">Use the system back gesture from the screen edge</string>
-    <string name="animation_video_free_drag_return_on">Swipe sideways outside the player, pull down at the top, or use the system back gesture. Drag video, live, or bangumi pages in any direction and release to return to the card.</string>
+    <string name="animation_video_free_drag_return_on">Swipe across supported pages or pull down at the top of video, live, bangumi, and audio pages to drag the floating card freely in any direction and release to return.</string>
     <string name="animation_video_free_drag_return_off">Use the standard card zoom return path</string>
     <string name="animation_video_speed_summary">Transition speed when opening or leaving a detail page</string>
     <string name="animation_custom_duration_title">Custom duration</string>
@@ -731,9 +736,13 @@
     <string name="animation_title_transition_blur">Blur background during transitions</string>
     <string name="animation_title_back_blur">Blur background while returning</string>
     <string name="animation_title_fullscreen_swipe_back">Swipe back from anywhere</string>
-    <string name="animation_title_video_free_drag_return">360° free-drag video return</string>
+    <string name="animation_title_video_free_drag_return">Global 360° free-drag return</string>
     <string name="animation_title_video_speed">Video transition speed</string>
     <string name="animation_title_skeleton">Loading placeholder animation</string>
+    <string name="animation_title_comment_sort_blur">Comment switch blur animation</string>
+    <string name="animation_comment_sort_blur_summary">Use soft-focus blur transition when switching comment sort; turn off to restore skeleton loading animation</string>
+    <string name="animation_comment_sort_blur_on">Use soft-focus blur transition when switching comment sort</string>
+    <string name="animation_comment_sort_blur_off">Off, using the original skeleton loading animation when switching comment sort</string>
     <string name="animation_title_header_blur">Top bar blur</string>
     <string name="animation_title_progressive_blur">Progressive top bar blur</string>
     <string name="animation_title_progressive_fade">Progressive top bar fade</string>

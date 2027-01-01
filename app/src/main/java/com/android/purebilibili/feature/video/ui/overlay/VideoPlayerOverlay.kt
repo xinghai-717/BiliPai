@@ -1,6 +1,10 @@
 // 文件路径: feature/video/VideoPlayerOverlay.kt
 package com.android.purebilibili.feature.video.ui.overlay
 
+import com.android.purebilibili.feature.video.playback.next.playbackStep
+import com.android.purebilibili.feature.video.ui.section.resolveSwitchDirection
+import com.android.purebilibili.feature.video.ui.section.resolvePlayerMediaSwitchAxis
+
 import com.android.purebilibili.core.plugin.bpx.BpxActionTarget
 import com.android.purebilibili.feature.plugin.bpx.rememberBpxMenu
 import com.android.purebilibili.core.plugin.bpx.bpxVideoAction
@@ -1402,9 +1406,23 @@ private fun VideoPlayerOverlayContent(
             AppStatusPillBus.showOrToast(context, context.getString(if (forward) R.string.vp_ov_last_episode else R.string.vp_ov_first_episode))
         } else {
             onDismissEndDrawer()
-            if (target.pageIndex != null) onPageSelect(target.pageIndex)
-            else onDrawerVideoClick(target.bvid,
-                com.android.purebilibili.feature.video.screen.buildVideoNavigationOptions(targetCid = target.cid))
+            if (target.pageIndex != null) {
+                actions.onPageStep?.invoke(target.pageIndex, forward) ?: onPageSelect(target.pageIndex)
+            } else {
+                val axis = resolvePlayerMediaSwitchAxis(
+                    isLandscapeWindow = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE,
+                    isFullscreen = isFullscreen,
+                    isPortraitFullscreen = false,
+                )
+                onDrawerVideoClick(
+                    target.bvid,
+                    com.android.purebilibili.feature.video.screen.buildVideoNavigationOptions(
+                        targetCid = target.cid,
+                        switchDirection = resolveSwitchDirection(playbackStep(forward), axis).wireValue,
+                        forward = forward,
+                    ),
+                )
+            }
         }
     }
 
@@ -1606,16 +1624,28 @@ private fun VideoPlayerOverlayContent(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(if (portraitFullscreenChrome) 360.dp else overlayVisualPolicy.bottomScrimHeightDp.dp)
+                    .height(if (portraitFullscreenChrome) 400.dp else overlayVisualPolicy.bottomScrimHeightDp.dp)
                     .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                Color.Black.copy(alpha = 0.1f),
-                                Color.Black.copy(alpha = 0.9f)
+                        if (portraitFullscreenChrome) {
+                            Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0f to Color.Transparent,
+                                    0.26f to Color.Black.copy(alpha = 0.16f),
+                                    0.52f to Color.Black.copy(alpha = 0.42f),
+                                    0.76f to Color.Black.copy(alpha = 0.72f),
+                                    1f to Color.Black.copy(alpha = 0.9f),
+                                ),
                             )
-                        )
-                )
+                        } else {
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = 0.1f),
+                                    Color.Black.copy(alpha = 0.9f),
+                                ),
+                            )
+                        },
+                    ),
             )
         }
 
@@ -1875,7 +1905,7 @@ private fun VideoPlayerOverlayContent(
                                     .windowInsetsPadding(playerControlHorizontalInsets(true, true))
                                     .padding(
                                         start = 16.dp,
-                                        end = if (showPortraitEngagementRail) 76.dp else 16.dp,
+                                        end = if (showPortraitEngagementRail) 82.dp else 16.dp,
                                     )
                                     .widthIn(max = 560.dp)
                                     .fillMaxWidth(),
@@ -2625,6 +2655,13 @@ private fun OverlayPortraitMoreMenuHost(
 
         if (portraitFullscreenChrome) {
             actions.onEnterCleanScreen?.let { add(PortraitMoreMenuEntry.CLEAN_SCREEN, action = it) }
+            actions.onTogglePortraitSingleTapAction?.let { toggle ->
+                add(
+                    PortraitMoreMenuEntry.SINGLE_TAP_ACTION,
+                    currentValue = state.portraitSingleTapAction.label,
+                    action = toggle,
+                )
+            }
             actions.onOpenVideoDetails?.let { add(PortraitMoreMenuEntry.DETAILS, action = it) }
         }
         add(PortraitMoreMenuEntry.PLAYER_SETTINGS, action = onOpenPlayerSettings)
@@ -3207,7 +3244,8 @@ private fun OverlaySecondarySheetsHost(
             onDismiss = onDismissEpisodeMenu,
             onPageSelect = { index ->
                 onDismissEpisodeMenu()
-                actions.onPageSelect(index)
+                val forward = (index > state.currentPageIndex) != episodeMenuSession.isReversed
+                actions.onPageStep?.invoke(index, forward) ?: actions.onPageSelect(index)
             },
             onEpisodeSelect = { episode ->
                 onDismissEpisodeMenu()
@@ -3870,6 +3908,9 @@ fun LandscapeEndDrawer(
                             val relatedListState = rememberSaveable(
                                 saver = LazyListState.Saver
                             ) { LazyListState() }
+                            val currentRelatedIndex = remember(relatedVideos, currentBvid) {
+                                relatedVideos.indexOfFirst { it.bvid == currentBvid }
+                            }
                             LazyColumn(
                                 state = relatedListState,
                                 modifier = Modifier.fillMaxSize(),
@@ -3887,14 +3928,29 @@ fun LandscapeEndDrawer(
                                             cid = item.cid
                                         )
                                     }
-                                ) { _, video ->
+                                ) { index, video ->
+                                    val isCurrent = video.bvid == currentBvid
                                     LandscapeVideoItem(
                                         video = video,
                                         layoutPolicy = layoutPolicy,
                                         screenWidthDp = configuration.screenWidthDp,
                                         motionTier = overlayMotionTier,
-                                        isCurrent = video.bvid == currentBvid,
-                                        onClick = { onVideoClick(video.bvid, null) }
+                                        isCurrent = isCurrent,
+                                        onClick = {
+                                            if (isCurrent) return@LandscapeVideoItem
+                                            val switchDirection = com.android.purebilibili.feature.video.ui.section
+                                                .resolveVerticalDrawerItemSwitchDirection(
+                                                    targetIndex = index,
+                                                    currentIndex = currentRelatedIndex,
+                                                )
+                                            onVideoClick(
+                                                video.bvid,
+                                                com.android.purebilibili.feature.video.screen.buildVideoNavigationOptions(
+                                                    coverUrl = FormatUtils.fixImageUrl(video.pic),
+                                                    switchDirection = switchDirection.wireValue,
+                                                ),
+                                            )
+                                        }
                                     )
                                 }
                             }
@@ -3931,17 +3987,19 @@ fun LandscapeEndDrawer(
                                         )
                                     }
                                     items(section.episodes, key = { it.id }) { episode ->
+                                        val isCurrentEpisode = com.android.purebilibili.feature.video.ui.components.isCurrentUgcEpisode(
+                                            currentBvid = currentBvid,
+                                            currentCid = currentCid,
+                                            episode = episode
+                                        )
                                         LandscapeEpisodeItem(
                                             episode = episode,
                                             layoutPolicy = layoutPolicy,
                                             screenWidthDp = configuration.screenWidthDp,
                                             motionTier = overlayMotionTier,
-                                            isCurrent = com.android.purebilibili.feature.video.ui.components.isCurrentUgcEpisode(
-                                                currentBvid = currentBvid,
-                                                currentCid = currentCid,
-                                                episode = episode
-                                            ),
+                                            isCurrent = isCurrentEpisode,
                                             onClick = {
+                                                if (isCurrentEpisode) return@LandscapeEpisodeItem
                                                 onVideoClick(
                                                     episode.bvid,
                                                     com.android.purebilibili.feature.video.screen.buildVideoNavigationOptions(
