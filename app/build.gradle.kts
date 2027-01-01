@@ -150,7 +150,7 @@ android {
         targetSdk = 37
         // 版本名按发行计划确定；versionCode 每次发布单调 +1
         // 规范：docs/wiki/VERSIONING.md · 更新日志：CHANGELOG.md
-        versionCode = bilipaiVersionCodeOverride ?: 714
+        versionCode = bilipaiVersionCodeOverride ?: 715
         versionName = bilipaiVersionNameOverride ?: "0.16.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
