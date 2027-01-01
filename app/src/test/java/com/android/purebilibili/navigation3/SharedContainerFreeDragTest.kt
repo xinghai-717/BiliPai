@@ -1163,7 +1163,7 @@ class SharedContainerFreeDragTest {
             open = 0.97f,
             liquidGlassEnabled = true,
             lowBlurBudget = false,
-            motionTier = MotionTier.Full,
+            motionTier = MotionTier.Enhanced,
             freeDragActive = true,
             freeDragFloatProgress = 0.20f,
             freeDragCommitReady = false,
@@ -1172,7 +1172,7 @@ class SharedContainerFreeDragTest {
             open = 0.80f,
             liquidGlassEnabled = true,
             lowBlurBudget = false,
-            motionTier = MotionTier.Full,
+            motionTier = MotionTier.Enhanced,
             freeDragActive = true,
             freeDragFloatProgress = 0.45f,
             freeDragCommitReady = true,
@@ -1186,7 +1186,7 @@ class SharedContainerFreeDragTest {
             freeDragFloatProgress = 0.4f,
             freeDragCommitReady = false,
             isLightPage = false,
-            motionTier = MotionTier.Full,
+            motionTier = MotionTier.Enhanced,
         )
         val darkNativeReady = resolveSharedContainerNativeOutlineAlpha(
             open = 0.82f,
@@ -1194,7 +1194,7 @@ class SharedContainerFreeDragTest {
             freeDragFloatProgress = 0.4f,
             freeDragCommitReady = true,
             isLightPage = false,
-            motionTier = MotionTier.Full,
+            motionTier = MotionTier.Enhanced,
         )
         val lightNative = resolveSharedContainerNativeOutlineAlpha(
             open = 0.82f,
@@ -1202,7 +1202,7 @@ class SharedContainerFreeDragTest {
             freeDragFloatProgress = 0.4f,
             freeDragCommitReady = false,
             isLightPage = true,
-            motionTier = MotionTier.Full,
+            motionTier = MotionTier.Enhanced,
         )
         assertTrue("dark native outline is stronger than light native outline", darkNative > lightNative && lightNative > 0.05f)
         assertTrue("native outline intensifies when commit-ready", darkNativeReady > darkNative)
