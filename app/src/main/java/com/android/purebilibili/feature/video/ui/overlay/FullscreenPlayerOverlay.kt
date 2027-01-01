@@ -849,15 +849,14 @@ private fun FullscreenPlayerOverlayContent(
                     }
                     FullscreenKeyboardAction.VolumeUp,
                     FullscreenKeyboardAction.VolumeDown -> {
-                        audioManager.adjustStreamVolume(
-                            AudioManager.STREAM_MUSIC,
-                            if (action == FullscreenKeyboardAction.VolumeUp) {
-                                AudioManager.ADJUST_RAISE
-                            } else {
-                                AudioManager.ADJUST_LOWER
-                            },
-                            AudioManager.FLAG_SHOW_UI,
-                        )
+                        val targetPlayer = player ?: return@onPreviewKeyEvent false
+                        val delta = if (action == FullscreenKeyboardAction.VolumeUp) {
+                            com.android.purebilibili.core.player.PlayerVolumeController.STEP
+                        } else {
+                            -com.android.purebilibili.core.player.PlayerVolumeController.STEP
+                        }
+                        targetPlayer.volume = com.android.purebilibili.core.player.PlayerVolumeController
+                            .adjustVolume(context, delta)
                         true
                     }
                     FullscreenKeyboardAction.SetSpeedNormal,

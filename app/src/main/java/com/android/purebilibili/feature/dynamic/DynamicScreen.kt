@@ -2334,19 +2334,6 @@ internal fun DynamicList(
                 )
             }
         }
-        if (isSelectedUserTabActive) {
-            item(
-                key = "dynamic_selected_user_header",
-                contentType = "dynamic_selected_user_header",
-                span = StaggeredGridItemSpan.FullLine,
-            ) {
-                DynamicSelectedUserFeedHeader(
-                    userName = selectedUserName,
-                    logicalTab = logicalTab,
-                    onOpenUser = onOpenSelectedUser,
-                )
-            }
-        }
 
         if (showSkeleton) {
             items(
