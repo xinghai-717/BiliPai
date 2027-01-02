@@ -35,7 +35,6 @@ import com.android.purebilibili.core.player.SeekTickHapticPolicy
 import com.android.purebilibili.core.util.HapticType
 import com.android.purebilibili.core.util.rememberHapticFeedback
 import android.content.Context
-import android.media.AudioManager
 import android.view.Surface
 import android.view.TextureView
 import android.view.View
@@ -283,8 +282,6 @@ internal fun BangumiPlayerView(
         statusBarsInsetDp = statusBarsInsetTopDp
     ).dp
 
-    val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
-    val maxVolume = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }
 
     // 控制层状态
     var showControls by remember { mutableStateOf(true) }
@@ -293,6 +290,9 @@ internal fun BangumiPlayerView(
     var currentAspectRatio by remember { mutableStateOf(VideoAspectRatio.FIT) }
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
     val scope = rememberCoroutineScope()
+    val volumeCapHaptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val isDarkTheme = com.android.purebilibili.core.ui.isAppInDarkTheme()
+    val volumeCapSession = remember { com.android.purebilibili.feature.video.ui.section.VolumeGestureCapSession() }
     val lifecycleOwner = LocalLifecycleOwner.current
     val lifecycleState by lifecycleOwner.lifecycle.currentStateAsState()
     val hostLifecycleStarted = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
@@ -739,10 +739,15 @@ internal fun BangumiPlayerView(
                             totalDragDistanceY = 0f
                             seekPreviewPosition = exoPlayer.currentPosition
                             seekGestureStartPosition = seekPreviewPosition
+                            volumeCapSession.onStart(
+                                com.android.purebilibili.core.player.PlayerVolumeController
+                                    .preferredVolumeSync()
+                            )
                             gestureMode = BangumiGestureMode.None
                         },
                         onDragEnd = {
                             seekHaptics.finish()
+                            volumeCapSession.onEnd(gestureMode == BangumiGestureMode.Volume)
                             if (
                                 gestureMode == BangumiGestureMode.Brightness &&
                                 playerInteractionSettings.setSystemBrightnessEnabled
@@ -779,6 +784,7 @@ internal fun BangumiPlayerView(
                         },
                         onDragCancel = {
                             seekHaptics.finish()
+                            volumeCapSession.onCancel()
                             gestureMode = BangumiGestureMode.None
                         },
                         onDrag = { change, dragAmount ->
@@ -878,9 +884,26 @@ internal fun BangumiPlayerView(
                                             screenHeightPx = context.resources.displayMetrics.heightPixels.toFloat(),
                                             gestureSensitivity = 1.0f
                                         )
+                                    val capFraction = com.android.purebilibili.feature.video.ui.section
+                                        .resolveEffectiveVolumeGestureCapFraction(
+                                            maxPercent = playerInteractionSettings.volumeGestureMaxPercent,
+                                            darkCapEnabled = playerInteractionSettings.volumeGestureDarkCapEnabled,
+                                            darkMaxPercent = playerInteractionSettings.volumeGestureDarkMaxPercent,
+                                            isDarkTheme = isDarkTheme,
+                                        )
+                                    val cappedVolume = volumeCapSession.applyDrag(
+                                        currentFraction = gestureValue,
+                                        proposedFraction = newVolume,
+                                        capFraction = capFraction,
+                                        context = context,
+                                        scope = scope,
+                                        haptic = volumeCapHaptic,
+                                        isStillInVolumeGesture = { gestureMode == BangumiGestureMode.Volume },
+                                    )
+                                    // fork 定制：应用内音量，不触碰系统媒体流
                                     com.android.purebilibili.core.player.PlayerVolumeController
-                                        .setVolume(context, newVolume)
-                                    gestureValue = newVolume
+                                        .setVolume(context, cappedVolume)
+                                    gestureValue = cappedVolume
                                 }
                                 BangumiGestureMode.Seek -> {
                                     // 详情页与全屏共用按时长和灵敏度计算的横滑进度。
@@ -915,16 +938,26 @@ internal fun BangumiPlayerView(
             com.android.purebilibili.core.ui.LocalSystemReduceMotion.current
         var requestedStep by remember(seasonId) { mutableStateOf<Pair<Long, Boolean>?>(null) }
         val step = requestedStep?.takeIf { it.first == cid }?.second
-        val bangumiSwitchSnapshot = remember(seasonId, epId, cid, currentPageIndex, step) {
+        val bangumiSwitchSnapshot = remember(seasonId, epId, cid, currentPageIndex, step, coverUrl) {
             buildBangumiMediaOrderSnapshot(
                 seasonId = seasonId,
                 epId = epId,
                 cid = cid,
                 currentPageIndex = currentPageIndex,
                 kind = step?.let(::playbackStep),
+                coverUrl = coverUrl,
             )
         }
-        if (step != null || loadFailed) SideEffect { requestedStep = null }
+        var lastObservedStepCid by remember(seasonId) { mutableLongStateOf(cid) }
+        val cidChangedToOther = cid != lastObservedStepCid && requestedStep != null && requestedStep?.first != cid
+        if (cid != lastObservedStepCid || step != null || loadFailed || cidChangedToOther) {
+            SideEffect {
+                lastObservedStepCid = cid
+                if (step != null || loadFailed || cidChangedToOther) {
+                    requestedStep = null
+                }
+            }
+        }
         val bangumiMediaSwitchMotionState = rememberPlayerMediaSwitchMotionState(
             snapshot = bangumiSwitchSnapshot,
             isLandscapeWindow = isLandscapeWindow,
@@ -934,6 +967,7 @@ internal fun BangumiPlayerView(
             reducedMotion = reducedSwitchMotion,
             frameReady = videoFrameVisible && mediaReady,
             enabled = rememberVisualWorkActive() && !features.isAudioOnly && !loadFailed,
+            preferVideoFrameWhenCoverUnchanged = useTextureSurface && !shouldRenderAnime4kPipeline,
         )
         val bangumiTabletopFullscreen = isFullscreen && !features.isInPipMode &&
             bangumiAdaptiveInfo.posture == AppFoldPosture.Tabletop
@@ -1041,19 +1075,19 @@ internal fun BangumiPlayerView(
                         Modifier.requiredSize(
                             width = playerFrameViewport.width.toDp(),
                             height = playerFrameViewport.height.toDp()
+                        ).playerMediaSwitchLayer(
+                            state = bangumiMediaSwitchMotionState,
+                            surfaceTransformSupportedProvider = {
+                                useTextureSurface && !shouldRenderAnime4kPipeline
+                            },
+                            reducedMotionProvider = { reducedSwitchMotion },
                         ).graphicsLayer {
                             val zoomScale = zoomController.scaleState.floatValue
                             scaleX = zoomScale * (if (useTextureSurface && features.isFlippedHorizontal) -1f else 1f)
                             scaleY = zoomScale * (if (useTextureSurface && features.isFlippedVertical) -1f else 1f)
                             translationX = zoomController.panXState.floatValue
                             translationY = zoomController.panYState.floatValue
-                        }.playerMediaSwitchLayer(
-                            state = bangumiMediaSwitchMotionState,
-                            surfaceTransformSupportedProvider = {
-                                useTextureSurface && !shouldRenderAnime4kPipeline
-                            },
-                            reducedMotionProvider = { reducedSwitchMotion },
-                        )
+                        }
                     }
                 )
             }
@@ -1643,6 +1677,7 @@ private fun BangumiPlaybackCover(
                 contentScale = if (isFullscreen) ContentScale.Fit else ContentScale.Crop,
                 onSuccess = { success ->
                     decoded.value = true
+                    if (visible) mediaSwitchMotionState?.onCoverReady()
                     if (statusBarBackdrop != null) {
                         val bitmap = (success.result.image as? BitmapImage)?.bitmap
                         if (bitmap != null) statusBarBackdrop.coverImage.value = InlineStatusBarImage(bitmap.asImageBitmap())

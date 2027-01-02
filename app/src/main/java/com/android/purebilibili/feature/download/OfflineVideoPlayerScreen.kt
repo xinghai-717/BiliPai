@@ -1324,6 +1324,10 @@ fun OfflineVideoPlayerScreen(
     }
 
     // 半开折叠姿态：媒体与控件整体收进首个安全区，不跨物理铰链（对齐主视频/番剧/直播）。
+    val offlineVolumeCapHaptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val offlineIsDarkTheme = com.android.purebilibili.core.ui.isAppInDarkTheme()
+    val offlineVolumeCapScope = rememberCoroutineScope()
+    val offlineVolumeCapSession = remember { com.android.purebilibili.feature.video.ui.section.VolumeGestureCapSession() }
     val offlinePlayerSurface: @Composable () -> Unit = {
         Box(
             modifier = Modifier
@@ -1384,10 +1388,12 @@ fun OfflineVideoPlayerScreen(
                             totalDragDistanceX = 0f
 
                             startVolume = com.android.purebilibili.core.player.PlayerVolumeController.preferredVolumeSync()
+                            offlineVolumeCapSession.onStart(startVolume.coerceIn(0f, 1f))
                             startPosition = player.currentPosition
                             seekTargetTime = startPosition
                         },
                         onDragEnd = {
+                            offlineVolumeCapSession.onEnd(gestureMode == VideoGestureMode.Volume)
                             when (gestureMode) {
                                 VideoGestureMode.Brightness -> {
                                     if (playerInteractionSettings.setSystemBrightnessEnabled) {
@@ -1426,6 +1432,7 @@ fun OfflineVideoPlayerScreen(
                             gestureMode = VideoGestureMode.None
                         },
                         onDragCancel = {
+                            offlineVolumeCapSession.onCancel()
                             fullscreenSwipeProgress = 0f
                             isGestureVisible = false
                             gestureMode = VideoGestureMode.None
@@ -1523,10 +1530,30 @@ fun OfflineVideoPlayerScreen(
                                         }
                                     }
                                     VideoGestureMode.Volume -> {
-                                        totalDragDistanceY -= dragAmount.y
-                                        val deltaPercent = totalDragDistanceY / size.height *
-                                            playerInteractionSettings.gestureSensitivity
-                                        val newVolPercent = (startVolume + deltaPercent).coerceIn(0f, 1f)
+                                        val proposedVolPercent = com.android.purebilibili.feature.video.ui.section
+                                            .resolveIncrementalLevelGestureValue(
+                                                currentFraction = gesturePercent,
+                                                dragDeltaY = dragAmount.y,
+                                                gestureHeightPx = gestureHeightPx,
+                                                gestureSensitivity = playerInteractionSettings.gestureSensitivity,
+                                            )
+                                        val capFraction = com.android.purebilibili.feature.video.ui.section
+                                            .resolveEffectiveVolumeGestureCapFraction(
+                                                maxPercent = playerInteractionSettings.volumeGestureMaxPercent,
+                                                darkCapEnabled = playerInteractionSettings.volumeGestureDarkCapEnabled,
+                                                darkMaxPercent = playerInteractionSettings.volumeGestureDarkMaxPercent,
+                                                isDarkTheme = offlineIsDarkTheme,
+                                            )
+                                        val newVolPercent = offlineVolumeCapSession.applyDrag(
+                                            currentFraction = gesturePercent,
+                                            proposedFraction = proposedVolPercent,
+                                            capFraction = capFraction,
+                                            context = context,
+                                            scope = offlineVolumeCapScope,
+                                            haptic = offlineVolumeCapHaptic,
+                                            isStillInVolumeGesture = { gestureMode == VideoGestureMode.Volume },
+                                        )
+                                        // fork 定制：应用内音量，不触碰系统媒体流
                                         com.android.purebilibili.core.player.PlayerVolumeController
                                             .setVolume(context, newVolPercent)
                                         gesturePercent = newVolPercent

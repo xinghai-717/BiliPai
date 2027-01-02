@@ -2487,6 +2487,7 @@ private fun Modifier.withVideoPlayerSectionGestures(
         isVerticalVideo = isVerticalVideo,
         isPortraitFullscreen = isPortraitFullscreen,
         isPortraitOrientation = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT,
+        isDarkTheme = com.android.purebilibili.core.ui.isAppInDarkTheme(),
         playerInteractionSettingsState = playerInteractionSettingsState,
         uiLayoutPolicy = uiLayoutPolicy,
         bottomGestureExclusionHeightDp = bottomGestureExclusionHeightDp,
@@ -2731,6 +2732,7 @@ private fun BoxScope.VideoPlayerOutputAndCoverStage(
         state.hasExternalPlaylist,
         externalPlaylist,
         externalPlaylistIndex,
+        state.coverUrl,
     ) {
         buildVideoMediaOrderSnapshot(
             bvid = bvid,
@@ -2741,6 +2743,7 @@ private fun BoxScope.VideoPlayerOutputAndCoverStage(
             playlist = externalPlaylist,
             playlistCurrentIndex = externalPlaylistIndex,
             kind = state.switchKind,
+            coverUrl = state.coverUrl,
         )
     }
     val mediaSwitchMotionState = rememberPlayerMediaSwitchMotionState(
@@ -2755,6 +2758,7 @@ private fun BoxScope.VideoPlayerOutputAndCoverStage(
             (hasCurrentOutputFrame || hasStartedSmoothReveal),
         enabled = playerVisualWorkActive && !state.isAudioOnly && !forceCoverDuringReturnAnimation &&
             !state.liveBackPreview && !manualStartState.loadFailed,
+        preferVideoFrameWhenCoverUnchanged = revealState.useTextureSurface && !anime4kRuntime.shouldUsePipeline,
     )
 
     VideoPlayerOutputStage(
@@ -4781,6 +4785,12 @@ private class VideoPlayerDragGestureState {
     var swipeEpisodeCommitJob: kotlinx.coroutines.Job? = null
     var swipeEpisodeCommitGeneration: Long = 0L
     val dragStartX = mutableFloatStateOf(-1f)
+    var lastVolumeCapHitAtMs: Long = 0L
+    var volumeCapUnlockedForGesture: Boolean = false
+    var volumeCapHitDuringCurrentGesture: Boolean = false
+    var volumeCapStartFraction: Float = 0f
+    var volumeCapHoldUnlockJob: kotlinx.coroutines.Job? = null
+    var systemBrightnessDeniedNotified: Boolean = false
 }
 
 private data class FullscreenSwipeEpisodeContext(
@@ -4962,6 +4972,7 @@ private fun Modifier.withPlayerDragGestures(
     isVerticalVideo: Boolean,
     isPortraitFullscreen: Boolean,
     isPortraitOrientation: Boolean,
+    isDarkTheme: Boolean,
     playerInteractionSettingsState: State<PlayerInteractionSettings>,
     uiLayoutPolicy: VideoPlayerUiLayoutPolicy,
     bottomGestureExclusionHeightDp: Int,
@@ -5039,6 +5050,10 @@ private fun Modifier.withPlayerDragGestures(
         gestureSensitivity,
         fullscreenGestureReverse,
         setSystemBrightnessEnabled,
+        playerInteractionSettings.volumeGestureMaxPercent,
+        playerInteractionSettings.volumeGestureDarkCapEnabled,
+        playerInteractionSettings.volumeGestureDarkMaxPercent,
+        isDarkTheme,
         bottomGestureExclusionHeightDp,
         gestureSeekFallbackDurationMs,
     ) {
@@ -5047,6 +5062,8 @@ private fun Modifier.withPlayerDragGestures(
         }
         // A settings/viewport re-key cancels the old pointer coroutine, not necessarily
         // its drag callback. Discard any in-flight gesture overlay rather than freezing it.
+        dragGestureState.volumeCapHoldUnlockJob?.cancel()
+        dragGestureState.volumeCapHoldUnlockJob = null
         if (gestureMode != VideoGestureMode.None || isGestureVisible) {
             if (gestureMode == VideoGestureMode.Seek) {
                 sharedSeekSession = cancelPlaybackSeekInteraction(sharedSeekSession)
@@ -5128,6 +5145,11 @@ private fun Modifier.withPlayerDragGestures(
                     totalDragDistanceX = 0f
 
                     startVolumeValue = PlayerVolumeController.preferredVolumeSync()
+                    dragGestureState.volumeCapHoldUnlockJob?.cancel()
+                    dragGestureState.volumeCapHoldUnlockJob = null
+                    dragGestureState.volumeCapUnlockedForGesture = false
+                    dragGestureState.volumeCapHitDuringCurrentGesture = false
+                    dragGestureState.volumeCapStartFraction = startVolumeValue.coerceIn(0f, 1f)
                     startPosition = resolveGestureSeekStartPositionMs(
                         seekSession = sharedSeekSession,
                         playbackPositionMs = player.currentPosition
@@ -5148,11 +5170,36 @@ private fun Modifier.withPlayerDragGestures(
                         )
                         return@detectEdgeSafeDragGestures
                     }
+                    dragGestureState.volumeCapHoldUnlockJob?.cancel()
+                    dragGestureState.volumeCapHoldUnlockJob = null
+                    if (completedGestureMode == VideoGestureMode.Volume &&
+                        dragGestureState.volumeCapHitDuringCurrentGesture &&
+                        !dragGestureState.volumeCapUnlockedForGesture
+                    ) {
+                        dragGestureState.lastVolumeCapHitAtMs = android.os.SystemClock.elapsedRealtime()
+                    }
                     if (completedGestureMode == VideoGestureMode.Brightness && setSystemBrightnessEnabled) {
                         val finalBrightness = gesturePercent.coerceIn(0f, 1f)
-                        settingsScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                            com.android.purebilibili.core.util.SystemBrightnessController
-                                .writeSystemBrightnessFraction(context, finalBrightness)
+                        val appContext = context.applicationContext
+                        settingsScope.launch(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.IO) {
+                            val status = com.android.purebilibili.core.util.SystemBrightnessController
+                                .writeSystemBrightnessFractionWithStatus(appContext, finalBrightness)
+                            if (status == com.android.purebilibili.core.util.SystemBrightnessWriteStatus.SUCCESS) {
+                                dragGestureState.systemBrightnessDeniedNotified = false
+                            } else {
+                                val isDenied = status == com.android.purebilibili.core.util.SystemBrightnessWriteStatus.PERMISSION_DENIED
+                                if (!isDenied || !dragGestureState.systemBrightnessDeniedNotified) {
+                                    if (isDenied) dragGestureState.systemBrightnessDeniedNotified = true
+                                    val message = if (isDenied) {
+                                        appContext.getString(R.string.w20_pb_sys_bright_perm_denied)
+                                    } else {
+                                        appContext.getString(R.string.w20_pb_sys_bright_write_fail)
+                                    }
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                                        com.android.purebilibili.core.ui.AppStatusPillBus.showOrToast(appContext, message)
+                                    }
+                                }
+                            }
                         }
                     } else if (completedGestureMode == VideoGestureMode.Seek) {
                         val currentPosition = player.currentPosition
@@ -5307,6 +5354,8 @@ private fun Modifier.withPlayerDragGestures(
                     dragStartX = -1f
                 },
                 onDragCancel = {
+                    dragGestureState.volumeCapHoldUnlockJob?.cancel()
+                    dragGestureState.volumeCapHoldUnlockJob = null
                     if (isLongPressing) {
                         finishLongPressSpeedGesture()
                         isGestureVisible = false
@@ -5607,8 +5656,73 @@ private fun Modifier.withPlayerDragGestures(
                                 screenHeightPx = context.resources.displayMetrics.heightPixels.toFloat(),
                                 gestureSensitivity = gestureSensitivity
                             )
-                            PlayerVolumeController.setVolume(context, newVolume)
-                            gesturePercent = newVolume
+                            val proposedVolumeFraction = newVolume
+                            val capFraction = resolveEffectiveVolumeGestureCapFraction(
+                                maxPercent = playerInteractionSettings.volumeGestureMaxPercent,
+                                darkCapEnabled = playerInteractionSettings.volumeGestureDarkCapEnabled,
+                                darkMaxPercent = playerInteractionSettings.volumeGestureDarkMaxPercent,
+                                isDarkTheme = isDarkTheme,
+                            )
+                            val nowMs = android.os.SystemClock.elapsedRealtime()
+                            val capDecision = resolveCappedVolumeGestureFraction(
+                                currentFraction = gesturePercent,
+                                proposedFraction = proposedVolumeFraction,
+                                startFraction = dragGestureState.volumeCapStartFraction,
+                                capFraction = capFraction,
+                                isUnlockedForGesture = dragGestureState.volumeCapUnlockedForGesture,
+                                nowMs = nowMs,
+                                lastCapHitAtMs = dragGestureState.lastVolumeCapHitAtMs,
+                            )
+                            if (capDecision.unlockedByReenter) {
+                                dragGestureState.volumeCapUnlockedForGesture = true
+                                dragGestureState.lastVolumeCapHitAtMs = 0L
+                                dragGestureState.volumeCapHoldUnlockJob?.cancel()
+                                dragGestureState.volumeCapHoldUnlockJob = null
+                                haptic.performHapticFeedback(
+                                    androidx.compose.ui.hapticfeedback.HapticFeedbackType.GestureThresholdActivate
+                                )
+                                com.android.purebilibili.core.ui.AppStatusPillBus.showOrToast(
+                                    context,
+                                    context.getString(R.string.w20_pb_vol_cap_unlocked_toast),
+                                )
+                            } else if (capDecision.hitCap) {
+                                if (!dragGestureState.volumeCapHitDuringCurrentGesture) {
+                                    dragGestureState.volumeCapHitDuringCurrentGesture = true
+                                    haptic.performHapticFeedback(
+                                        androidx.compose.ui.hapticfeedback.HapticFeedbackType.GestureThresholdActivate
+                                    )
+                                    val capPct = (capFraction * 100f).roundToInt()
+                                    com.android.purebilibili.core.ui.AppStatusPillBus.showOrToast(
+                                        context,
+                                        context.getString(R.string.w20_pb_vol_cap_hit_toast_fmt, capPct),
+                                    )
+                                }
+                                if (dragGestureState.volumeCapHoldUnlockJob?.isActive != true) {
+                                    dragGestureState.volumeCapHoldUnlockJob = settingsScope.launch {
+                                        kotlinx.coroutines.delay(VOLUME_GESTURE_CAP_HOLD_UNLOCK_MS)
+                                        if (gestureMode == VideoGestureMode.Volume &&
+                                            !dragGestureState.volumeCapUnlockedForGesture
+                                        ) {
+                                            dragGestureState.volumeCapUnlockedForGesture = true
+                                            dragGestureState.lastVolumeCapHitAtMs = 0L
+                                            haptic.performHapticFeedback(
+                                                androidx.compose.ui.hapticfeedback.HapticFeedbackType.GestureThresholdActivate
+                                            )
+                                            com.android.purebilibili.core.ui.AppStatusPillBus.showOrToast(
+                                                context,
+                                                context.getString(R.string.w20_pb_vol_cap_unlocked_toast),
+                                            )
+                                        }
+                                    }
+                                }
+                            } else if (proposedVolumeFraction < capFraction - 0.01f) {
+                                dragGestureState.volumeCapHoldUnlockJob?.cancel()
+                                dragGestureState.volumeCapHoldUnlockJob = null
+                            }
+                            val newVolumeFraction = capDecision.appliedFraction
+                            gesturePercent = newVolumeFraction
+                            // fork 定制：应用内音量，不触碰系统媒体流
+                            PlayerVolumeController.setVolume(context, newVolumeFraction)
                         }
                         else -> {}
                     }
@@ -7069,6 +7183,7 @@ private fun VideoPlayerCoverLayer(
                             openingCoverNeedsBlend = !useStationaryListCover ||
                                 success.result.dataSource != coil3.decode.DataSource.MEMORY_CACHE
                             coverLoad.value = OpeningCoverLoad.Decoded
+                            mediaSwitchMotionState?.onCoverReady()
                             if (statusBarBackdrop != null) {
                                 val bitmap = (success.result.image as? BitmapImage)?.bitmap
                                 if (bitmap != null && success.result.request.data == currentCoverUrl) {
